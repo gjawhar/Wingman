@@ -247,7 +247,7 @@ local function build(st)
     L.whens = { "No flights yet" }                         -- copy E21: why the column is empty
   end
   local R = st.cands[st.ci] and side(st.cands[st.ci].key, st.cands[st.ci].id) or nil
-  if R and R.n == 0 then R.whens = { "No flights yet" } end    -- copy E21: why the column is empty
+  if R and R.n == 0 then R.whens = { "No flights" } end   -- copy E21: the short form beside "Tap to change"    -- copy E21: why the column is empty
   local rows = {}
   for i, k in ipairs(KEYS) do
     local a, b = L.med[k], R and R.med[k]

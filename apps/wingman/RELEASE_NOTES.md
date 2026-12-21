@@ -13,6 +13,8 @@ Wingman now watches your gas plane on every flight, with no switch to turn it on
 - **Sensor changes are tracked per reading.** Changing a sensor restarts only the readings that sensor feeds. For example, a new RPM sensor restarts Ground run-up RPM and Full-throttle RPM.
 - **Cylinder over its limit turns red on the live screen.**
 
-Also includes a faster start on models with a long flight history. Wingman 4 and Flight Count 4 share `FlightCountData` (data format 1.1), so counts and setups stay in step when you move a model from one app to the other. Use one app per model. Your flight counts and Wingman history in `FlightCountData` are kept.
+Also includes a faster start on models with a long flight history. Wingman 4 and Flight Count 4 share `FlightCountData` (data format 1.1), so a model's flight counts carry over when you move it from one app to the other. Flight Count doesn't use setups. Use one app per model. Your flight counts and Wingman history in `FlightCountData` are kept.
+
+If you go back to Wingman 3.1.0, its report keeps about 50 past flights instead of 80.
 
 Install: download `Wingman-v4.0.0.zip` below (not "Source code"). Install it with FrSky Suite 2.0+, or unzip it and copy the `Wingman` folder into the radio's `scripts` folder so the path is `scripts/Wingman/main.lua`. Restart the radio afterwards.

@@ -4,7 +4,7 @@ Wingman: your gas plane's health. A FrSky Ethos widget that watches your engine 
 
 **Plane health is always on.** Wingman speaks up when a cylinder runs hot or the receiver voltage drops. Before a flight it gives you a live screen. After each flight it compares every reading with the plane's last 10 flights. The last flight's report is the home screen.
 
-**The counter is built in.** Today and Lifetime sit on the report, with the counter's status underneath. Flights are counted from a switch you choose, exactly as in Flight Counter 2. For the month, the year and the 12-month chart, put [Flight Count](https://github.com/gjawhar/FlightCount) on the model instead. Use one app per model. Both apps keep their data in the same folder, so a model can move between them.
+**The counter is built in.** Today and Lifetime sit on the report, with the counter's status underneath. Flights are counted from a switch you choose, exactly as in Flight Counter 2. For the month, the year and the 12-month chart, put [Flight Count](https://github.com/gjawhar/FlightCount) on the model instead. Use one app per model. Both apps keep their data in the same folder, so a model's flight counts carry over if you move it between them. Flight Count doesn't use setups.
 
 **Plane setups and Compare planes.** Record each plane's engine, propeller and a setup note. Then compare any two setups: two planes, or one plane on its old and new prop.
 
@@ -127,7 +127,8 @@ scripts/
 - Updating the widget can't touch your flights: the install package has no `FlightCountData` folder.
 - Flights are only ever **appended**. A glitch can at most lose the one line being written.
 - If the log can't be read, the widget shows dashes and keeps retrying. It never shows or saves zeros over your counts.
-- Flight Count 4 uses the same folder and format (FlightCountData 1.1), so a model can move between the two apps. Use one app per model.
+- Flight Count 4 uses the same folder and format (FlightCountData 1.1), so a model's flight counts carry over between the two apps. Flight Count doesn't use setups. Use one app per model.
+- If you go back to Wingman 3.1.0, its report keeps about 50 past flights instead of 80.
 
 ## Installation
 

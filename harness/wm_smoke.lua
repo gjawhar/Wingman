@@ -1329,5 +1329,24 @@ if DIST_MODE then
   check("setup edited off screen is recorded before the next flight's row", wm.setup() and wm.setup().id == 3
     and (FS[D .. own .. "_wm.csv"] or ""):find(",fsetup,3\n") ~= nil, wm.setup() and wm.setup().id)
 end
+if DIST_MODE then
+  -- build: a setup edit pending when the model changes goes to the OLD model, never the new
+  local D = "SCRIPTS:/FlightCountData/"
+  local own = core.S.key
+  settle()
+  local before = FS[D .. own .. "_setups.csv"]
+  registered.configure(widget)
+  local note = nil
+  for _, f in ipairs(formFields) do if f.line == "Setup note (optional)" and f.kind == "text" then note = f end end
+  note.set("Before the switch")
+  core.S.key = "M7"                       -- the model switch (no paint came: settings never closed for us)
+  step(0.05, 6)
+  local after = FS[D .. own .. "_setups.csv"] or ""
+  check("model switch: a pending setup edit lands on the old model", after ~= before and after:find(",Before the switch\n") ~= nil, after)
+  check("model switch: nothing written to the new model's setups", FS[D .. "M7_setups.csv"] == nil)
+  core.S.key = own
+  wm.S.loadTriedAt = nil
+  step(0.05, 3); settle(); step(0.05, 4)
+end
 print(string.format("\n%d checks, %d failed", checks, failures))
 if failures > 0 then error("wm_smoke: failures") end

@@ -985,7 +985,7 @@ function wm.setupEdit()
   local cur = wm.setup() or { engine = "", dia = 0, pitch = 0, note = "" }
   local listed = false
   for _, e in ipairs(wm.ENGINES) do if e == cur.engine then listed = true end end
-  S.setupEditing = { engine = listed and cur.engine or (cur.engine ~= "" and "Other" or ""),
+  S.setupEditing = { key = key(), engine = listed and cur.engine or (cur.engine ~= "" and "Other" or ""),
                      other = listed and "" or cur.engine, dia = cur.dia or 0, pitch = cur.pitch or 0,
                      note = cur.note or "" }
   return S.setupEditing
@@ -998,10 +998,13 @@ end
 local function setupCommit()
   local e = S.setupEditing
   S.setupEditing = nil
-  if not (e and dir() and key()) or S.setupKey ~= key() then return end
+  -- the edit belongs to the model whose settings were open: it is written there, never to
+  -- a model switched to since (build); dropped if that model's setup is not known
+  local k = e and e.key
+  if not (k and dir()) or S.setupKey ~= k then return end
   local engine = (e.engine == "Other") and wm.engineName(e.other) or e.engine
   local new = { engine = engine or "", dia = e.dia or 0, pitch = e.pitch or 0, note = wm.cleanText(e.note) }
-  local cur = wm.setup()
+  local cur = S.setup
   if cur then
     if cur.engine == new.engine and cur.dia == new.dia and cur.pitch == new.pitch and cur.note == new.note then return end
   elseif new.engine == "" and new.dia == 0 and new.pitch == 0 and new.note == "" then
@@ -1009,9 +1012,9 @@ local function setupCommit()
   end
   new.id = (cur and cur.id or 0) + 1
   new.ts = os.time()
-  if appendLine(setupsPath(), wm.setupLine(new.ts, new), true) then
+  if appendLine(setupsPath(k), wm.setupLine(new.ts, new), true) then
     S.setup = new
-    core.diag("wm_setup", key() .. " " .. new.id)
+    core.diag("wm_setup", k .. " " .. new.id)
   else
     core.diag("wm_append_fail", "setups")
   end
@@ -1378,7 +1381,7 @@ function wm.wakeup(now)
       end
     end
   end
-  if S.setupEditing and not S.formOpen then setupCommit() end        -- settings were left
+  if S.setupEditing and (not S.formOpen or S.setupEditing.key ~= k) then setupCommit() end   -- settings were left (or the model changed)
   if not S.ld and k and S.loadedKey == k and (S.sj or S.setupKey ~= k) then setupStep() end
   if S.orphans and not S.ld then
     if S.orphans[1].key ~= nil and S.orphans[1].key ~= k then S.orphans = nil else orphanStep() end

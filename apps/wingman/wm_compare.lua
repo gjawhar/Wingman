@@ -308,7 +308,7 @@ end
 
 local function headerBox(w, full)
   local c2, c3 = full and 470 or 420, full and 668 or 650
-  return { x = c2 - 10, y = 4, w = c3 - c2 - 4, h = full and 70 or 52 }
+  return { x = c2 - 10, y = 4, w = c3 - c2 - 4, h = full and 70 or 54 }
 end
 
 local function cols(full)
@@ -332,7 +332,10 @@ prepare = function(st, w, h)
     end
     t.name = draw.fit(s.name, nw, t.nameFont)
     t.line = draw.fit(s.line, colW - 10, fsub)
-    if full then
+    -- the third line (count and dates, or the note) on every size: in a screen with the
+    -- title bar the slot is under 400 px, and without it two setups of one plane look
+    -- the same (QA sim, X20RS 26.2.1)
+    do
       if s.whens then
         t.when = s.whens[#s.whens]
         for _, x in ipairs(s.whens) do if draw.measure("xs", x) <= colW - 10 then t.when = x break end end
@@ -380,14 +383,14 @@ function C.paint(widget, w, h, p)
     end
     draw.text(x, full and 8 or 4, t.name, p.text, t.nameFont)
     draw.text(x, full and 36 or 24, t.line, p.sub, fsub)
-    if t.when then draw.text(x, 54, t.when, p.sub, "xs") end
+    if t.when then draw.text(x, full and 54 or 40, t.when, p.sub, "xs") end
   end
   head(P.L, c1, false)
   if P.R then head(P.R, c2, true)
   else draw.text(c2, full and 8 or 4, "No other setup yet", p.sub, full and "b" or "sb") end   -- copy E15
   draw.text(c3, full and 8 or 4, "Difference", p.text, full and "b" or "sb")
   draw.text(c3, full and 36 or 24, "right vs left", p.sub, fsub)
-  local top = full and 92 or 64
+  local top = full and 92 or 66
   draw.rect(12, top - 6, w - 24, 1, p.grid)
   local rows = st.rows
   if #rows == 0 then
@@ -413,6 +416,7 @@ local function move(widget, dir)
   if st.ci < 1 then st.ci = #st.cands end
   if st.ci > #st.cands then st.ci = 1 end
   st.built = nil
+  pcall(lcd.invalidate)          -- "Loading..." at once, not the old side until the next repaint
 end
 
 -- The wheel (or a tap on the right side's box) picks the next setup; RTN, Enter or a tap

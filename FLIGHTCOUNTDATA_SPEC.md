@@ -1,6 +1,7 @@
 # FlightCountData spec
 
-**spec 1.0** (2026-12-21): the formats Wingman 3.1.0 and Flight Count 4.0.0 write today, frozen.
+**spec 1.1** (2026-12-21): spec 1.0 (the formats Wingman 3.1.0 and Flight Count 4.0.0 write,
+frozen) plus plane setups (section 7a): a new file and a new row kind, so every 1.0 reader keeps working.
 
 **The only thing Flight Count and Wingman share.** Each app has its own repo and all of
 its own code (Gihad, 2026-12-21). They meet in one folder on the radio,
@@ -23,7 +24,7 @@ Spec 1.0 describes what Wingman 3.1.0 and Flight Count 4.0.0 do today. Anything 
 | Trim `diag.csv` (section 6) | yes | yes |
 | Write `M<n>_wm.csv`, `M<n>_t1..t5.csv`, `M<n>_tidx.csv`, `M<n>_eng.csv` | **never** | yes |
 | Read the Wingman files | may, never required | yes |
-| Delete or replace the folder or any file in it | **never** | **never** (except its own trace ring, section 7) |
+| Delete or replace the folder or any file in it | **never** | **never**, except its own trace ring and its history trim (section 7) |
 | List a data file in an install ZIP | **never** | **never** |
 
 ## 2. The folder
@@ -47,7 +48,9 @@ Spec 1.0 describes what Wingman 3.1.0 and Flight Count 4.0.0 do today. Anything 
 - A row starts on a new line: if the last line lacks its newline (power cut mid-write),
   the next row is written after a newline.
 - Free text has commas and newlines replaced by spaces. Columns are only ever added at
-  the end; a reader accepts rows with fewer or more columns than it knows.
+  the end; a reader accepts rows with fewer or more columns than it knows. **Exception:**
+  `flight` rows in `M<n>_wm.csv` stay at 20 fields (Wingman 3.1.0 drops longer ones);
+  new per-flight data goes in a new row kind instead (section 7a).
 
 ## 4. `models.csv`: one row per model
 
@@ -123,13 +126,69 @@ ts,model,code,detail,app
 
 | File | Rows |
 | --- | --- |
-| `M<n>_wm.csv` | `flight`: `ts,flight,complete,dur,t1max,t2max,spread,runup,ftRpm,sag,vfr24,vfr9,rssi24,rssi9,flags,limits,reason,ftSec,dropouts,status`; `shown`: `ts,shown`; `adopt`: `ts,adopt,metric;metric`; `sensor`: `ts,sensor,metric,name` |
+| `M<n>_wm.csv` | `flight`: `ts,flight,complete,dur,t1max,t2max,spread,runup,ftRpm,sag,vfr24,vfr9,rssi24,rssi9,flags,limits,reason,ftSec,dropouts,status` (**exactly 20 fields, never more**: Wingman 3.1.0 drops a flight row with more fields as a glued half line); `fsetup` (1.1): `ts,fsetup,id`, section 7a; `shown`: `ts,shown`; `adopt`: `ts,adopt,metric;metric`; `sensor`: `ts,sensor,metric,name` |
 | `M<n>_t1.csv` ... `_t5.csv` | ring of five flight traces: `#flight,<os.time>,<clock>,<sensor>=<name>;...` then 2 s samples; Wingman removes and rewrites the oldest slot |
 | `M<n>_tidx.csv` | `slot,start,counted` per trace marker |
-| `M<n>_eng.csv` (W-20, when built) | `ts,eng,brand,model,cc,cyl`; latest row is the current engine |
+| `M<n>_setups.csv` (1.1) | plane setups, section 7a |
+
+**History trim (Wingman only).** When `M<n>_wm.csv` passes 600 lines, Wingman rewrites it
+to its last 300 lines through a temp file (3.1.0: 400/200; raised in Wingman 4.0 because of
+the `fsetup` lines). A cut can only drop a flight and keep its `fsetup` line (an orphan
+`fsetup` is ignored), never the reverse. Flight Count never relies on old rows of this file.
 
 They follow the model's key, so a rename keeps them and a clone starts without them.
 An erase in Flight Count writes `e` to `M<n>.csv` only; Wingman's history stays.
+
+## 7a. Plane setups (spec 1.1; use cases W-20, W-24)
+
+A setup is what is on the plane: engine, prop and a note. Wingman writes it; Flight
+Count never writes it and does not need to read it.
+
+`M<n>_setups.csv`, append only, one row per setup:
+
+```
+ts,setup,id,engine,dia,pitch,note
+1766340000,setup,1,GP-76,24,10,
+1766426400,setup,2,GP-76,24.5,10,new prop after the tip strike
+1766512800,setup,3,Moki 180,,,
+```
+
+| Column | Meaning |
+| --- | --- |
+| ts | `os.time()` when the pilot left settings with the change |
+| setup | row kind, always `setup` (more kinds may follow, readers skip unknown ones) |
+| id | 1, 2, 3 ... per model, never reused, never renumbered |
+| engine | a name from the fixed list (DA-35, DA-50, DA-60, DA-70, DA-85, DA-100L, DA-120, DA-150L, DA-170, DA-200L, DA-215, DLE-20, DLE-35RA, DLE-40, DLE-55RA, DLE-60, DLE-65, DLE-111, DLE-120, DLE-130, DLE-170, DLE-222, GP-38, GP-61, GP-76, GP-123) written exactly as listed, or the pilot's typed name for Other; empty if not set |
+| dia, pitch | prop in inches, `.` as the decimal point (`24.5`), empty if not set |
+| note | free text, commas and newlines replaced by spaces; may be empty |
+
+The typed Other name is cleaned the same way as the note (commas and newlines become
+spaces, leading and trailing spaces dropped).
+
+Rules:
+- The latest row (highest id) is the current setup. A change to any field, applied when
+  the pilot leaves settings, appends a row with the next id; leaving with nothing
+  changed writes nothing. Rows are never edited or removed; an id's values never change.
+- Engines compare by name with case, spaces and hyphens ignored (`gp 76` = `GP-76`). A
+  typed Other name that matches a listed engine this way **is** that engine: Wingman writes
+  the listed spelling, and readers apply the same rule to older rows.
+- Each flight's setup is its own row in `M<n>_wm.csv`, written straight after the
+  `flight` row: `<the flight row's ts>,fsetup,<id>` (the current setup's id at takeoff).
+  The flight row itself is unchanged (20 fields). Readers join the two by `ts`; Wingman
+  3.1.0 and Flight Count skip the unknown kind. A flight with no `fsetup` row, an empty
+  id, or an id with no row in `M<n>_setups.csv` (file lost) reads as "No setup recorded".
+  If two `fsetup` rows carry the same ts, the last one wins.
+- A new setup does not restart learning or change thresholds (decision W-20).
+- Any model's setups are readable by key from the card, so the comparison (W-24) can read
+  other models without their widget settings. Reading another model's files never
+  writes to them.
+- The file follows the model's key: a rename keeps it, a clone starts without it.
+- The compatibility kit adds: C13 a setups file and `fsetup` rows written by Wingman pass
+  the validator, and every `flight` row has exactly 20 fields; C14 1.0 data (no file, no
+  `fsetup` rows) reads as "No setup recorded"; C15 Flight Count 4.0.0 and Wingman 3.1.0
+  read 1.1 data with unchanged totals **and every 1.1 flight visible in 3.1.0's history**,
+  and a flight row a 1.0 writer appends to a 1.1 `M<n>_wm.csv` (no `fsetup` row) reads in
+  1.1 as "No setup recorded".
 
 ## 8. Living beside the other app
 

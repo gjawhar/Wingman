@@ -881,7 +881,8 @@ function core.service()
     syncLog()
   end
   if S.bootAt and now < S.bootAt then S.bootAt = now end
-  if not S.bootRowDone and now - S.bootAt >= 1 then
+  -- 4.0: after the sliced log load ends (QA, 1,000 flights: the row said err=nil mid-load)
+  if not S.bootRowDone and now - S.bootAt >= 1 and not S.job then
     S.bootRowDone = diag("boot", "v" .. core.VERSION .. " " .. tostring(S.key) .. " "
       .. (S.loaded and ("life=" .. core.lifetime()) or ("err=" .. tostring(S.loadError)))
       .. " mdir=" .. tostring(S.modelsDir))

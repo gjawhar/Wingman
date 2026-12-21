@@ -151,7 +151,10 @@ PY
 $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1
 $RUN wait 4000 --port $PORT > /dev/null 2>&1
 dismiss
-if [ -d "$ET/simulation/tests" ]; then
+ALWAYS_ON=""; grep -q 'return { on = true, kill = nil' "$APP/wm_host.lua" 2>/dev/null && ALWAYS_ON=1
+if [ -n "$ALWAYS_ON" ]; then
+  note "ocr test skipped: plane health is always on in this build (W-01), so there is no assistant switch to turn on; settings-form OCR for 4.x is a QA todo"
+elif [ -d "$ET/simulation/tests" ]; then
   cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
   ( cd "$ET/simulation" && timeout 600 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr" wingman_assistant ) > "$OUT/ocr.txt" 2>&1
   OCR_EXIT=$?; [ $OCR_EXIT -eq 0 ] || FAILS="$FAILS ocr-test"
@@ -166,7 +169,7 @@ step "fixture build: assistant on by default (QA only, never shipped)"
 # A fresh widget has nothing stored (no "wmAt"), so it runs on defaultCfg(): the fixture
 # starts that with the assistant on. Everything else is the app under test, byte for byte
 # (the diff is printed below).
-if [ "$(basename "$APP")" = "Wingman" ] && grep -q 'return { on = false, kill = nil' "$ST/scripts/Wingman/wm_host.lua"; then
+if [ "$(basename "$APP")" = "Wingman" ] && grep -q 'local st = storage.read("wmAt")' "$ST/scripts/Wingman/wm_host.lua"; then
   if [ -d "$FIX_SEED/scripts/FlightCountData" ]; then seed_data "$FIX_SEED"; note "fixture data: $FIX_SEED"; fi
   sed -i 's/return { on = false, kill = nil/return { on = true, kill = nil/' "$ST/scripts/Wingman/wm_host.lua"
   # a stored copy from an earlier widget would override the defaults: the fixture ignores it

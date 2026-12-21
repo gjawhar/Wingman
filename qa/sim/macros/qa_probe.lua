@@ -39,6 +39,20 @@ try("core", function()
   return string.format("app=%s v=%s key=%s ready=%s lifetime=%s error=%s dir=%s", tostring(core.APP),
     tostring(core.VERSION), tostring(core.S.key), tostring(v.ready), tostring(v.lifetime), tostring(v.error), tostring(core.S.dir))
 end)
+-- Wingman 4.x Compare needs: the triangle call for its arrows, the middle dot in its fonts
+try("lcdapi", function()
+  local out = { "drawFilledTriangle=" .. type(lcd.drawFilledTriangle), "drawTriangle=" .. type(lcd.drawTriangle) }
+  for _, n in ipairs({ "FONT_S", "FONT_STD" }) do
+    if _G[n] then
+      lcd.font(_G[n])
+      local wd = lcd.getTextSize("\194\183")      -- U+00B7 middle dot, UTF-8
+      local wp = lcd.getTextSize(".")
+      local wq = lcd.getTextSize("?")
+      out[#out + 1] = string.format("%s middot=%s dot=%s q=%s", n, tostring(wd), tostring(wp), tostring(wq))
+    end
+  end
+  return table.concat(out, " ")
+end)
 try("datafiles", function()
   local f = io.open("/scripts/FlightCountData/models.csv", "r")
   if not f then return "models.csv missing" end

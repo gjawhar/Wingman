@@ -152,8 +152,17 @@ $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1
 $RUN wait 4000 --port $PORT > /dev/null 2>&1
 dismiss
 ALWAYS_ON=""; grep -q 'return { on = true, kill = nil' "$APP/wm_host.lua" 2>/dev/null && ALWAYS_ON=1
-if [ -n "$ALWAYS_ON" ]; then
-  note "ocr test skipped: plane health is always on in this build (W-01), so there is no assistant switch to turn on; settings-form OCR for 4.x is a QA todo"
+if [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
+  # 4.x: plane health always on (W-01). Seed made-up setups (spec 1.1) for Compare, then the
+  # settings form, the Plane rows and the Compare screen through the real UI.
+  python3 qa/sim/seed_setups.py "$ST/scripts/FlightCountData" | tr '\n' ' ' | sed 's/^/setups seeded: /' >> "$OUT/summary.txt"; echo >> "$OUT/summary.txt"
+  $RUN reload all --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1; dismiss
+  $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1; $RUN wait 5000 --port $PORT > /dev/null 2>&1
+  cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
+  ( cd "$ET/simulation" && timeout 900 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr" wingman_settings4 ) > "$OUT/ocr.txt" 2>&1
+  OCR_EXIT=$?; [ $OCR_EXIT -eq 0 ] || FAILS="$FAILS ocr-test"
+  note "ocr 4.x exit $OCR_EXIT: $(grep -E 'QA OCR (row|settings reached|compare|report)|FAIL|PASS' "$OUT/ocr.txt" | tr '\n' ' ' | head -c 2600)"
+  find "$OUT/ocr" -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
 elif [ -d "$ET/simulation/tests" ]; then
   cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
   ( cd "$ET/simulation" && timeout 600 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr" wingman_assistant ) > "$OUT/ocr.txt" 2>&1

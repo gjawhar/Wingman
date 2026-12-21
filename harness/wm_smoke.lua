@@ -819,6 +819,31 @@ do
   check("long flight: timeline drawn", not sawNoTimeline)
 end
 
+-- 4.0: a reading with no bars says why, in one line where the bars go (design, 2026-12-21:
+-- Gihad's AJ Slick full-throttle RPM page right after the upgrade looked broken)
+if DIST_MODE and app.M and app.M.wmh then
+  local Hh = app.M.wmh
+  local function open(k)
+    widget.view, widget.detailKey, widget.detailSel = "detail", k, nil
+    step(0.05, 3)
+    drawn = {}
+    paint()
+    local d = wm.detail(k)
+    local seen = nil
+    for _, t in ipairs(drawn) do if d and d.noBars and t:find(d.noBars, 1, true) then seen = true end end
+    return d, seen
+  end
+  Hh.addRow(Hh.sensorLine(os.time(), "ftRpm", "4.0 full-throttle rule"))
+  local d, seen = open("ftRpm")
+  check("4.0: full-throttle RPM after the upgrade marker says it is relearning", d and #d.trend == 0
+    and d.noBars == "Relearning. Bars start with the next flight." and seen, d and tostring(d.noBars))
+  Hh.addRow(Hh.sensorLine(os.time(), "t1max", "Other temp"))
+  d, seen = open("t1max")
+  check("4.0: a reading after a sensor change says no flights since", d and d.noBars == "Sensor changed. Bars start with the next flight." and seen,
+    d and tostring(d.noBars))
+  check("4.0: the empty bar area paints clean", errorsDrawn() == nil, errorsDrawn())
+end
+
 -- two full-page screens, each left on a different Detail, both stay ready
 do
   local w2 = registered.create()

@@ -357,6 +357,7 @@ do
   W.view, W.detailKey, W.detailSel = "detail", "t2max", nil
   shot("std_detail_t2", 784, 294, "x")
   if WM and WM.wm then
+    local APP_M = WM
     local WM = WM.wm
     -- 4.0 detail redraw with a timeline: a made-up 12-minute trace for the last flight
     local rep = WM.report()
@@ -380,6 +381,18 @@ do
     W.view, W.detailKey, W.detailSel = "detail", "t1max", nil
     for _ = 1, 4 do REG.wakeup(W) end
     shot("std_detail_t1_trace", 784, 294, "4.0 detail, a normal reading")
+    -- 4.0: full-throttle RPM right after the upgrade marker: one line where the bars go
+    if APP_M and APP_M.wmh then
+      local Hh = APP_M.wmh
+      Hh.addRow(Hh.sensorLine(os.time(), "ftRpm", "4.0 full-throttle rule"))
+      WM.S.detailCache = nil
+      W.view, W.detailKey, W.detailSel = "detail", "ftRpm", nil
+      for _ = 1, 4 do REG.wakeup(W) end
+      shot("std_detail_ft_relearn", 784, 294, "4.0 detail, full-throttle RPM relearning (no bars yet)")
+      W.detailSel = nil
+      for _ = 1, 2 do REG.wakeup(W) end
+      shot("fs_detail_ft_relearn", 800, 480, "4.0 detail, full-throttle RPM relearning at full screen")
+    end
     -- 4.0 Compare (W-24): the last 4 flights on setup 1 (new carb, 24x10), the rest
     -- before any setup; a second plane with its own flights
     local last4 = {}

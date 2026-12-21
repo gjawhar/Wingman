@@ -1872,12 +1872,18 @@ function wm.buildDetail(k, rep)
   -- the bars' flight numbers (a flight with no value leaves a gap in the numbers, so they
   -- are looked up, not counted back) and whether the last bar is this flight
   local trend = H.trend(k, 12)
+  -- no bars: one line where they go, saying why (design; copy D12, D13)
+  local noBars = nil
+  if #trend == 0 then
+    if trend.stop == FT_NAME then noBars = "Relearning. Bars start with the next flight."
+    elseif trend.stop then noBars = "Sensor changed. Bars start with the next flight." end
+  end
   for _, t in ipairs(trend) do
     t.num = core.flightNumberAt(t.ts)
     t.this = (t.ts == rep.ts)
   end
   local d = { key = k, label = info.label, hint = hint, value = info.value, usual = info.usual, word = info.word, colour = info.colour,
-           range = info.range, pt = pt, pv = pv, np = np, limit = limit, trend = trend, raw = info.raw,
+           range = info.range, pt = pt, pv = pv, np = np, limit = limit, trend = trend, noBars = noBars, raw = info.raw,
            changeIndex = idx, changeCount = #rep.changes, changes = rep.changes, number = rep.number,
            counted = (S.lastSummary and S.lastSummary.ts == rep.ts and S.lastSummary.countedAt and
                      (S.lastSummary.countedAt - S.lastSummary.startAt)) or tc.counted or nil }

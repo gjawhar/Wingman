@@ -633,6 +633,11 @@ local function paintDetail(widget, w, h, p)
       draw.text(px + pw + 12, g0 - 4, d.usual, p.acc, "xsb")
       draw.text(px + pw + 12, g0 + 12, "Usual range", p.sub, "xs")
     end
+  elseif d.noBars then
+    -- where the bars would be: one line, at the "Last N flights" size, no range lines (design)
+    local ty = py + ph + (full and 34 or 26)
+    local by, bh = ty + (full and 40 or 18), full and 136 or 62
+    draw.text(px, math.floor(ty + (by + bh - ty) / 2) - (full and 13 or 9), d.noBars, p.sub, full and "std" or "s", w - 36)
   end
   -- 3. note and buttons
   local note = d.hint or (flagged and trendNote(d)) or (d.colour == "green" and d.raw and d.range and d.raw >= d.range.lo and d.raw <= d.range.hi

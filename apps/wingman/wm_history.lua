@@ -453,7 +453,7 @@ function H.trend(metricKey, n)
   local out = {}
   for i = #S.rows, 1, -1 do
     local r = S.rows[i]
-    if r.kind == "sensor" and r.metric == metricKey then break end
+    if r.kind == "sensor" and r.metric == metricKey then out.stop = r.name break end   -- why it starts here
     if r.kind == "flight" and r.complete and r.v[metricKey] ~= nil then
       table.insert(out, 1, { value = r.v[metricKey], flagged = r.flags[metricKey] ~= nil, ts = r.ts })
       if #out >= n then break end

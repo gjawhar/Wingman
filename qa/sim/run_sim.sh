@@ -166,7 +166,7 @@ step "fixture build: assistant on by default (QA only, never shipped)"
 # A fresh widget has nothing stored (no "wmAt"), so it runs on defaultCfg(): the fixture
 # starts that with the assistant on. Everything else is the app under test, byte for byte
 # (the diff is printed below).
-if [ "$APP" = "Wingman" ] && grep -q 'return { on = false, kill = nil' "$ST/scripts/Wingman/wm_host.lua"; then
+if [ "$(basename "$APP")" = "Wingman" ] && grep -q 'return { on = false, kill = nil' "$ST/scripts/Wingman/wm_host.lua"; then
   if [ -d "$FIX_SEED/scripts/FlightCountData" ]; then seed_data "$FIX_SEED"; note "fixture data: $FIX_SEED"; fi
   sed -i 's/return { on = false, kill = nil/return { on = true, kill = nil/' "$ST/scripts/Wingman/wm_host.lua"
   # a stored copy from an earlier widget would override the defaults: the fixture ignores it

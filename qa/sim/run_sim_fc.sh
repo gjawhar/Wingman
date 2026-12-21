@@ -11,10 +11,12 @@ RUN="node $ET/simulation/run_wasm.js"
 TAG="${FC_TAG:-}"   # a second run in the same job (the 1,000-flight worst case) gets its own folders
 OUT="qa-sim-out/fc-$RADIO${TAG:+-$TAG}"; ST="qa-sim-radio/fc-$RADIO${TAG:+-$TAG}"
 rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/macros" "$ST/documents"
-[ -d dist/FlightCount4 ] || { echo "no dist/FlightCount4: build first"; exit 1; }
-cp -r dist/FlightCount4 "$ST/scripts/"
+FC_SRC="${FC_SRC:-dist/FlightCount4}"   # Wingman repo: qa/fixtures/FlightCount-4.0.0 (frozen)
+WM_SRC="${WM_SRC:-Wingman}"             # Wingman repo: dist/Wingman (this build)
+[ -d "$FC_SRC" ] || { echo "no $FC_SRC: build first"; exit 1; }
+mkdir -p "$ST/scripts/FlightCount4" && cp -r "$FC_SRC"/. "$ST/scripts/FlightCount4/"
 ALONE="${FC_ALONE:-}"   # 1: Flight Count alone (its own worst case, without Wingman 3.1.0's known limits)
-[ -n "$ALONE" ] || cp -r Wingman "$ST/scripts/"
+[ -n "$ALONE" ] || { mkdir -p "$ST/scripts/Wingman" && cp -r "$WM_SRC"/. "$ST/scripts/Wingman/"; }
 cp qa/sim/macros/*.lua "$ST/macros/"
 if [ -d "$SEED/scripts/FlightCountData" ]; then
   cp -r "$SEED/scripts/FlightCountData" "$ST/scripts/"

@@ -16,13 +16,15 @@ def api(path):
 sha = sys.argv[1]
 out = sys.argv[2] if len(sys.argv) > 2 else "qa-sim-shots"
 os.makedirs(out, exist_ok=True)
-runs = api("repos/gjawhar/flightcount/commits/%s/check-runs" % sha)["check_runs"]
+REPO = os.environ.get("QA_REPO", "gjawhar/wingman")
+runs = api("repos/%s/commits/%s/check-runs" % (REPO, sha))["check_runs"]
 for r in runs:
     print("%-55s %s %s" % (r["name"], r["status"], r["conclusion"]))
-job = [r for r in runs if "X20RS" in r["name"]]
+want = os.environ.get("QA_JOB", "")
+job = [r for r in runs if "X20RS" in r["name"] and want in r["name"]]
 if not job:
     sys.exit("no X20RS simulator job for this commit")
-notes = api("repos/gjawhar/flightcount/check-runs/%d/annotations?per_page=100" % job[0]["id"])
+notes = api("repos/%s/check-runs/%d/annotations?per_page=100" % (REPO, job[0]["id"]))
 shots = collections.defaultdict(dict)
 for n in notes:
     t = n.get("title") or ""

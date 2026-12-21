@@ -104,7 +104,7 @@ class WingmanSettings4(EthosBaseTest):
         self.wait(1.5)
         texts = self.said("after settings")
         if any("configure screens" in t.lower() for t in texts):
-            self.go_home()                # settings were opened from the screens tab
+            self.press("RTN")             # settings were opened from the screens tab; one RTN only (more would close Compare)
         self.wait(5)                      # the files are read in slices across wakeups
         self.reset_backlight_timer()
         self.screenshot("s4-04-compare")

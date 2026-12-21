@@ -123,7 +123,7 @@ function set.refreshLive(widget, now)
   widget.liveAt = now + 0.5
   local c = wm.cfg()
   for key, field in pairs(widget.liveFields) do
-    local src = c.sensors[key].src
+    local src = wm.asSrc(c.sensors[key].src)
     local text = "Not set"
     if src then
       local ok, v = pcall(function() return src:stringValue() end)

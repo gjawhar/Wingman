@@ -368,7 +368,7 @@ do
       tr.volt[i], tr.eng[i] = 7.9, 1
       tr.vfr24[i], tr.vfr9[i], tr.rssi24[i], tr.rssi9[i] = false, false, false, false
     end
-    WM.S.traceCache, WM.S.detailCache = { ts = rep.ts, trace = tr }, nil
+    WM.S.traceCache, WM.S.detailCache = { ts = rep.ts, trace = tr, counted = 150 }, nil
     for _ = 1, 4 do REG.wakeup(W) end
     shot("std_detail_t2_trace", 784, 294, "4.0 detail with a timeline (made-up trace)")
     W.detailSel = nil

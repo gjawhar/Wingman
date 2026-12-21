@@ -330,17 +330,32 @@ function wm.sensorChanged(key, src)
   c.sensors[key].src, c.sensors[key].auto = src, false     -- hand-picked: never swapped automatically
 end
 
+-- The metrics each sensor feeds (a sensor change restarts these).
+local SENSOR_METRICS = { rpm = { "runup", "ftRpm" }, t1 = { "t1max", "spread" }, t2 = { "t2max", "spread" },
+                         volt = { "sag" }, vfr24 = { "vfr24" }, vfr9 = { "vfr9" }, rssi24 = { "rssi24" }, rssi9 = { "rssi9" } }
+wm.SENSOR_METRICS = SENSOR_METRICS
+
 function wm.commitSensorChanges()
   local snap = S.sensorsAtOpen
   if not snap then return end
   S.sensorsAtOpen = nil
   local c = wm.cfg()
-  for key, oldName in pairs(snap) do
-    local new = srcName(c.sensors[key].src) or ""
-    if new ~= oldName and S.loadedKey then
-      local line = H.sensorLine(os.time(), key, new)
-      wm.appendLog(line)
-      H.addRow(line)
+  -- 4.0 (Gihad 2026-12-21, card): the row names the METRICS the sensor feeds; 3.1.0
+  -- wrote the sensor key (rpm, t1, t2, volt), which matches no metric, so those changes
+  -- never restarted anything. Old rows stay as written (spec 1.0 frozen).
+  local done, t = {}, os.time()
+  for _, key in ipairs(wm.SENSORS) do
+    local oldName = snap[key]
+    local new = oldName and (srcName(c.sensors[key].src) or "")
+    if oldName and new ~= oldName and S.loadedKey then
+      for _, m in ipairs(SENSOR_METRICS[key] or { key }) do
+        if not done[m] then
+          done[m] = true
+          local line = H.sensorLine(t, m, new)
+          wm.appendLog(line)
+          H.addRow(line)
+        end
+      end
     end
   end
 end
@@ -545,15 +560,21 @@ local FILE_COL = { t = 1, rpm = 2, t1 = 3, t2 = 4, volt = 5, vfr24 = 6, vfr9 = 7
 markerIn = function(slot)
   local f = io.open(tracePath(slot), "r")
   if not f then return nil end
-  local found, lines = nil, 0
+  local found = nil
   pcall(function()
     -- the marker lands within the ground rows plus the counter's delay (a few minutes);
-    -- a trace with none (a ground-only session) must not be read to its end
-    while lines < GROUND_LINE_CAP + 200 do
-      local line = f:read("*line")
-      if line == nil then break end
-      lines = lines + 1
-      if string.sub(line, 1, 9) == "#counted," then found = tonumber(string.match(line, "^#counted,(%d+)")) break end
+    -- a trace with none (a ground-only session) must not be read to its end.
+    -- 4.0: numeric 2 KB reads searched with string.find (C side, a few VM instructions
+    -- per chunk), the tail of each chunk carried so a marker split across two is found.
+    local carry, bytes, limit = "", 0, (GROUND_LINE_CAP + 200) * 60
+    while bytes < limit do
+      local s = f:read(2048)
+      if s == nil or s == "" then break end
+      bytes = bytes + #s
+      local buf = carry .. s
+      local m = string.match(buf, "\n#counted,(%d+)\r?\n")
+      if m then found = tonumber(m) break end
+      carry = string.sub(buf, -40)
     end
   end)
   pcall(function() f:close() end)
@@ -569,7 +590,7 @@ end
 -- Trace reading (4.0): a resumable job that reads numeric 2 KB chunks (BEST_PRACTICES 3a),
 -- so the Detail of an older flight fills over a few wakeups instead of one ~14k tick.
 -- wm.readTrace runs the same job to the end for the callers that need it at once.
-local TRACE_CHUNKS = 2              -- chunks read per wakeup while a Detail waits for its timeline
+local TRACE_CHUNKS = 1              -- 2 KB chunks per wakeup (~3.5k each under the harness, 55-byte rows)
 local TRACE_CHUNK = 2048
 
 local function traceClose(job)
@@ -617,26 +638,44 @@ end
 -- any line is parsed, and job.pos moves per line, so a slice cut short resumes cleanly.
 local function traceStep(job, chunks)
   local cap = TRACE_LINE_CAP + GROUND_LINE_CAP + 10
+  local find, sub, byte = string.find, string.sub, string.byte
+  local tr, want, step = job.out.trace, job.want, job.step
   for _ = 1, chunks do
     local s = job.f:read(job.size)
     if s == nil or s == "" then
-      local rest = string.sub(job.buf, job.pos)
+      local rest = sub(job.buf, job.pos)
       job.buf, job.pos = "", 1
       if rest ~= "" then traceLineIn(job, (string.gsub(rest, "\r$", ""))) end
       return traceFinish(job)
     end
-    job.buf = string.sub(job.buf, job.pos) .. s
-    job.pos = 1
+    local buf = sub(job.buf, job.pos) .. s
+    job.buf, job.pos = buf, 1
+    local pos, ls, le = 1, nil, nil
     while true do
-      local nl = string.find(job.buf, "\n", job.pos, true)
+      local nl = find(buf, "\n", pos, true)
       if not nl then break end
       local e = nl - 1
-      if string.byte(job.buf, e) == 13 then e = e - 1 end
-      local line = string.sub(job.buf, job.pos, e)
-      job.pos = nl + 1
-      traceLineIn(job, line)
-      if job.lines >= cap then return traceFinish(job) end
+      if byte(buf, e) == 13 then e = e - 1 end
+      if byte(buf, pos) == 35 then                -- "#": a marker line
+        traceLineIn(job, sub(buf, pos, e))
+        ls = nil
+      else
+        -- a data line: only every step-th one is cut out and parsed; the rest are
+        -- only counted (the last skipped one is kept as text at the chunk's end)
+        job.lines = job.lines + 1
+        local no = job.lineNo + 1
+        job.lineNo = no
+        if no % step == 0 then wm.traceLine(tr, sub(buf, pos, e), want) ls = nil job.lastLine = nil
+        else ls, le = pos, e end
+      end
+      pos = nl + 1
+      job.pos = pos
+      if job.lines >= cap then
+        if ls then job.lastLine = sub(buf, ls, le) end
+        return traceFinish(job)
+      end
     end
+    if ls then job.lastLine = sub(buf, ls, le) end
   end
   return "more"
 end
@@ -738,7 +777,8 @@ local function traceTick(ts)
     return true
   end
   if res == "more" then return false end
-  S.trJob, S.traceCache = nil, { ts = ts, trace = job.out.trace }
+  local o = job.out                             -- the takeoff mark, as seconds into the timeline
+  S.trJob, S.traceCache = nil, { ts = ts, trace = o.trace, counted = (o.counted and o.ts) and (o.counted - o.ts) or nil }
   return false                                  -- build the Detail next tick (keeps this one light)
 end
 
@@ -799,6 +839,10 @@ local function startLoad()
   S.loadedKey, S.lastRow, S.lastResult, S.lastSummary = nil, nil, nil, nil
   S.detailCache = nil
   dropTrace()
+  if S.orphans then
+    for _, o in ipairs(S.orphans) do if o.job then traceClose(o.job) end end
+    S.orphans = nil
+  end
   if not S.loadError then S.reportCache = nil end   -- after a failed read the counter page stays up while it retries
   local path, tmp = logPath(), dir() .. key() .. "_wm.tmp"
   local ld = { key = key(), path = path, phase = "read", keep = HISTORY_TRIM_TO, ring = {}, n = 0, sumLen = 0,
@@ -893,27 +937,51 @@ local function finishLoad(ld)
             if r.kind == "flight" and r.ts == counted then known = true break end
           end
           if not known then
-            local tr = wm.readTrace(slot, { "t1", "t2" })
-            local sum = { ts = counted, complete = false, endReason = "incomplete", dur = 0, seen = {} }
-            if tr and tr.n > 0 then
-              local c = tr.trace
-              sum.dur = math.floor((c.t[tr.n] or 0) - (c.t[1] or 0) + 0.5)
-              for i = 1, tr.n do
-                local a, b = c.t1[i], c.t2[i]
-                if a then sum.t1max = math.max(sum.t1max or a, a) end
-                if b then sum.t2max = math.max(sum.t2max or b, b) end
-              end
-            end
-            local res = H.evaluate(sum, { has = hasTable(), cylinders = wm.cylinders() })
-            local line = H.flightLine(sum, res)
-            wm.appendLog(line)
-            H.addRow(line)
-            core.diag("wm_incomplete", tostring(counted))
+            -- read over the next wakeups (orphanStep), not in this tick (4c)
+            S.orphans = S.orphans or {}
+            S.orphans[#S.orphans + 1] = { slot = slot, counted = counted, key = key() }
           end
         end
       end
     end
   end
+end
+
+-- A flight whose power was lost mid-air (a counted marker, no flight row): its trace is
+-- read in slices like the Detail's, then the incomplete row is written (once per boot).
+local function orphanWrite(o, tr)
+  local sum = { ts = o.counted, complete = false, endReason = "incomplete", dur = 0, seen = {} }
+  if tr and tr.n > 0 then
+    sum.dur = math.floor((tr.t[tr.n] or 0) - (tr.t[1] or 0) + 0.5)
+    for i = 1, tr.n do
+      local a, b = tr.t1[i], tr.t2[i]
+      if a then sum.t1max = math.max(sum.t1max or a, a) end
+      if b then sum.t2max = math.max(sum.t2max or b, b) end
+    end
+  end
+  local res = H.evaluate(sum, { has = hasTable(), cylinders = wm.cylinders() })
+  local line = H.flightLine(sum, res)
+  wm.appendLog(line)
+  H.addRow(line)
+  core.diag("wm_incomplete", tostring(o.counted))
+end
+
+local function orphanStep()
+  local o = S.orphans[1]
+  if not o.job then
+    o.job = traceBegin(o.slot, { "t1", "t2" }) or false
+    if o.job then return end
+  end
+  local tr = nil
+  if o.job then
+    local ok, res = pcall(traceStep, o.job, TRACE_CHUNKS)
+    if ok and res == "more" then return end
+    traceClose(o.job)
+    if ok then tr = o.job.out.trace end
+  end
+  table.remove(S.orphans, 1)
+  if #S.orphans == 0 then S.orphans = nil end
+  orphanWrite(o, tr)
 end
 
 local function loadStep()
@@ -1168,6 +1236,9 @@ function wm.wakeup(now)
         if S.ld then loadSlice() end
       end
     end
+  end
+  if S.orphans and not S.ld then
+    if S.orphans[1].key ~= nil and S.orphans[1].key ~= k then S.orphans = nil else orphanStep() end
   end
   if S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC then
     if S.find and wm.cfg().on then findStep() end   -- a running sensor search uses the ticks between samples
@@ -1584,11 +1655,12 @@ function wm.buildDetail(k, rep)
                    vfr24 = "vfr24", vfr9 = "vfr9", rssi24 = "rssi24", rssi9 = "rssi9" })[k]
   -- every column is read the first time (300 rows x 10 columns is small), so the
   -- next metric of the same flight costs no file access at all
+  -- the timeline comes only from S.traceCache, filled in slices by traceTick (wm.detail);
+  -- no cache = not read yet ("Loading..."); a harness fills it with wm.traceFor itself
   local tc = S.traceCache
   if not (tc and tc.ts == rep.ts) then
-    local tr = wm.traceFor(rep.ts, nil)         -- a direct call (harness): read it all now
-    tc = { ts = rep.ts, trace = tr and tr.trace or false }
-    S.traceCache = tc
+    if rep.ts then return nil end
+    tc = { trace = false }
   end
   local trace = tc.trace or nil
   -- two plain arrays, no table per point (a long flight's Detail was a ~10k tick, 4f)
@@ -1636,8 +1708,8 @@ function wm.buildDetail(k, rep)
   local d = { key = k, label = info.label, hint = hint, value = info.value, usual = info.usual, word = info.word, colour = info.colour,
            range = info.range, pt = pt, pv = pv, np = np, limit = limit, trend = trend, raw = info.raw,
            changeIndex = idx, changeCount = #rep.changes, changes = rep.changes, number = rep.number,
-           counted = S.lastSummary and S.lastSummary.ts == rep.ts and S.lastSummary.countedAt and
-                     (S.lastSummary.countedAt - S.lastSummary.startAt) or nil }
+           counted = (S.lastSummary and S.lastSummary.ts == rep.ts and S.lastSummary.countedAt and
+                     (S.lastSummary.countedAt - S.lastSummary.startAt)) or tc.counted or nil }
   if wm.preparePlot then wm.preparePlot(d) end   -- the screen's plot, built here so paint only draws
   return d
 end

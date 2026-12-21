@@ -70,13 +70,14 @@ CATEGORY_ANALOG, CATEGORY_SYSTEM_EVENT, TELEMETRY_ACTIVE, TEXT_LEFT = 1, 2, 3, 0
 DOTTED, SOLID = 1, 0
 
 local drawn = {}
+curColour, textColour = nil, {}
 local function FontH() return 18 end
 lcd = {
   getWindowSize = function() return WIN_W or 784, WIN_H or 294 end,
   RGB = function(r, g, b) return { r, g, b } end,
-  color = function() end, font = function() end, pen = function() end,
+  color = function(c) curColour = c end, font = function() end, pen = function() end,
   getTextSize = function(t) return #tostring(t) * 9, FontH() end,
-  drawText = function(x, y, t) drawn[#drawn + 1] = tostring(t) end,
+  drawText = function(x, y, t) drawn[#drawn + 1] = tostring(t) textColour[tostring(t)] = curColour end,
   drawFilledRectangle = function() end, drawRectangle = function() end,
   drawFilledCircle = function() end, drawLine = function() end,
   invalidate = function() invalidates = (invalidates or 0) + 1 end, darkMode = function() return true end,
@@ -818,6 +819,17 @@ SW.trigger = true
 step(0.5, 20)
 print("     after limit run: state=" .. tostring(wm.state()) .. " engine=" .. tostring(app.wm and require == nil) .. " spoken=" .. #spoken .. " live.t2=" .. tostring((wm.live() or {}).t2) .. " live.rpm=" .. tostring((wm.live() or {}).rpm) .. " engine=" .. tostring((wm.live() or {}).engine))
 check("temperature limit spoken", #spoken >= 1 and spoken[1][1] == 400 and spoken[1][2] == UNIT_FAHRENHEIT, spoken[1] and spoken[1][1])
+if DIST_MODE then
+  -- 4.0 (Gihad, card 2026-12-21): a cylinder over its alarm limit reads red on Live
+  local was = widget.view
+  widget.view = "live"
+  textColour = {}
+  paint()
+  local c2, c1 = textColour["400°"], textColour["220°"] or textColour["150°"]
+  local red = c2 and c2[1] > 200 and c2[2] < 100
+  check("4.0: Live shows an over-limit cylinder in red", red, c2 and table.concat(c2, ","))
+  widget.view = was
+end
 
 -- erase wipes Wingman too
 widget.pending.erase = true
@@ -1146,6 +1158,21 @@ do
   check("timing probe wrote a perf row from wakeup", row ~= nil and row:find("paint n=", 1, true) ~= nil, row)
   check("perf row carries the lite-wait and wakeup-gap fields", row ~= nil and row:find("litewait n=", 1, true) ~= nil and row:find("gap=", 1, true) ~= nil, row)
   if row then print("     " .. row:sub(1, 120)) end
+end
+if DIST_MODE then
+  -- 4.0 (Gihad, card 2026-12-21): a sensor change restarts the METRICS it feeds
+  settle()
+  local path = "SCRIPTS:/FlightCountData/" .. core.S.key .. "_wm.csv"
+  local before = FS[path] or ""
+  local fake = { name = function() return "Other RPM" end, value = function() return 0 end }
+  wm.sensorChanged("rpm", fake)
+  wm.sensorChanged("t1", fake)
+  registered.write(widget)
+  local added = string.sub(FS[path] or "", #before + 1)
+  local function has(m) return added:find(",sensor," .. m .. ",", 1, true) ~= nil end
+  check("4.0: an RPM sensor change restarts run-up and full-throttle RPM", has("runup") and has("ftRpm"), added)
+  check("4.0: a cylinder 1 sensor change restarts its max temp and the spread", has("t1max") and has("spread"), added)
+  check("4.0: no sensor-key rows (3.1.0 wrote rpm/t1, which restarted nothing)", not has("rpm") and not has("t1"), added)
 end
 print(string.format("\n%d checks, %d failed", checks, failures))
 if failures > 0 then error("wm_smoke: failures") end

@@ -100,6 +100,8 @@ local function shortLabel(l)
   return l
 end
 
+scr.shortLabel = shortLabel
+
 local function shortWord(w)
   w = string.gsub(w, "^Learning (%d+) of (%d+)$", "Learning %1/%2")
   return w
@@ -889,6 +891,7 @@ end
 
 function scr.view(widget)
   if widget.full == false then widget.homeReport = false return "home" end   -- smaller slots: scr.paintSmall
+  if widget.view == "compare" then return "compare" end   -- W-24, opened from settings; over the live switch too
   -- The live switch (W-23, Gihad 2026-12-21): before a flight it shows the live screen;
   -- after the flight, until the next engine start, the report table. A tap that hits no
   -- button flips between the two, both ways (widget.liveFlip).
@@ -916,6 +919,8 @@ function scr.paint(widget, w, h, view)
   draw.rect(0, 0, w, h, p.bg)
   if view == "live" then paintLive(widget, w, h, p)
   elseif view == "detail" then paintDetail(widget, w, h, p)
+  elseif view == "compare" then
+    if M.wmcmp then M.wmcmp.paint(widget, w, h, p) else draw.text(18, 10, "Loading...", p.sub, "s") end
   else paintReport(widget, w, h, p) end
   if core.cfg().border then
     lcd.color(p.grid)
@@ -946,6 +951,11 @@ function scr.event(widget, category, value, x, y)
   local back = isKey and (value == KEY_EXIT_BREAK or value == KEY_RTN_BREAK)
   local right = isKey and value == KEY_ROTARY_RIGHT
   local left = isKey and value == KEY_ROTARY_LEFT
+  if view == "compare" then
+    if M.wmcmp then return M.wmcmp.event(widget, category, value, x, y) end
+    if back or isTouch then widget.view = "home" return true end
+    return false
+  end
   if view == "live" then
     if enter or back or isTouch then
       widget.liveFlip = not widget.liveFlip       -- to the report (and a tap there comes back)

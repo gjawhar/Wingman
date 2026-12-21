@@ -1234,5 +1234,62 @@ if DIST_MODE then
   if not lf and app.M and app.M.wmh then for _, r in ipairs(app.M.wmh.rows()) do if r.kind == "flight" then lf = r end end end
   check("setups: a reload joins the fsetup row onto its flight", lf and lf.setup == 2, lf and lf.setup)
 end
+if DIST_MODE then
+  -- 4.0 Compare planes (W-24): sides are setups; median of each side's last 10 flights
+  local D = "SCRIPTS:/FlightCountData/"
+  local own = core.S.key
+  local function row(ts, t1, ft) return string.format("%d,flight,1,300,%d,280,60,6400,%d,0.30,96,93,62,58,,,kill,80,0,", ts, t1, ft) end
+  local L = {}
+  for i = 1, 14 do L[#L + 1] = row(1790000000 + i * 600, 220 + i, 6900) end            -- no setup: old flights
+  for i = 1, 12 do L[#L + 1] = row(1791000000 + i * 600, 230, 6700) L[#L + 1] = (1791000000 + i * 600) .. ",fsetup,1" end
+  for i = 1, 3 do L[#L + 1] = row(1792000000 + i * 600, 240, 6650) L[#L + 1] = (1792000000 + i * 600) .. ",fsetup,2" end
+  L[#L + 1] = "1792009999,flight,0,30,250,290,40,,,0.1,,,,,,,kill,80,0,"           -- incomplete: not compared
+  L[#L + 1] = "1792009999,fsetup,2"
+  FS[D .. own .. "_wm.csv"] = table.concat(L, "\n") .. "\n"
+  FS[D .. own .. "_setups.csv"] = "1791000000,setup,1,GP-76,24,9,\n1792000000,setup,2,GP-76,24,10,New carb\n"
+  FS[D .. "M9_wm.csv"] = row(1790500000, 210, 7400) .. "\n" .. row(1790500600, 214, 7380) .. "\n"
+  local idx = core.S.index
+  idx[#idx + 1] = { key = "M9", file = "carf.bin", rxid = "", name = "CARF EXTRA 330", created = "", v1 = "" }
+  wm.S.loadedKey = nil
+  step(0.05, 3); settle(); step(0.05, 4)
+  widget.view = "compare"
+  local worst = 0
+  for _ = 1, 200 do
+    step(0.05, 1)
+    if lastWakeup > worst then worst = lastWakeup end
+    if widget.cmp and widget.cmp.built then break end
+  end
+  local st = widget.cmp
+  check("compare: built from the files in slices", st and st.built, st and st.ci)
+  check("compare: no wakeup over 10k while reading", worst < 10000, worst)
+  check("compare: left side is this plane's current setup", st and st.L.line:find("GP%-76") and st.L.line:find("24x10") and st.L.n == 3, st and st.L.line)
+  local function rowOf(lbl) for _, r in ipairs(st and st.rows or {}) do if r.label == lbl then return r end end end
+  local r1 = rowOf("Cylinder 1 max temp")
+  check("compare: right side starts at the plane's earlier setup", st and st.R and st.R.line:find("24x9") and st.R.n == 10, st and st.R and st.R.line)
+  check("compare: medians and Difference (right vs left)", r1 and r1.left == "240°" and r1.right == "230°" and r1.diff == "-10°", r1 and (r1.left .. " " .. r1.right .. " " .. r1.diff))
+  drawn = {}
+  check("compare: paints without error", paint() == nil and errorsDrawn() == nil, errorsDrawn())
+  check("compare: paint under 10k", lastPaint < 10000, lastPaint)
+  local seen = {}
+  for _, t in ipairs(drawn) do seen[t] = true end
+  check("compare: headings", seen["Median of the last"] and seen["Difference"] and seen["right vs left"])
+  registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
+  for _ = 1, 100 do step(0.05, 1) if widget.cmp.built then break end end
+  check("compare: the wheel moves to the flights with no setup", widget.cmp.R and widget.cmp.R.line == "No setup recorded" and widget.cmp.R.n == 10, widget.cmp.R and widget.cmp.R.line)
+  local r1b = nil
+  for _, r in ipairs(widget.cmp.rows) do if r.label == "Cylinder 1 max temp" then r1b = r end end
+  check("compare: no-setup side = median of its last 10 flights", r1b and r1b.right == "230°", r1b and r1b.right)
+  registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
+  local worst2 = 0
+  for _ = 1, 100 do step(0.05, 1) if lastWakeup > worst2 then worst2 = lastWakeup end if widget.cmp.built then break end end
+  check("compare: another model (no setups file) shows its flights", widget.cmp.R and widget.cmp.R.name == "CARF EXTRA 330" and widget.cmp.R.n == 2, widget.cmp.R and widget.cmp.R.name)
+  WIN_W, WIN_H = 800, 480
+  drawn = {}
+  check("compare: full screen paints without error", paint() == nil and errorsDrawn() == nil, errorsDrawn())
+  WIN_W, WIN_H = nil, nil
+  registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
+  check("compare: RTN goes back to the Report", wms.view(widget) == "report" and widget.cmp == nil, wms.view(widget))
+  table.remove(idx)
+end
 print(string.format("\n%d checks, %d failed", checks, failures))
 if failures > 0 then error("wm_smoke: failures") end

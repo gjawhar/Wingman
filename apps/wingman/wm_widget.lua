@@ -148,6 +148,15 @@ return function(M)
     if M.wmset then M.wmset.refreshLive(widget, os.clock()) end   -- live values beside the sensor rows
     widget.curView = wms.view(widget)
     wm.precompute(widget.curView, widget.detailKey)
+    if widget.curView == "compare" then                -- W-24: loaded the first time it opens (rule 4c)
+      if not M.wmcmp then
+        local ok, err = pcall(M.need, "wm_compare.lua")
+        if not ok or not M.wmcmp then pcall(core.diag, "wm_loaderr", tostring(err)) widget.view = "home" end
+      elseif M.wmcmp then
+        local ok, err = pcall(M.wmcmp.wakeup, widget)
+        if not ok then pcall(core.diag, "wm_cmperr", tostring(err)) widget.view, widget.cmp = "home", nil end
+      end
+    end
     if widget.curView == "home" and wm.cfg().on then wms.preparePanel() end   -- the last-flight panel's strings
     -- the pop-up's Show details button sends every widget to the Report
     if wm.S.wantId and wm.S.wantId ~= widget.wantSeen then

@@ -90,6 +90,9 @@ lcd = {
       curPen == DOTTED and ' stroke-dasharray="2 3"' or '')
   end,
   pen = function(v) curPen = v end,
+  drawFilledTriangle = function(x1, y1, x2, y2, x3, y3)
+    ops[#ops + 1] = string.format('<polygon points="%d,%d %d,%d %d,%d" fill="%s"/>', x1, y1, x2, y2, x3, y3, curCol)
+  end,
   drawFilledCircle = function(x, y, r)
     -- Ethos fills a (2r+1) px disc; r + 0.5 reproduces that footprint
     ops[#ops + 1] = string.format('<circle cx="%.1f" cy="%.1f" r="%.1f" fill="%s"/>', x + 0.5, y + 0.5, r + 0.5, curCol)
@@ -376,6 +379,40 @@ do
     W.view, W.detailKey, W.detailSel = "detail", "t1max", nil
     for _ = 1, 4 do REG.wakeup(W) end
     shot("std_detail_t1_trace", 784, 294, "4.0 detail, a normal reading")
+    -- 4.0 Compare (W-24): the last 4 flights on setup 1 (new carb, 24x10), the rest
+    -- before any setup; a second plane with its own flights
+    local last4 = {}
+    for i = #ts - 3, #ts do last4[tostring(ts[i])] = true end
+    local out = {}
+    for line in FS[DATA .. "M1_wm.csv"]:gmatch("[^\n]+") do
+      out[#out + 1] = line
+      local t = line:match("^(%d+),flight,")
+      if t and last4[t] then out[#out + 1] = t .. ",fsetup,1" end
+    end
+    FS[DATA .. "M1_wm.csv"] = table.concat(out, "\n") .. "\n"
+    FS[DATA .. "M1_setups.csv"] = ts[#ts - 3] .. ",setup,1,GP-76,24,10,New carb\n"
+    local carf = {}
+    for i = 1, 8 do
+      carf[#carf + 1] = wmRow(ts[i], { dur = 400, t1 = 278 + i % 5, t2 = 304 + i % 4, ru = 7120 + i * 5, ft = 7380 + i * 7,
+        sag = 0.26, vfr24 = 82, vfr9 = 83, r24 = 41, r9 = 46 }, words())
+    end
+    FS[DATA .. "M2_wm.csv"] = table.concat(carf)
+    local idx = CORE.S.index
+    idx[#idx + 1] = { key = "M2", file = "carf.bin", rxid = "", name = "CARF EXTRA 330", created = "", v1 = "" }
+    WM.S.loadedKey, WM.S.setupKey, WM.S.loadTriedAt = nil, nil, nil
+    for _ = 1, 400 do REG.wakeup(W) if WM.S.loadedKey and WM.S.setupKey == CORE.S.key and not WM.S.sj then break end end
+    W.view, W.cmp = "compare", nil
+    for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
+    shot("std_compare_self", 784, 294, "4.0 Compare: this plane's setup vs its flights before any setup")
+    shot("fs_compare_self", 800, 480, "4.0 Compare at full screen")
+    M_EVENT = true
+    REG.event(W, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
+    for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
+    shot("std_compare_other", 784, 294, "4.0 Compare: against another plane")
+    shot("fs_compare_other", 800, 480, "4.0 Compare: another plane at full screen")
+    W.view, W.cmp = "home", nil
+    table.remove(idx)
+    FS[DATA .. "M2_wm.csv"], FS[DATA .. "M1_setups.csv"] = nil, nil
   end
   W.view = "home"
   local LV = { ["LEFT TEMP"] = 221, ["RIGHT TEMP"] = 268, ["ENGINE RPM"] = 6290, ["RxBatt"] = 7.9 }

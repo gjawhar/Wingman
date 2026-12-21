@@ -297,9 +297,13 @@ function wm.adoptStored()
   local at = tonumber(st) or 0
   if cur and cur.adoptedAt ~= nil and at <= cur.adoptedAt then return false end
   local c = defaultCfg()
-  c.on = true                                -- always on (W-01): a stored 3.x "off" is ignored
-  c.kill = storage.read("wmKill")
-  c.live = storage.read("wmLive")
+  -- Ethos storage is POSITIONAL: read() returns values in write order and ignores the key
+  -- (QA sim 26.2.1, 2026-12-21). Every key wm.store writes is read here in the same order,
+  -- wmOn included, or each setting after it lands in the wrong field.
+  storage.read("wmOn")                       -- always on (W-01): a stored 3.x "off" is ignored
+  c.on = true
+  c.kill = asSrc(storage.read("wmKill"))      -- switches too: a boolean comes back for an empty slot
+  c.live = asSrc(storage.read("wmLive"))
   local tl = tonumber(storage.read("wmTempLimit"))
   c.tempLimit = (tl and tl > 0) and tl or nil
   c.voltLimit = tonumber(storage.read("wmVoltLimit")) or 72
@@ -313,6 +317,9 @@ function wm.adoptStored()
   return true
 end
 
+-- Write order is the read order (wm.adoptStored, after the counter's five keys in
+-- W.write): never reorder, drop or insert a key without changing both, and keep 3.1.0's
+-- order so an upgrade reads its stored copy correctly.
 function wm.store(now)
   local c = wm.cfg()
   c.at = now or os.time()
@@ -1246,6 +1253,7 @@ local function sticks()
 end
 
 local function switchOn(src)
+  src = asSrc(src)
   if not src then return nil end
   local ok, st = pcall(src.state, src)
   return ok and st == true

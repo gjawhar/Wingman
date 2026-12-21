@@ -44,9 +44,9 @@ function set.section(widget)
   -- are filled by the next wakeup; the pickers and live slots follow on their own.
   wm.requestFind()
   local ln = line("Ignition switch (ends the flight)")
-  form.addSwitchField(ln, nil, function() return c.kill end, function(val) c.kill = val end)
+  form.addSwitchField(ln, nil, function() return c.kill end, function(val) c.kill = wm.asSrc(val) end)
   ln = line("Live screen switch")
-  form.addSwitchField(ln, nil, function() return c.live end, function(val) c.live = val end)
+  form.addSwitchField(ln, nil, function() return c.live end, function(val) c.live = wm.asSrc(val) end)
 
   local celsius = wm.tempIsCelsius()
   ln = line("Temperature limit")

@@ -50,6 +50,9 @@ local function addFlight(d, fl, id)
   if #ts > KEEP then table.remove(ts, 1) end
   for i, k in ipairs(KEYS) do
     local v = fl[i]
+    -- full-throttle RPM from before the 4.0 rule (first second dropped) reads ~85 RPM low:
+    -- not comparable, so only values after the plane's upgrade marker count
+    if v and k == "ftRpm" and not d.ftNew then d.ftOld = true v = nil end
     if v then
       local list = g.v[k]
       list[#list + 1] = v
@@ -86,6 +89,7 @@ local function logLine(d, line)
     return
   end
   if job.pend then addFlight(d, job.pend, nil) job.pend = nil end   -- no fsetup row: "No setup recorded"
+  if kind == "sensor" and string.find(line, ",sensor,ftRpm,4.0 full-throttle rule", 1, true) then d.ftNew = true end
   if kind == "flight" then
     local fl = parseFlight(line)
     if fl then job.pend = fl end
@@ -235,12 +239,23 @@ end
 
 local function build(st)
   local own = st.own
-  local L = side(own, st.ownId)
+  local L = side(own, st.leftId or st.ownId)
+  if st.standIn and L.whens then
+    -- copy draft: the stand-in says these are the flights before the current setup
+    for i, x in ipairs(L.whens) do L.whens[i] = "Earlier: " .. x end
+  elseif L.n == 0 then
+    L.whens = { "No flights yet" }                         -- copy draft: why the column is empty
+  end
   local R = st.cands[st.ci] and side(st.cands[st.ci].key, st.cands[st.ci].id) or nil
+  if R and R.n == 0 then R.whens = { "No flights yet" } end    -- copy draft: why the column is empty
   local rows = {}
   for i, k in ipairs(KEYS) do
     local a, b = L.med[k], R and R.med[k]
-    if a or b then
+    -- full-throttle RPM stays as a row of dashes while only pre-4.0 values exist, so it
+    -- doesn't vanish from the table after the upgrade
+    local ftOld = k == "ftRpm" and ((data[own] and data[own].ftOld) or
+      (st.cands[st.ci] and data[st.cands[st.ci].key] and data[st.cands[st.ci].key].ftOld))
+    if a or b or ftOld then
       rows[#rows + 1] = { label = LABELS[i], short = M.wms.shortLabel(LABELS[i]),
         left = a and wm.fmtValue(k, shown(k, a)) or "--", right = b and wm.fmtValue(k, shown(k, b)) or "--",
         diff = (a and b) and signed(k, a, b) or "--" }
@@ -278,7 +293,22 @@ function C.wakeup(widget)
     end
   end
   if not need then
-    if not st.cands then st.cands = candidates(own, st.ownId) end
+    if not st.cands then
+      -- a current setup not flown yet: the left side stands in with the plane's most
+      -- recently flown setup (or its flights before any setup), labelled as earlier
+      -- flights, so Compare is never empty for a plane already flown (Gihad, 23:49)
+      st.leftId = st.ownId
+      local g = d.groups[st.ownId]
+      if not (g and g.n > 0) then
+        local best, bestTs = nil, nil
+        for id, og in pairs(d.groups) do
+          local last = og.n > 0 and og.ts[#og.ts]
+          if last and id ~= st.ownId and (not bestTs or last > bestTs) then best, bestTs = id, last end
+        end
+        if best then st.leftId, st.standIn = best, true end
+      end
+      st.cands = candidates(own, st.leftId)
+    end
     local c = st.cands[st.ci]
     if c and not data[c.key].log then need = { c.key, "log" }
     elseif c and c.id == 0 and not (data[c.key].groups[0] and data[c.key].groups[0].n > 0) then
@@ -320,26 +350,32 @@ prepare = function(st, w, h)
   local fsub = full and "s" or "xs"
   local function sideText(s, box)
     if not s then return nil end
-    local nw = box and colW - 34 or colW - 8
+    -- inside the box everything stays clear of its right edge and of the arrows
+    -- (Gihad's X20RS, 1.6.6: the name ran into the left arrow, the dates past the box)
+    -- the arrows sit at the right of the third line, so the name and setup line get
+    -- the box's full width (CARF EXTRA 330 fits)
+    local nw = box and (c3 - c2 - 22) or colW - 8
+    local room = box and (c3 - c2 - 22) or colW - 10
+    local room3 = box and (c3 - c2 - 62) or colW - 10
     local t = { nameFont = full and "b" or "sb" }
     if full then
-      for _, fn in ipairs({ "lb", "b" }) do
+      for _, fn in ipairs({ "lb", "b", "sb" }) do
         if draw.measure(fn, s.name) <= nw then t.nameFont = fn break end
       end
     end
     t.name = draw.fit(s.name, nw, t.nameFont)
     -- a setup line too wide at S (a long note) drops to XS before it is cut (design)
     t.lineFont = fsub
-    if fsub ~= "xs" and draw.measure(fsub, s.line) > colW - 10 then t.lineFont = "xs" end
-    t.line = draw.fit(s.line, colW - 10, t.lineFont)
+    if fsub ~= "xs" and draw.measure(fsub, s.line) > room then t.lineFont = "xs" end
+    t.line = draw.fit(s.line, room, t.lineFont)
     -- the third line (count and dates, or the note) on every size: in a screen with the
     -- title bar the slot is under 400 px, and without it two setups of one plane look
     -- the same (QA sim, X20RS 26.2.1)
     do
       if s.whens then
         t.when = s.whens[#s.whens]
-        for _, x in ipairs(s.whens) do if draw.measure("xs", x) <= colW - 10 then t.when = x break end end
-        t.when = draw.fit(t.when, colW - 10, "xs")
+        for _, x in ipairs(s.whens) do if draw.measure("xs", x) <= room3 then t.when = x break end end
+        t.when = draw.fit(t.when, room3, "xs")
       end
     end
     return t
@@ -372,7 +408,7 @@ function C.paint(widget, w, h, p)
       local b = headerBox(w, full)
       draw.round(b.x, b.y, b.w, b.h, 6, p.tile)
       -- previous / next arrows drawn as triangles (no glyph needed)
-      local ax, ay = c3 - 44, full and 14 or 10
+      local ax, ay = c3 - 56, full and 57 or 43      -- right arrow ends 8 px inside the box, on line 3
       lcd.color(p.sub)
       pcall(lcd.drawFilledTriangle, ax, ay + 5, ax + 8, ay, ax + 8, ay + 10)
       pcall(lcd.drawFilledTriangle, ax + 26, ay, ax + 34, ay + 5, ax + 26, ay + 10)

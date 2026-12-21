@@ -1428,6 +1428,47 @@ if DIST_MODE then
   table.remove(idx)
 end
 if DIST_MODE then
+  -- Gihad's radio (2026-12-21): a new setup not flown yet showed an all-dash column; the
+  -- left side now stands in with the plane's most recent flights, labelled "Earlier".
+  -- Full-throttle RPM before the 4.0 rule marker is left out (not comparable).
+  local D = "SCRIPTS:/FlightCountData/"
+  local own = core.S.key
+  local function row(ts, ft) return string.format("%d,flight,1,300,230,280,60,6400,%d,0.30,96,93,62,58,,,kill,80,0,", ts, ft) end
+  local keepWm, keepSu = FS[D .. own .. "_wm.csv"], FS[D .. own .. "_setups.csv"]
+  local L = {}
+  for i = 1, 4 do L[#L + 1] = row(1793000000 + i * 600, 6600) L[#L + 1] = (1793000000 + i * 600) .. ",fsetup,1" end
+  L[#L + 1] = "1793009000,sensor,ftRpm,4.0 full-throttle rule"
+  for i = 1, 3 do L[#L + 1] = row(1793010000 + i * 600, 6700) L[#L + 1] = (1793010000 + i * 600) .. ",fsetup,1" end
+  FS[D .. own .. "_wm.csv"] = table.concat(L, "\n") .. "\n"
+  FS[D .. own .. "_setups.csv"] = "1793000000,setup,1,GP-76,24,10,\n1793020000,setup,2,GP-123,0,0,\n"
+  wm.S.loadedKey, wm.S.setupKey = nil, nil
+  step(0.05, 3); settle(); step(0.05, 6)
+  check("stand-in: the current setup is the new one", wm.setup() and wm.setup().id == 2, wm.setup() and wm.setup().id)
+  widget.view, widget.cmp = "compare", nil
+  for _ = 1, 200 do step(0.05, 1) if widget.cmp and widget.cmp.built then break end end
+  local st = widget.cmp
+  check("stand-in: a setup not flown yet shows the plane's earlier flights, labelled",
+    st and st.standIn and st.L.line == "GP-76, 24x10" and st.L.whens and st.L.whens[1]:find("^Earlier: 7 flights") ~= nil,
+    st and (tostring(st.L.line) .. " | " .. tostring(st.L.whens and st.L.whens[1])))
+  local ft = nil
+  for _, r in ipairs(st and st.rows or {}) do if r.label == "Full-throttle RPM" then ft = r end end
+  check("compare: full-throttle RPM counts only flights after the 4.0 rule marker", ft and ft.left == "6,700", ft and ft.left)
+  check("stand-in: the empty new setup is a side on the right, saying it has no flights",
+    (function()
+      for _ = 1, 6 do
+        local R = widget.cmp and widget.cmp.R
+        if R and R.line == "GP-123, prop not set" then return R.whens and R.whens[1] == "No flights yet" end
+        registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
+        for _ = 1, 100 do step(0.05, 1) if widget.cmp.built then break end end
+      end
+      return false
+    end)())
+  registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
+  FS[D .. own .. "_wm.csv"], FS[D .. own .. "_setups.csv"] = keepWm, keepSu
+  wm.S.loadedKey, wm.S.setupKey = nil, nil
+  step(0.05, 3); settle(); step(0.05, 6)
+end
+if DIST_MODE then
   -- PM (W-20 AC, brief rev 98): erasing history keeps the setups
   local D = "SCRIPTS:/FlightCountData/"
   local own = core.S.key

@@ -17,18 +17,28 @@ except ImportError:
     import lupa
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "Wingman")
+# Wingman 4's modules (apps/wingman, family module shape) by default; --ref runs the same
+# scenarios on 3.1.0 as released (Wingman/), which returned its table directly.
+REF = "--ref" in sys.argv
+if REF:
+    sys.argv.remove("--ref")
+SRC = os.path.join(ROOT, "Wingman") if REF else os.path.join(ROOT, "apps", "wingman")
 DT = 0.27
 lua = lupa.LuaRuntime(unpack_returned_tuples=True)
+MODS = lua.table()
 
 
-def load(name):
+def load(name, key):
     with open(os.path.join(SRC, name), encoding="utf-8") as fh:
-        return lua.execute(fh.read())
+        r = lua.execute(fh.read())
+    if REF:
+        return r
+    r(MODS)
+    return MODS[key]
 
 
-F = load("wm_flight.lua")
-H = load("wm_history.lua")
+F = load("wm_flight.lua", "wmf")
+H = load("wm_history.lua", "wmh")
 T = lua.table_from
 
 fails = []

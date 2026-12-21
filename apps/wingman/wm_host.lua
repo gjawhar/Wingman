@@ -1,0 +1,1340 @@
+-- Wingman host: the glue between Ethos and the two pure modules.
+--   wm_flight.lua  the tracker (states, sampling, limits)
+--   wm_history.lua the flight log and the usual ranges
+-- This file owns everything that touches Ethos or the card for Wingman:
+-- settings (shared per model like the counter's), sensor lookup by name,
+-- the readings table handed to the tracker on every wakeup, the flight log
+-- and trace files beside the counter's own files, the post-flight dialog,
+-- speech, the result mark and the status-line messages.
+-- Design: docs/WINGMAN_DESIGN.md.
+
+-- Family module (build/MODULE_STANDARD.md): returns one function that receives the
+-- app's private table M and adds itself to it. Lifted from Wingman 3.1.0 for Wingman 4.0.0.
+return function(M)
+
+local core, F, H = M.core, M.wmf, M.wmh
+local wm = {}
+
+wm.SLOTS = 5                       -- trace files kept per model
+local TRACE_LINE_CAP = 2000        -- about 66 minutes at one row per 2 s
+local GROUND_LINE_CAP = 600        -- rows a ground run may write before the takeoff (20 min)
+local DETAIL_KEEP = 3              -- details cached at once (one per screen that can show one)
+local REPLAY_FILES = { "SCRIPTS:/Wingman/replay.csv", "SCRIPTS:/FlightCount2/replay.csv",
+                       "/scripts/Wingman/replay.csv", "/scripts/FlightCount2/replay.csv" }
+
+-- Ethos default names first, then the names seen on Gihad's radio.
+local NAMES = {
+  rpm    = { "RPM", "ENGINE RPM", "Rpm" },
+  t1     = { "Temp1", "LEFT TEMP", "CHT1", "Cyl1" },
+  t2     = { "Temp2", "RIGHT TEMP", "CHT2", "Cyl2" },
+  volt   = { "RxBatt", "Rx Batt", "RxBt" },
+  vfr24  = { "VFR 2.4G", "VFR" },
+  vfr9   = { "VFR 900M" },
+  rssi24 = { "RSSI 2.4G", "RSSI" },
+  rssi9  = { "RSSI 900M" },
+}
+wm.SENSORS = { "rpm", "t1", "t2", "volt", "vfr24", "vfr9", "rssi24", "rssi9" }
+wm.SAMPLE_SEC = 0.2        -- seconds between sensor samples (see wm.wakeup)
+wm.SENSOR_LABEL = { rpm = "RPM, ground and air", t1 = "Cylinder 1 temp", t2 = "Cylinder 2 temp", volt = "Voltage sag",
+                    vfr24 = "VFR 2.4G", vfr9 = "VFR 900M", rssi24 = "RSSI 2.4G", rssi9 = "RSSI 900M" }
+
+local resetTracker, counted   -- defined with the wakeup helpers below; used by erase and onTrace
+
+local S = {
+  cfgByModel = {},
+  needNl = false,       -- true while the log's last line lacks a newline (see appendLine)
+  loadedKey = nil, loadError = nil,
+  pending = {}, retryAt = 0,
+  slot = nil, slotTs = {}, slotMarker = {}, traceLines = 0, countedMarked = false,
+  lastResult = nil, lastSummary = nil, lastRow = nil,
+  wantView = nil,
+  sticks = nil, thrIdx = 2, telSrc = false,
+  formOpen = false,
+  replay = nil,
+  diagOnce = {},
+}
+wm.S = S
+
+-- ---------------------------------------------------------------- settings
+
+local function defaultCfg()
+  local sensors = {}
+  for _, k in ipairs(wm.SENSORS) do sensors[k] = { src = nil, on = true, filled = false } end
+  return { on = false, kill = nil, live = nil, tempLimit = nil, voltLimit = 72, sensors = sensors,
+           at = nil, adoptedAt = nil }
+end
+
+function wm.cfg()
+  local k = core.S.path
+  if not k then                       -- counter not bound yet: the model's own path, asked once a second
+    local t = os.time()
+    if S.cfgKeyAt ~= t then
+      S.cfgKeyAt = t
+      local ok, pth = pcall(model.path)
+      S.cfgKey = (ok and type(pth) == "string" and pth ~= "") and pth or "?"
+    end
+    k = S.cfgKey or "?"
+  end
+  local c = S.cfgByModel[k]
+  if not c and k ~= "?" and S.cfgByModel["?"] then     -- a copy read before the model path was known is ours
+    c = S.cfgByModel["?"]; S.cfgByModel["?"] = nil; S.cfgByModel[k] = c
+  end
+  if not c then c = defaultCfg(); S.cfgByModel[k] = c end
+  return c
+end
+
+local function safe(fn, ...)
+  local ok, a, b = pcall(fn, ...)
+  if ok then return a, b end
+  return nil
+end
+
+-- Source calls go through pcall directly: a closure per call, 22 times a second
+-- for a dozen sources, was most of the garbage this widget made.
+local function srcName(src)
+  if not src then return nil end
+  local ok, n = pcall(src.name, src)
+  return (ok and n ~= nil) and tostring(n) or nil
+end
+
+local function srcValue(src)
+  if not src then return nil end
+  local ok, v = pcall(src.value, src)
+  if ok and type(v) == "number" then return v end
+  return nil
+end
+
+function wm.tempIsCelsius()
+  local now = os.time()
+  if S.tempCAt == now then return S.tempC end     -- asked many times a second; answered once a second
+  local c = wm.cfg()
+  local src = c.sensors.t1.src or c.sensors.t2.src
+  local isC = false
+  if src and UNIT_CELSIUS then
+    local ok, u = pcall(src.unit, src)
+    isC = ok and u == UNIT_CELSIUS
+  end
+  S.tempC, S.tempCAt = isC, now
+  return isC
+end
+
+function wm.tempLimit()
+  local c = wm.cfg()
+  if c.tempLimit then return c.tempLimit end
+  return wm.tempIsCelsius() and F.CFG.tempLimit.C or F.CFG.tempLimit.F
+end
+
+function wm.voltLimit() return (wm.cfg().voltLimit or 72) / 10 end
+
+-- Every telemetry sensor on the model, grouped by name. Models accumulate dead
+-- duplicates (the Skywing has two "VFR 2.4G"), and a lookup by name returns the
+-- first one, which may be the dead one. Enumerating lets us prefer the one that
+-- is sending. Falls back to the plain name lookup where enumeration is missing.
+local function sensorsByName()
+  local out, any = {}, false
+  if CATEGORY_TELEMETRY_SENSOR then
+    local misses = 0
+    for m = 0, 199 do
+      local src = safe(system.getSource, { category = CATEGORY_TELEMETRY_SENSOR, member = m })
+      local n = src and srcName(src)
+      if n == "---" or n == "" then n = nil end     -- an empty slot can come back as a "---" Source (timers do on 26.x)
+      if n then
+        misses = 0
+        out[n] = out[n] or {}; table.insert(out[n], src); any = true
+      else
+        misses = misses + 1
+        if misses >= 12 then break end
+      end
+    end
+  end
+  return out, any
+end
+
+local function pickSource(name, byName)
+  local list = byName[name]
+  if not list or #list == 0 then return safe(system.getSource, name), false end
+  for i = #list, 1, -1 do
+    if srcValue(list[i]) ~= nil then return list[i], #list > 1 end   -- the one that is sending, newest first
+  end
+  return list[#list], #list > 1                                      -- else the newest, as the logs show
+end
+
+-- Find sensors: fills only the rows that are Not set (decision, part 2).
+-- Marks every row as tried, so the wakeup does not repeat the lookups until the
+-- next retry window (sensors discovered later are picked up within a minute).
+function wm.findSensors(force, fromForm)
+  local c, found = wm.cfg(), 0
+  local byName = sensorsByName()
+  for _, k in ipairs(wm.SENSORS) do
+    local s = c.sensors[k]
+    if force or not s.src then
+      for _, name in ipairs(NAMES[k]) do
+        local src, dup = pickSource(name, byName)
+        if src then
+          s.src, s.auto = src, true
+          found = found + 1
+          if dup then core.diag("wm_dup_sensor", k .. " " .. name) end
+          break
+        end
+      end
+    end
+    s.filled = true
+  end
+  -- a model without some sensors (no 900M, say) is re-enumerated less and less often
+  if not force and not fromForm then S.prefillGap = math.min((S.prefillGap or 30) * 2, 600) end   -- automatic retries back off
+  S.prefillAt = os.time() + (S.prefillGap or 60)
+  return found
+end
+
+-- The settings page asks; the next wakeup searches (wakeup has the instruction budget
+-- a form callback lacks), then asks Ethos to redraw the open page.
+function wm.requestFind() S.findAsked = true end
+
+-- With the plane on: an auto-filled sensor that has never sent a value while a
+-- same-named duplicate has, is swapped for the live one. Checked every 30 s.
+local function recheckDuplicates(c, tel)
+  local t = os.time()
+  if not tel or (t < (S.recheckAt or 0) and t > (S.recheckAt or 0) - 35) then return end
+  S.recheckAt = t + 30
+  local byName = nil
+  for _, k in ipairs(wm.SENSORS) do
+    local s = c.sensors[k]
+    if s.auto and s.src and not (S.sawValue or {})[k] then
+      byName = byName or sensorsByName()
+      local name = srcName(s.src)
+      local list = name and byName[name]
+      if list and #list > 1 then
+        for i = #list, 1, -1 do
+          if srcValue(list[i]) ~= nil then
+            s.src = list[i]
+            core.diag("wm_sensor_swap", k .. " " .. name)
+            break
+          end
+        end
+      end
+    end
+  end
+end
+
+local function needPrefill(c)
+  local anyMissing = false
+  for _, k in ipairs(wm.SENSORS) do
+    local s = c.sensors[k]
+    if not s.filled then return true end
+    if not s.src then anyMissing = true end
+  end
+  local t = os.time()
+  return anyMissing and (t >= (S.prefillAt or 0) or t < (S.prefillAt or 0) - 65)
+end
+
+-- Read one widget's saved copy (read callback); the newest stamp wins, as the counter does.
+function wm.adoptStored()
+  local st = storage.read("wmAt")
+  if st == nil then return false end
+  -- read() runs for the model being loaded; the counter's remembered path can still be the
+  -- PREVIOUS model's for a second or two after a switch (seen 2026-11-23: the Skywing's copy
+  -- was filed under the CARF's path, and the Skywing came up with every Wingman setting gone)
+  local pth = safe(function() return model.path() end)
+  local k = (type(pth) == "string" and pth ~= "") and pth or "?"
+  local cur = S.cfgByModel[k]
+  local at = tonumber(st) or 0
+  if cur and cur.adoptedAt ~= nil and at <= cur.adoptedAt then return false end
+  local c = defaultCfg()
+  c.on = storage.read("wmOn") == true
+  c.kill = storage.read("wmKill")
+  c.live = storage.read("wmLive")
+  local tl = tonumber(storage.read("wmTempLimit"))
+  c.tempLimit = (tl and tl > 0) and tl or nil
+  c.voltLimit = tonumber(storage.read("wmVoltLimit")) or 72
+  for _, key in ipairs(wm.SENSORS) do
+    c.sensors[key].src = storage.read("wmSrc_" .. key)
+    c.sensors[key].on = storage.read("wmOnS_" .. key) ~= false
+    c.sensors[key].filled = false   -- pre-fill is per power-up, never persisted: rows still Not set get another try
+  end
+  c.at, c.adoptedAt = st, at
+  S.cfgByModel[k] = c
+  return true
+end
+
+function wm.store(now)
+  local c = wm.cfg()
+  c.at = now or os.time()
+  c.adoptedAt = c.at
+  local function put(k, v) pcall(storage.write, k, v) end
+  put("wmAt", c.at)
+  put("wmOn", c.on == true)
+  put("wmKill", c.kill)
+  put("wmLive", c.live)
+  put("wmTempLimit", c.tempLimit or 0)       -- 0 = use the default for the sensor's unit
+  put("wmVoltLimit", c.voltLimit or 72)
+  for _, key in ipairs(wm.SENSORS) do
+    put("wmSrc_" .. key, c.sensors[key].src)
+    put("wmOnS_" .. key, c.sensors[key].on ~= false)
+  end
+end
+
+-- A sensor picked by hand restarts that metric's history (one `sensor` row per real change).
+-- The picker's setter fires on every wheel step; the sensor row (which starts that
+-- metric's history over) is written once, when the form is saved, and only when
+-- the sensor really differs from the one the form opened with.
+function wm.sensorChanged(key, src)
+  local c = wm.cfg()
+  S.sensorsAtOpen = S.sensorsAtOpen or {}
+  if S.sensorsAtOpen[key] == nil then S.sensorsAtOpen[key] = srcName(c.sensors[key].src) or "" end
+  c.sensors[key].src, c.sensors[key].auto = src, false     -- hand-picked: never swapped automatically
+end
+
+function wm.commitSensorChanges()
+  local snap = S.sensorsAtOpen
+  if not snap then return end
+  S.sensorsAtOpen = nil
+  local c = wm.cfg()
+  for key, oldName in pairs(snap) do
+    local new = srcName(c.sensors[key].src) or ""
+    if new ~= oldName and S.loadedKey then
+      local line = H.sensorLine(os.time(), key, new)
+      wm.appendLog(line)
+      H.addRow(line)
+    end
+  end
+end
+
+function wm.cylinders()
+  local c = wm.cfg()
+  return (c.sensors.t2.on and c.sensors.t2.src) and 2 or 1
+end
+
+local function hasTable()
+  local now = os.time()
+  if S.hasAt == now and S.has then return S.has end    -- asked every tick; settings change slowly
+  local c, has = wm.cfg(), S.has or {}
+  for _, k in ipairs(wm.SENSORS) do has[k] = (c.sensors[k].on and c.sensors[k].src) and true or false end
+  if wm.cylinders() == 1 then has.t2 = false end
+  S.has, S.hasAt = has, now
+  return has
+end
+wm.has = hasTable
+
+-- ---------------------------------------------------------------- files
+
+local function dir() return core.S.dir end
+local function key() return core.S.key end
+local function logPath() return dir() .. key() .. "_wm.csv" end
+local function tracePath(slot) return dir() .. key() .. "_t" .. slot .. ".csv" end
+local function tidxPath() return dir() .. key() .. "_tidx.csv" end   -- slot,start,counted per marker
+
+-- verify: success means the file grew (a full card looks like success otherwise)
+local function appendLine(path, line, verify)
+  local before = nil
+  if verify then
+    local _, st = core.exists(path)
+    before = (st and type(st.size) == "number") and st.size or nil
+  end
+  local f = io.open(path, "a")
+  if not f then return false end
+  local text = line .. "\n"
+  if verify and S.needNl then text = "\n" .. text end     -- the last line lost its newline: fresh line first
+  local ok = pcall(function() f:write(text) end)
+  pcall(function() f:close() end)
+  if not ok then return false end
+  if before then
+    local _, after = core.exists(path)
+    if after and type(after.size) == "number" then
+      if after.size >= before + #text then S.needNl = false return true end
+      if after.size > before then S.needNl = true end        -- part of the row landed
+      return false
+    end
+  end
+  if verify then S.needNl = false end
+  return true
+end
+
+local function queue(path, line)
+  S.pending[#S.pending + 1] = { path = path, line = line }
+  if #S.pending > 400 then table.remove(S.pending, 1) end   -- a dead card must not eat memory
+end
+
+function wm.appendLog(line)
+  if not (dir() and key()) or not appendLine(logPath(), line, true) then
+    queue((dir() and key()) and logPath() or "?", line)
+    core.diag("wm_append_fail", "log")
+    return false
+  end
+  return true
+end
+
+-- Writes the queued rows in order, once a second; the first failure ends the pass
+-- (a full card fails them all, at ~12 ms a try).
+function wm.flush()
+  local kept, failed = {}, false
+  for _, p in ipairs(S.pending) do
+    if p.path == "?" and dir() and key() then p.path = logPath() end   -- queued before the model was bound
+    if failed or not (p.path ~= "?" and appendLine(p.path, p.line, true)) then
+      failed = true
+      kept[#kept + 1] = p
+    end
+  end
+  S.pending = kept
+  return #kept
+end
+
+
+-- First line of each trace file: "#flight,<os.time>,<clock>". Oldest slot is reused.
+local markerIn   -- defined below
+
+-- Start time and counted marker of every trace slot, once per model load; onTrace
+-- and startTrace keep them current, so no later lookup reads a trace file for them.
+-- The trace index: one "slot,start,counted" line per marker written, so a model
+-- load learns every slot's flight from a 200-byte file instead of scanning five
+-- trace files. A slot whose index line does not match its header is scanned.
+local function readTidx()
+  local map, n = {}, 0
+  local content = core.readFile(tidxPath())
+  for line in (content or ""):gmatch("[^\r\n]+") do
+    local slot, start, counted = string.match(line, "^(%d+),(%d+),(%d+)$")
+    if slot then map[tonumber(slot)] = { start = tonumber(start), counted = tonumber(counted) } n = n + 1 end
+  end
+  S.tidxLines = n
+  return map
+end
+
+local function noteMarker(slot, counted)
+  S.slotMarker[slot] = counted
+  if not (dir() and key()) then return end
+  S.tidxLines = (S.tidxLines or 0) + 1
+  if S.tidxLines > 40 then                 -- rewrite small: the current slots only
+    local f = io.open(tidxPath(), "w")
+    if f then
+      pcall(function()
+        for s2 = 1, wm.SLOTS do
+          if S.slotMarker[s2] and S.slotTs[s2] then f:write(s2 .. "," .. S.slotTs[s2] .. "," .. S.slotMarker[s2] .. "\n") end
+        end
+      end)
+      pcall(function() f:close() end)
+      S.tidxLines = wm.SLOTS
+    end
+  else
+    appendLine(tidxPath(), slot .. "," .. tostring(S.slotTs[slot] or 0) .. "," .. counted)
+  end
+end
+
+local function scanSlots()
+  S.slotTs, S.slotMarker = {}, {}
+  local idx = readTidx()
+  for slot = 1, wm.SLOTS do
+    local f = io.open(tracePath(slot), "r")
+    if f then
+      local line = safe(function() return f:read(64) end)
+      pcall(function() f:close() end)
+      local ts = line and tonumber(string.match(line, "^#flight,(%d+)"))
+      S.slotTs[slot] = ts or 0
+      local e = idx[slot]
+      if e and e.start == S.slotTs[slot] then S.slotMarker[slot] = e.counted
+      else S.slotMarker[slot] = markerIn(slot) end
+    end
+  end
+end
+
+local function pickSlot()
+  local best, bestTs = 1, nil
+  for slot = 1, wm.SLOTS do
+    local ts = S.slotTs[slot]
+    if ts == nil then return slot end
+    if bestTs == nil or ts < bestTs then best, bestTs = slot, ts end
+  end
+  return best
+end
+
+local function startTrace(now)
+  S.slot = pickSlot()
+  S.traceLines, S.countedMarked, S.flightLines = 0, false, false
+  local path = tracePath(S.slot)
+  pcall(os.remove, path)
+  local names = {}
+  local c = wm.cfg()
+  for _, k in ipairs(wm.SENSORS) do names[#names + 1] = k .. "=" .. (srcName(c.sensors[k].src) or "") end
+  appendLine(path, "#flight," .. os.time() .. "," .. string.format("%.2f", now) .. "," .. table.concat(names, ";"))
+  S.slotTs[S.slot] = os.time()
+  S.slotMarker[S.slot] = nil
+end
+
+local function fmt(v)
+  if v == nil then return "" end
+  if v == math.floor(v) then return tostring(math.floor(v)) end
+  return string.format("%.2f", v)
+end
+
+local function onTrace(row)
+  if not (dir() and key()) then return end
+  local fl = F.current()
+  if fl and fl.traceN == 1 then startTrace(os.clock()) end   -- first sample of a new flight buffer
+  if not S.slot then return end
+  if fl and not fl.countedAt then S.flightLines = false end   -- an aborted takeoff is ground time again
+  if fl and fl.countedAt and not S.flightLines then
+    S.flightLines, S.traceLines = true, 0            -- the flight itself gets the whole cap
+  elseif fl and not fl.countedAt and S.traceLines >= GROUND_LINE_CAP then
+    return                                           -- a long ground day cannot use up the flight's rows
+  end
+  -- The "#counted" marker names the flight row this trace belongs to, so it can
+  -- only be written once the counter has logged the flight (its delay runs for
+  -- minutes after the takeoff that starts the tracker's flight). Written at the
+  -- takeoff it carried the PREVIOUS flight's time (radio, 2026-11-22 flights).
+  if fl and fl.countedAt and not S.countedMarked and counted() then
+    local last = core.lastFlight()
+    if last and last.ts then
+      appendLine(tracePath(S.slot), "#counted," .. tostring(math.floor(last.ts)))
+      S.countedMarked = true
+      noteMarker(S.slot, math.floor(last.ts))
+    end
+  end
+  if S.traceLines >= TRACE_LINE_CAP then return end
+  local line = table.concat({ fmt(row.t), fmt(row.rpm), fmt(row.t1), fmt(row.t2), fmt(row.volt), fmt(row.vfr24),
+                              fmt(row.vfr9), fmt(row.rssi24), fmt(row.rssi9), fmt(row.thr), fmt(row.tel), fmt(row.eng) }, ",")
+  if appendLine(tracePath(S.slot), line) then S.traceLines = S.traceLines + 1 end
+end
+
+-- The counted marker of a trace file, found by reading lines until it appears (it
+-- sits a few minutes in), without loading the file. nil when there is none.
+local FILE_COL = { t = 1, rpm = 2, t1 = 3, t2 = 4, volt = 5, vfr24 = 6, vfr9 = 7, rssi24 = 8, rssi9 = 9, eng = 12 }
+markerIn = function(slot)
+  local f = io.open(tracePath(slot), "r")
+  if not f then return nil end
+  local found, lines = nil, 0
+  pcall(function()
+    -- the marker lands within the ground rows plus the counter's delay (a few minutes);
+    -- a trace with none (a ground-only session) must not be read to its end
+    while lines < GROUND_LINE_CAP + 200 do
+      local line = f:read("*line")
+      if line == nil then break end
+      lines = lines + 1
+      if string.sub(line, 1, 9) == "#counted," then found = tonumber(string.match(line, "^#counted,(%d+)")) break end
+    end
+  end)
+  pcall(function() f:close() end)
+  return found
+end
+
+-- Read a trace file back as columns (t, eng and the fields asked for; false for a
+-- missing value), at most traceKeep rows: every k-th line is parsed and the rest
+-- skipped, so a 2000-line file costs one pass and a few KB, not a megabyte of row tables.
+-- Streamed: a trace file can be 120 KB, and reading it whole kept two copies plus
+-- a string per line alive at once. Pass one counts the lines, pass two parses
+-- every step-th one; one line is in memory at a time.
+local function eachLine(path, fn)
+  local f = io.open(path, "r")
+  if not f then return false end
+  local ok = pcall(function()
+    local n = 0
+    while n < TRACE_LINE_CAP + GROUND_LINE_CAP + 10 do
+      local line = f:read("*line")
+      if line == nil then break end
+      n = n + 1
+      fn(line)
+    end
+  end)
+  pcall(function() f:close() end)
+  return ok
+end
+
+function wm.readTrace(slot, fields)
+  if not (dir() and key()) then return nil end
+  local path = tracePath(slot)
+  fields = fields or { "rpm", "t1", "t2", "volt", "vfr24", "vfr9", "rssi24", "rssi9" }
+  -- one pass: the step comes from the file size (a row is ~55 bytes), the last
+  -- line is always kept, so the plot always ends at the ignition-off moment
+  local _, st = core.exists(path)
+  local est = (st and type(st.size) == "number") and math.floor(st.size / 55) or (TRACE_LINE_CAP + GROUND_LINE_CAP)
+  local step = math.max(1, math.ceil(est / F.CFG.traceKeep))
+  local out = { trace = F.newTrace(), n = 0 }
+  local tr = out.trace
+  local want = { { "t", 1 }, { "eng", 12 } }
+  for _, k in ipairs(fields) do if FILE_COL[k] then want[#want + 1] = { k, FILE_COL[k] } end end
+  local lineNo, lastLine = 0, nil
+  local ok = eachLine(path, function(line)
+    if string.sub(line, 1, 1) == "#" then
+      if string.sub(line, 1, 8) == "#flight," then out.ts = tonumber(string.match(line, "^#flight,(%d+)"))
+      elseif string.sub(line, 1, 9) == "#counted," then out.counted = tonumber(string.match(line, "^#counted,(%d+)")) end
+    else
+      lineNo = lineNo + 1
+      if lineNo % step == 0 then wm.traceLine(tr, line, want) lastLine = nil else lastLine = line end
+    end
+  end)
+  if not ok then return nil end
+  if lastLine then wm.traceLine(tr, lastLine, want) end
+  out.n = tr.n
+  return out
+end
+
+-- One data line into the columns; a merged or short line (12 fields exactly) is skipped.
+local BOUNDS = {}      -- field start positions of the line being parsed, reused
+function wm.traceLine(tr, line, want)
+  local n, pos = 0, 1
+  BOUNDS[1] = 1
+  while true do
+    local c = string.find(line, ",", pos, true)
+    n = n + 1
+    if not c then BOUNDS[n + 1] = #line + 2 break end
+    BOUNDS[n + 1] = c + 1
+    pos = c + 1
+  end
+  if n ~= 12 then return end
+  local i = tr.n + 1
+  tr.n = i
+  for _, w in ipairs(want) do
+    local col = w[2]
+    local v = tonumber(string.sub(line, BOUNDS[col], BOUNDS[col + 1] - 2))
+    if v == nil then v = false end
+    tr[w[1]][i] = v
+  end
+end
+
+-- The trace of the flight the counter logged at ts. The "#counted" marker is
+-- written when the count happens, minutes into the file, so the whole file is
+-- searched (wakeup work only: the Detail is built in precompute, never in paint).
+-- Until 2026-11-23 only the first 200 bytes were read and no trace was ever found.
+function wm.traceFor(ts, fields)
+  if not (dir() and key()) then return nil end
+  ts = math.floor(ts or 0)
+  for slot = 1, wm.SLOTS do
+    if S.slotMarker[slot] == ts then return wm.readTrace(slot, fields) end
+  end
+  -- No marker names this flight (traces written 2026-11-20 to 11-23 carry the previous
+  -- flight's time): take the trace whose engine start is the latest one within the hour
+  -- before the count, which is this flight's.
+  scanSlots()
+  local best, bestTs = nil, nil
+  for slot = 1, wm.SLOTS do
+    local start = S.slotTs[slot]
+    if start and start > 0 and start <= ts and ts - start <= 3600 and (bestTs == nil or start > bestTs) then
+      best, bestTs = slot, start
+    end
+  end
+  return best and wm.readTrace(best, fields) or nil
+end
+
+-- ---------------------------------------------------------------- history load and boot check
+
+local HISTORY_TRIM_AT, HISTORY_TRIM_TO = 400, 200   -- lines; only the last ~100 rows are ever read
+
+-- The last `keep` lines of a file, streamed: one line in memory at a time, never
+-- the whole file. Returns lines, err, total line count, bytes of line text.
+local function readTail(path, keep)
+  local f = io.open(path, "r")
+  if not f then return nil, "open failed" end
+  local ring, n, sumLen = {}, 0, 0
+  local ok = pcall(function()
+    while true do
+      local line = f:read("*line")
+      if line == nil then break end
+      n = n + 1
+      sumLen = sumLen + #line
+      ring[((n - 1) % keep) + 1] = line
+    end
+  end)
+  pcall(function() f:close() end)
+  if not ok then return nil, "read failed" end
+  local out, count = {}, math.min(n, keep)
+  for i = 1, count do out[i] = ring[((n - count + i - 1) % keep) + 1] end
+  return out, nil, n, sumLen
+end
+
+-- Rewrites the history file to its tail, through a temp file (adopted at the next
+-- load if power is lost between the remove and the rename).
+local function trimHistoryFile(lines, total)
+  local tmp = dir() .. key() .. "_wm.tmp"
+  local text = table.concat(lines, "\n") .. "\n"
+  local f = io.open(tmp, "w")
+  if not f then return end
+  local ok = pcall(function() f:write(text) end)
+  pcall(function() f:close() end)
+  if not ok or not os.rename then pcall(os.remove, tmp) return end
+  pcall(os.remove, logPath())
+  local rok, rres = pcall(os.rename, tmp, logPath())
+  if not (rok and rres) then
+    -- no working rename: write the tail straight into the log (the temp stays
+    -- behind and is adopted at the next load if even this fails)
+    local g = io.open(logPath(), "w")
+    if g then
+      local wok = pcall(function() g:write(text) end)
+      pcall(function() g:close() end)
+      if wok then pcall(os.remove, tmp) end
+    end
+  end
+  core.diag("wm_trim", tostring(total) .. " to " .. tostring(HISTORY_TRIM_TO))
+end
+
+local function loadHistory()
+  if not (dir() and key()) then return end
+  local path, tmp = logPath(), dir() .. key() .. "_wm.tmp"
+  local lines, err, total, sumLen
+  if core.exists(path) then
+    lines, err, total, sumLen = readTail(path, HISTORY_TRIM_TO)
+  elseif core.exists(tmp) then                     -- a trim interrupted by power loss
+    lines, err, total, sumLen = readTail(tmp, HISTORY_TRIM_TO)
+    if lines then pcall(os.rename, tmp, path) end
+  else
+    lines, err, total, sumLen = {}, nil, 0, 0
+  end
+  if lines == nil then
+    -- nothing of another model may stay live while this one cannot be read
+    H.reset()
+    S.loadError, S.loadedKey, S.lastRow, S.lastResult, S.lastSummary = err, nil, nil, nil, nil
+    S.reportCache, S.detailCache, S.traceCache = nil, nil, nil
+    return
+  end
+  -- the last line lost its newline exactly when the size is one short of the lines plus a newline each
+  local _, st = core.exists(path)
+  local size = st and type(st.size) == "number" and st.size or nil
+  S.needNl = (size ~= nil and total > 0 and size == sumLen + total - 1)
+  H.loadLines(lines)
+  if total > HISTORY_TRIM_AT then trimHistoryFile(lines, total) end
+  S.loadedKey, S.loadError = key(), nil
+  if S.deferred and #S.deferred > 0 then          -- flights closed while the history was unreadable
+    local list = S.deferred
+    S.deferred = nil
+    for _, sum in ipairs(list) do
+      sum.needsPopup = false                      -- too late for a pop-up: the mark and the Report carry it
+      pcall(wm.judge, sum)
+    end
+  end
+  S.reportCache, S.reportStamp, S.detailCache, S.detailKey, S.traceCache = nil, nil, nil, nil, nil
+  S.lastResult, S.lastSummary, S.lastRow = nil, nil, nil
+  scanSlots()
+  -- a trace with a counted marker but no flight row = power lost mid-flight last time.
+  -- Only a marker NEWER than the newest flight row qualifies: an older orphan (a flight
+  -- missed two days ago) written now would become the "last flight" the home screen judges
+  -- (seen 2026-11-23: the Skywing's mark said Not tracked for a two-day-old incomplete row)
+  local newest = H.lastFlight()
+  for slot = 1, wm.SLOTS do
+    if S.slotTs[slot] then
+      do
+        local counted = S.slotMarker[slot]
+        if counted and newest and counted < newest.ts then counted = nil end
+        if counted then
+          local known = false
+          for _, r in ipairs(H.rows()) do
+            if r.kind == "flight" and r.ts == counted then known = true break end
+          end
+          if not known then
+            local tr = wm.readTrace(slot, { "t1", "t2" })
+            local sum = { ts = counted, complete = false, endReason = "incomplete", dur = 0, seen = {} }
+            if tr and tr.n > 0 then
+              local c = tr.trace
+              sum.dur = math.floor((c.t[tr.n] or 0) - (c.t[1] or 0) + 0.5)
+              for i = 1, tr.n do
+                local a, b = c.t1[i], c.t2[i]
+                if a then sum.t1max = math.max(sum.t1max or a, a) end
+                if b then sum.t2max = math.max(sum.t2max or b, b) end
+              end
+            end
+            local res = H.evaluate(sum, { has = hasTable(), cylinders = wm.cylinders() })
+            local line = H.flightLine(sum, res)
+            wm.appendLog(line)
+            H.addRow(line)
+            core.diag("wm_incomplete", tostring(counted))
+          end
+        end
+      end
+    end
+  end
+end
+
+-- Erase in the counter wipes Wingman too (decision, part 3).
+function wm.erase()
+  if not (dir() and key()) then return end
+  pcall(os.remove, logPath())
+  for slot = 1, wm.SLOTS do pcall(os.remove, tracePath(slot)) end
+  pcall(os.remove, tidxPath())
+  pcall(os.remove, dir() .. key() .. "_wm.tmp")
+  H.reset()
+  S.markCache = nil
+  S.reportCache, S.reportStamp, S.detailCache, S.detailKey, S.traceCache = nil, nil, nil, nil, nil
+  S.slotTs, S.slotMarker, S.slot, S.pending, S.needNl = {}, {}, nil, {}, false
+  S.lastResult, S.lastSummary, S.lastRow = nil, nil, nil
+  resetTracker()
+  core.diag("wm_erase", key())
+end
+
+-- ---------------------------------------------------------------- sources
+
+local function telemetryActive()
+  if S.telSrc == false then
+    S.telSrc = nil
+    if CATEGORY_SYSTEM_EVENT and TELEMETRY_ACTIVE then
+      S.telSrc = safe(system.getSource, { category = CATEGORY_SYSTEM_EVENT, member = TELEMETRY_ACTIVE })
+    end
+  end
+  if not S.telSrc then return true end     -- no way to know: assume present
+  local ok, st = pcall(S.telSrc.state, S.telSrc)
+  return ok and st == true
+end
+
+local function sticks()
+  if not S.sticks then
+    S.sticks = {}
+    if CATEGORY_ANALOG then
+      for m = 0, 3 do
+        local src = safe(system.getSource, { category = CATEGORY_ANALOG, member = m })
+        S.sticks[m + 1] = src
+        if src and srcName(src) == "Throttle" then S.thrIdx = m end
+      end
+    end
+  end
+  local out = S.stickVals or {}
+  S.stickVals = out
+  for i = 1, 4 do out[i] = S.sticks[i] and srcValue(S.sticks[i]) or nil end
+  return out, out[S.thrIdx + 1]
+end
+
+local function switchOn(src)
+  if not src then return nil end
+  local ok, st = pcall(src.state, src)
+  return ok and st == true
+end
+
+-- ---------------------------------------------------------------- replay (simulator only)
+
+local function loadReplay()
+  if S.replay ~= nil then return end
+  S.replay = false
+  local okv, ver = pcall(system.getVersion)
+  if not (okv and type(ver) == "table" and ver.simulation) then return end   -- a stray file on a radio is ignored
+  for _, p in ipairs(REPLAY_FILES) do
+    local content = core.readFile(p)
+    if content then
+      local rows, head = {}, nil
+      for line in string.gmatch(content, "[^\r\n]+") do
+        local f = {}
+        for v in string.gmatch(line .. ",", "([^,]*),") do f[#f + 1] = v end
+        if not head then
+          head = {}
+          for i, n in ipairs(f) do head[n] = i end
+        elseif #f > 10 then
+          rows[#rows + 1] = f
+        end
+      end
+      if head and #rows > 0 then
+        S.replay = { rows = rows, head = head, startAt = nil }
+        core.diag("wm_replay", p .. " " .. #rows .. " rows")
+      end
+      return
+    end
+  end
+end
+
+local function replayValues(now)
+  local r = S.replay
+  if not r then return nil end
+  r.startAt = r.startAt or now
+  local idx = math.floor((now - r.startAt) / 0.27) + 1
+  if idx > #r.rows then return nil end
+  local row = r.rows[idx]
+  local function col(name) local i = r.head[name] return i and tonumber(row[i]) or nil end
+  local function raw(name) local i = r.head[name] return i and row[i] or nil end
+  local thr = col("Throttle")
+  return { rpm = col("ENGINE RPM(r/m)"), t1 = col("LEFT TEMP(°F)"), t2 = col("RIGHT TEMP(°F)"), volt = col("RxBatt(V)"),
+           vfr24 = col("VFR 2.4G(%)"), vfr9 = col("VFR 900M(%)"), rssi24 = col("RSSI 2.4G(dB)"), rssi9 = col("RSSI 900M(dB)"),
+           thr = thr, kill = raw("SF") == "1", tel = col("RxBatt(V)") ~= nil, counted = (now - r.startAt) >= 1,
+           airborne = (now - r.startAt) >= 1 }
+end
+
+-- ---------------------------------------------------------------- the wakeup
+
+-- The counter logged a flight since the tracker last started over. (countedThisPower
+-- is never cleared with one-count-per-cycle off, so it cannot be the signal: every
+-- flight after the first would have begun "airborne" on the ground.)
+counted = function()
+  return core.S.lastLoggedAt ~= nil and core.S.lastLoggedAt ~= S.resetLoggedAt
+end
+
+resetTracker = function()
+  S.resetLoggedAt = core.S.lastLoggedAt
+  S.sawValue = {}                 -- which sensors have sent anything is per plane
+  F.reset({ cylinders = wm.cylinders() })
+  S.slot = nil
+end
+
+-- The pilot's takeoff signal: the counter's trigger switch is on (its delay is
+-- running, or already ran out). Gihad, 2026-11-20: "the takeoff happens once
+-- that logic switch flips; the 180-second delay only decides whether it counts".
+local function airborne()
+  local c = core.counter()
+  return (c and c.startAt ~= nil) or counted()
+end
+
+local function buildInput(now)
+  local c = wm.cfg()
+  local has = hasTable()
+  local inp = S.inp or {}          -- one table, refilled: every field is set below
+  S.inp = inp
+  inp.now, inp.on, inp.has, inp.tempC, inp.cylinders = now, c.on, has, wm.tempIsCelsius(), wm.cylinders()
+  inp.tempLimit, inp.voltLimit = wm.tempLimit(), wm.voltLimit()
+  for _, k in ipairs(wm.SENSORS) do inp[k] = nil end
+  inp.tel, inp.counted, inp.airborne, inp.kill, inp.sticks, inp.thr = nil, nil, nil, nil, nil, nil
+  local rp = replayValues(now)
+  if rp then
+    for k, v in pairs(rp) do inp[k] = v end
+    inp.sticks = nil
+    return inp
+  end
+  inp.tel = telemetryActive()
+  inp.counted = counted()
+  inp.airborne = airborne()
+  inp.kill = switchOn(c.kill)
+  S.sawValue = S.sawValue or {}
+  for _, k in ipairs(wm.SENSORS) do
+    if has[k] then
+      inp[k] = srcValue(c.sensors[k].src)
+      if inp[k] ~= nil then S.sawValue[k] = true end
+    end
+  end
+  recheckDuplicates(c, inp.tel)
+  local st, thr = sticks()
+  inp.sticks, inp.thr = st, thr
+  return inp
+end
+
+function wm.init()
+  -- a model renamed while the widget runs keeps its assistant settings (core moves its own)
+  core.onPathChanged = function(old, new)
+    if S.cfgByModel[old] and not S.cfgByModel[new] then S.cfgByModel[new] = S.cfgByModel[old] end
+  end
+  F.env.appendTrace = onTrace
+  F.env.onFlightClosed = function(sum) wm.onFlightClosed(sum) end
+  F.env.popup = function(sum) wm.popup(sum) end
+  F.env.speak = function(v, unit) wm.speak(v, unit) end
+  F.env.log = function(msg) core.diag("wm", msg) end
+end
+
+function wm.wakeup(now)
+  -- Every widget instance calls this each tick; the tracker and sources are shared,
+  -- so one run per tick is enough (the per-instance precompute stays in main.lua).
+  -- Sampling runs five times a second, not on every ~22 Hz tick: each tick costs about
+  -- fifteen source reads through the firmware (measured 20 ms a tick on the X20RS,
+  -- 2026-11-25, a third of the processor all day). The tracker measures everything in
+  -- seconds, with 2-second windows, and the replay harness proves it at 0.27 s spacing.
+  if S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC then return end
+  S.lastTick = now
+  if S.oldFolder == nil then wm.oldFolderPresent() end      -- two stats, once per power-up, never in paint
+  local c = wm.cfg()
+  if key() and key() ~= S.loadedKey and dir() then
+    if S.resetKey ~= key() then                   -- a new model: the tracker starts over, once
+      resetTracker()
+      S.resetKey = key()
+    end
+    local t = os.time()
+    if S.loadTriedAt ~= t then                    -- a failing load is retried once a second, not 22 times
+      S.loadTriedAt = t
+      loadHistory()
+    end
+  end
+  local t = os.time()
+  if t >= S.retryAt or t < S.retryAt - 70 then        -- a clock set back must not silence the retries
+    S.retryAt = t + 1
+    if #S.pending > 0 then wm.flush() end
+  end
+  if not c.on then
+    if F.state() ~= "idle" and F.state() ~= "closed" then F.wakeup({ now = now, on = false }) end
+    return
+  end
+  if S.findAsked then
+    S.findAsked = nil
+    wm.findSensors(false, true)
+    if form and form.invalidate then pcall(form.invalidate) end
+  elseif needPrefill(c) then wm.findSensors(false) end
+  -- Closed lasts until the next power-up (the counter's memory is empty again) or,
+  -- with one count per power cycle off, until the counter logs another flight.
+  if F.state() == "closed" then
+    local newCount = core.S.lastLoggedAt ~= nil and core.S.lastLoggedAt ~= S.lastLoggedSeen
+    local triggerOff = not core.cfg().onePerCycle and core.counter().latched == false and core.counter().startAt == nil
+    if not counted() or newCount or triggerOff then resetTracker() end
+  end
+  S.lastLoggedSeen = core.S.lastLoggedAt
+  loadReplay()
+  F.wakeup(buildInput(now))
+end
+
+-- ---------------------------------------------------------------- callbacks
+
+function wm.onFlightClosed(sum)
+  if not sum.confirmed then
+    -- the counter never logged it (assistant switched off during a ground run or
+    -- before the count): there is no flight row to describe, so nothing is written
+    core.diag("wm", "buffer dropped: " .. tostring(sum.endReason))
+    return
+  end
+  local last = core.lastFlight()
+  sum.ts = math.floor((last and last.ts) or os.time())
+  if S.loadedKey ~= key() then
+    -- the history could not be read (card hiccup): judged now, this flight would be
+    -- "Learning 1 of 5" for ever. It waits until the history is back.
+    sum.trace = nil                   -- the Detail can read the trace file; nothing pinned meanwhile
+    S.deferred = S.deferred or {}
+    S.deferred[#S.deferred + 1] = sum
+    if #S.deferred > 5 then table.remove(S.deferred, 1) end
+    core.diag("wm_deferred", tostring(sum.ts))
+    return
+  end
+  wm.judge(sum)
+end
+
+-- Evaluates a closed flight against the history and writes its row.
+function wm.judge(sum)
+  local res = H.evaluate(sum, { has = hasTable(), cylinders = wm.cylinders() })
+  local line = H.flightLine(sum, res)
+  wm.appendLog(line)
+  S.lastRow = H.addRow(line)
+  S.lastResult, S.lastSummary = res, sum
+  if sum.trace then S.traceCache = { ts = sum.ts, trace = sum.trace } end  -- the one timeline kept in memory
+  sum.trace = nil
+  F.setNeedsPopup(sum, res.popup and not S.formOpen)
+  -- Every widget shows the Report of this flight next, change or no change; Return
+  -- goes back to the counter (Gihad, 2026-11-23). The pop-up, if any, opens over it.
+  S.wantView = "report"
+  S.wantId = (S.wantId or 0) + 1
+  core.diag("wm_flight", tostring(sum.ts) .. " " .. tostring(sum.endReason) .. " changes=" .. res.nChanges)
+end
+
+local function unitWord(k)
+  for _, m in ipairs(H.METRICS) do if m.key == k then return m.unit end end
+end
+
+function wm.fmtValue(k, v)
+  if v == nil then return "--" end
+  local u = unitWord(k)
+  if u == "temp" then return string.format("%d°", math.floor(v + 0.5)) end
+  if u == "rpm" then
+    local n = math.floor(v + 0.5)
+    if n >= 1000 then return string.format("%d,%03d", math.floor(n / 1000), n % 1000) end
+    return tostring(n)
+  end
+  if u == "V" then return string.format("%.2f V", v) end
+  if u == "%" then return string.format("%d%%", math.floor(v + 0.5)) end
+  if u == "dB" then return string.format("%d dB", math.floor(v + 0.5)) end
+  return tostring(v)
+end
+
+function wm.fmtRange(k, r, sep)
+  if not r then return "--" end
+  local u = unitWord(k)
+  local function one(v)
+    if u == "V" then return string.format("%.2f", v) end
+    if u == "rpm" then return wm.fmtValue(k, v) end
+    return tostring(math.floor(v + 0.5))
+  end
+  return one(r.lo) .. (sep or "-") .. one(r.hi)
+end
+
+function wm.popup(sum)
+  local res = S.lastResult
+  if not res or not res.popup then return end
+  local lines, n = {}, 0
+  for _, m in ipairs(H.METRICS) do
+    local st = res.status[m.key]
+    if st and (st.colour == "yellow" or st.colour == "red") then
+      n = n + 1
+      if n <= 3 then
+        local rng = res.ranges[m.key]
+        local detail
+        if st.word == "Limit reached" then
+          detail = "limit reached, " .. wm.fmtValue(m.key, sum[m.key])
+        elseif st.word == "No data" then
+          detail = "no data this flight"
+        else
+          detail = wm.fmtValue(m.key, sum[m.key]) .. (rng and (", usual " .. wm.fmtRange(m.key, rng, " to ")) or "")
+            .. ", " .. string.lower(st.word)
+        end
+        lines[#lines + 1] = m.label
+        lines[#lines + 1] = detail
+      end
+    end
+  end
+  if n > 3 then lines[#lines + 1] = "and " .. (n - 3) .. " more, see Show details" end
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = "Keep watching: warn again if it repeats next flight."
+  lines[#lines + 1] = "New normal: treat these values as usual from now on."
+  local title = "Flight " .. tostring(core.view().lifetime or "") .. ": " .. n .. (n == 1 and " change" or " changes")
+  local ts = sum.ts
+  local buttons = {
+    { label = "Keep watching", action = function() return true end },
+    { label = "New normal", action = function()
+        local metrics = {}
+        for k, st in pairs(res.status) do
+          if (st.colour == "yellow" or st.colour == "red") and sum[k] ~= nil then metrics[#metrics + 1] = k end
+        end
+        table.sort(metrics)
+        local line = H.adoptLine(ts, metrics)
+        wm.appendLog(line)
+        H.addRow(line)
+        return true
+      end },
+    { label = "Show details", action = function() S.wantView = "report" S.wantId = (S.wantId or 0) + 1 return true end },
+  }
+  pcall(system.playHaptic, "- . -")
+  pcall(system.playTone, 1500, 150, 50)
+  local ok, err = pcall(form.openDialog, { title = title, message = table.concat(lines, "\n"), buttons = buttons,
+                                           width = 540, options = TEXT_LEFT, wakeup = function() end,
+                                           paint = function() end, closeWhenClickOutside = false })
+  if not ok then
+    core.diag("wm_dialog_fail", tostring(err))
+  else
+    local shown = H.shownLine(ts)      -- recorded only for a pop-up that was really shown
+    wm.appendLog(shown)
+    H.addRow(shown)
+  end
+end
+
+function wm.speak(v, unit)
+  if unit == "V" then
+    pcall(system.playNumber, v, UNIT_VOLT, 1)
+  else
+    pcall(system.playNumber, math.floor(v + 0.5), wm.tempIsCelsius() and UNIT_CELSIUS or UNIT_FAHRENHEIT, 0)
+  end
+end
+
+-- ---------------------------------------------------------------- what the screens ask for
+
+-- For the Live view: a metric's usual range and status word, from the report cache
+-- (so it costs nothing in a paint). Returns range, word.
+function wm.usual(k)
+  local rep = wm.report()
+  if not rep then return nil, nil end
+  for _, r in ipairs(rep.rows) do if r.key == k then return r.range, r.word end end
+  return nil, nil
+end
+
+-- Called from wakeup so the first paint of a view finds everything cached.
+function wm.precompute(view, detailKey)
+  if not wm.cfg().on then S.markCache = nil return end
+  if view == "report" or view == "detail" or view == "live" or view == "home" then wm.report() end
+  if view == "detail" and detailKey then wm.detail(detailKey) end
+  -- the mark is pure over these; rebuilt only when one of them changes
+  local st = F.state()
+  if S.markVer ~= H.version or S.markRow ~= S.lastRow or S.markCount ~= core.S.version
+     or S.markState ~= st or S.markKey ~= S.loadedKey then
+    S.markVer, S.markRow, S.markCount, S.markState, S.markKey = H.version, S.lastRow, core.S.version, st, S.loadedKey
+    S.markCache = wm.buildMark()
+  end
+end
+
+
+function wm.formOpened() S.formOpen = true end
+function wm.painted() S.formOpen = false end
+
+function wm.liveOn()
+  local c = wm.cfg()
+  return c.on and switchOn(c.live) == true
+end
+
+function wm.live() return F.live() end
+function wm.rows() return H.rows() end     -- harness only
+function wm.state() return F.state() end
+
+-- The home-screen result mark: text and colour name, or nil for no mark.
+-- Paint reads the mark built by the last precompute; it never walks the history itself.
+function wm.mark() return S.markCache end
+
+function wm.buildMark()
+  local c = wm.cfg()
+  if not c.on or S.loadedKey == nil then return nil end
+  local row = S.lastRow or H.lastFlight()
+  if not row then return nil end
+  -- the counter's latest flight has no Wingman row (flown with the assistant off,
+  -- or still in the air): say so rather than show an older flight's verdict
+  local last = core.lastFlight()
+  if last and last.ts and math.floor(last.ts) ~= row.ts then
+    local st = F.state()
+    if st == "flight" or st == "ended" then return { text = "Tracking", colour = "grey" } end
+    return { text = "Not tracked", colour = "grey" }
+  end
+  return wm.verdictFor(row)
+end
+
+-- One flight's verdict, in the words the mark and the Report headline share.
+function wm.verdictFor(row)
+  if not row.complete then return { text = "Not compared", colour = "grey" } end
+  -- The mark is about the flight as a whole. "Learning" only while NO metric could be
+  -- compared yet (a new plane); one row still learning is the report's business
+  -- (Gihad, 2026-11-20: the mark gave no context for which metric was learning).
+  local n, red, compared, learning = 0, false, false, nil
+  for _, m in ipairs(H.METRICS) do
+    local st = row.status and row.status[m.key]
+    if st then
+      if st.colour == "yellow" or st.colour == "red" then n = n + 1 end
+      if st.colour == "red" then red = true end
+      if st.colour == "green" then compared = true end
+      if string.sub(st.word, 1, 8) == "Learning" then
+        local k = tonumber(string.match(st.word, "Learning (%d+)")) or 0
+        if not learning or k > learning.n then learning = { n = k, word = st.word } end
+      end
+    end
+  end
+  if n > 0 then return { text = n .. (n == 1 and " change" or " changes"), colour = red and "red" or "yellow" } end
+  if compared or not learning then return { text = "All clear", colour = "green" } end
+  return { text = learning.word, colour = "grey" }
+end
+
+-- The install folder is Wingman now; an old FlightCount2 folder beside it would
+-- register the same widget twice. Checked once per power-up.
+function wm.oldFolderPresent()
+  if S.oldFolder == nil then
+    S.oldFolder = false
+    for _, p in ipairs({ "SCRIPTS:/FlightCount2/main.lua", "/scripts/FlightCount2/main.lua" }) do
+      local ok, present = pcall(core.exists, p)
+      if ok and present then S.oldFolder = true end
+    end
+  end
+  return S.oldFolder
+end
+
+-- Status-line message, most important first, or nil.
+function wm.status()
+  local c = wm.cfg()
+  if S.oldFolder then return "bad", "Delete the old FlightCount2 folder from scripts", "Delete old FlightCount2" end
+  if not c.on then return nil end
+  if #S.pending > 0 then return "bad", "Can't write flight data - retrying" end
+  if S.loadError then return "bad", "Can't read flight data - retrying" end
+  if not c.kill then return "warn", "Set the ignition switch in widget settings", "Set ignition switch" end
+  return nil
+end
+
+-- Everything the Report needs for the last flight. Cached: walking the history
+-- is wakeup work, never paint work (the 1.6 radio's paint budget is small).
+function wm.report()
+  local ver, cfgAt = (H.version or 0), wm.cfg().at
+  if S.reportCache ~= nil and S.reportVer == ver and S.reportKey == S.loadedKey and S.reportRow == S.lastRow
+     and S.reportCfgAt == cfgAt then
+    return S.reportCache or nil
+  end
+  -- inside a paint or an event we only ever serve what is cached; the next wakeup rebuilds
+  if S.inPaint then return S.reportCache or nil end
+  S.reportCache, S.reportVer, S.reportKey, S.reportRow, S.reportCfgAt = wm.buildReport() or false, ver, S.loadedKey, S.lastRow, cfgAt
+  S.detailCache, S.detailKey = nil, nil
+  return S.reportCache or nil
+end
+
+-- "loading" until the first build, then "ready" or "none" (no flight row on this model).
+function wm.reportState()
+  if S.reportCache == nil then return "loading" end
+  return S.reportCache and "ready" or "none"
+end
+
+function wm.buildReport()
+  local row = S.lastRow or H.lastFlight()
+  if not row then return nil end
+  local adopted = H.adoptedFor(row)
+  local rows, changes = {}, {}
+  local has, cyl = hasTable(), wm.cylinders()
+  -- ranges as they were before this flight: the row index minus one, one pass for all metrics
+  local idx = nil
+  for i, r in ipairs(H.rows()) do if r == row then idx = i break end end
+  local before = idx and H.rangesAll(idx - 1) or {}
+  local v = core.view()
+  for _, m in ipairs(H.METRICS) do
+    local k = m.key
+    local tracked = has[H.SENSOR_OF[k]] and not (cyl == 1 and (k == "t2max" or k == "spread"))
+    if tracked then
+      local st = row.status and row.status[k] or { word = "Not compared", colour = "grey" }
+      if adopted[k] then st = { word = "Adopted", colour = "grey" } end
+      -- flights before 3.1 said "Not compared" for a missing run-up; it was no run-up
+      if k == "runup" and row.complete and st.word == "Not compared" then st = { word = "No run-up", colour = "grey" } end
+      -- and under 10 s at full throttle in the air, now "Not enough data"
+      if k == "ftRpm" and row.complete and st.word == "Not compared" and (row.ftSec or 0) < 10 then
+        st = { word = "Not enough data", colour = "grey" }
+      end
+      local rng = before[k]
+      local label = m.label
+      if cyl == 1 and k == "t1max" then label = "Cylinder max temp" end
+      if not has.vfr9 and k == "vfr24" then label = "VFR low" end
+      if not has.rssi9 and k == "rssi24" then label = "RSSI low" end
+      rows[#rows + 1] = { key = k, label = label, value = wm.fmtValue(k, row.v[k]), usual = wm.fmtRange(k, rng),
+                          word = st.word, colour = st.colour, raw = row.v[k], range = rng }
+      if st.colour == "yellow" or st.colour == "red" then changes[#changes + 1] = k end
+    end
+  end
+  local result = row.complete and wm.verdictFor(row).text or "Incomplete"   -- the same words as the mark
+  return {
+    ts = row.ts, number = core.flightNumberAt(row.ts) or v.lifetime, dur = row.dur, complete = row.complete, result = result, rows = rows,
+    changes = changes, limitTemp = row.limitTemp, limitVolt = row.limitVolt,
+    tempLimit = wm.tempLimit(), voltLimit = wm.voltLimit(), tempC = wm.tempIsCelsius(),
+    reason = row.reason,
+  }
+end
+
+-- Everything the Detail needs for one metric of the last flight. Cached per metric
+-- alongside the report; the trace file read for an older flight happens once.
+function wm.detail(k)
+  local rep = wm.report()
+  if not rep then return nil end
+  local cache = S.detailCache
+  if cache and cache[k] then return cache[k] end
+  if S.inPaint then return nil end          -- in a paint or an event: the wakeup's precompute fills it
+  local d = wm.buildDetail(k, rep)
+  if not cache then cache = { order = {} } S.detailCache = cache end
+  cache[k] = d
+  local order = cache.order
+  order[#order + 1] = k
+  if #order > DETAIL_KEEP then cache[table.remove(order, 1)] = nil end   -- a few screens, not every metric
+  return d
+end
+
+function wm.buildDetail(k, rep)
+  local info
+  for _, r in ipairs(rep.rows) do if r.key == k then info = r end end
+  if not info then return nil end
+  -- one timeline in memory at a time: the flight just flown (all columns), or the
+  -- one read from its file (only the columns the Detail draws)
+  local field = ({ t1max = "t1", t2max = "t2", spread = nil, runup = "rpm", ftRpm = "rpm", sag = "volt",
+                   vfr24 = "vfr24", vfr9 = "vfr9", rssi24 = "rssi24", rssi9 = "rssi9" })[k]
+  -- every column is read the first time (300 rows x 10 columns is small), so the
+  -- next metric of the same flight costs no file access at all
+  local tc = S.traceCache
+  local cached = tc and tc.ts == rep.ts and tc.trace or nil
+  if not cached then
+    local tr = wm.traceFor(rep.ts, nil)
+    S.traceCache = { ts = rep.ts, trace = tr and tr.trace or false }
+  end
+  local trace = S.traceCache.trace or nil
+  local points = {}
+  if trace and field then
+    local T, V, E = trace.t, trace[field], trace.eng
+    for i = 1, trace.n do
+      if V[i] then points[#points + 1] = { t = T[i], v = V[i], eng = E[i] } end
+    end
+  elseif trace and k == "spread" then
+    local T, A, B, E = trace.t, trace.t1, trace.t2, trace.eng
+    for i = 1, trace.n do
+      if A[i] and B[i] then points[#points + 1] = { t = T[i], v = math.abs(B[i] - A[i]), eng = E[i] } end
+    end
+  end
+  local limit = nil
+  if k == "t1max" or k == "t2max" then limit = rep.tempLimit end
+  if k == "sag" then limit = rep.voltLimit end
+  local idx = 0
+  for i, c in ipairs(rep.changes) do if c == k then idx = i end end
+  -- why a run-up or full-throttle RPM has no value, and what makes one count (Gihad,
+  -- 2026-12-14). The seconds come from the flight just landed; older rows say the rule.
+  local hint = nil
+  local sum = S.lastSummary and S.lastSummary.ts == rep.ts and S.lastSummary or nil
+  if k == "runup" and info.raw == nil and (info.word == "No run-up" or info.word == "Short run-up") then
+    if sum and sum.runupShort then
+      hint = string.format("Full throttle held %d s on the ground. Hold it for 4 s to compare.", math.floor(sum.runupShort))
+    elseif sum and sum.runupRoll then
+      hint = string.format("Full throttle ended %d s before takeoff, so it counted as the takeoff roll. Wait 10 s.", sum.runupRoll)
+    else
+      hint = "Hold full throttle on the ground for 4 s, at least 10 s before takeoff, to compare."
+    end
+  elseif k == "ftRpm" and info.raw == nil and info.word == "Not enough data" then
+    hint = "Under 10 s at full throttle in the air, so no comparison."
+  end
+  local d = { key = k, label = info.label, hint = hint, value = info.value, usual = info.usual, word = info.word, colour = info.colour,
+           range = info.range, points = points, limit = limit, trend = H.trend(k, 12), raw = info.raw,
+           changeIndex = idx, changeCount = #rep.changes, changes = rep.changes, number = rep.number,
+           counted = S.lastSummary and S.lastSummary.ts == rep.ts and S.lastSummary.countedAt and
+                     (S.lastSummary.countedAt - S.lastSummary.startAt) or nil }
+  if wm.preparePlot then wm.preparePlot(d) end   -- the screen's plot, built here so paint only draws
+  return d
+end
+
+M.wm = wm
+end

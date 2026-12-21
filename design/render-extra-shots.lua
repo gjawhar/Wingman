@@ -153,7 +153,7 @@ local W, CORE   -- current widget instance, its core
 local function freshBoot()
   local m = assert(loadfile("main.lua"))()
   m.init()
-  CORE = m.core
+  CORE = m.core or (m.M and m.M.core)
   W = REG.create()
   REG.read(W)
 end

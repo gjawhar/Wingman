@@ -185,6 +185,7 @@ do  -- a sibling app's core.lua (Nice Flight! and Throw Trainer ship one) is ref
   local reg0, inner = registered, loadfile
   loadfile = function(p, ...)
     if p:sub(-8) == "core.lua" then return function() return { VERSION = "9" } end end
+    if DIST_MODE and p:sub(-7) == "app.lua" then return function() return { id = "niceflight" } end end
     return inner(p, ...)
   end
   local a2 = assert(realLoadfile("main.lua"))(); a2.init()
@@ -208,8 +209,15 @@ do  -- create now loads the modules: it must stay inside create's budget
   registered = reg0
   loaded = 0
 end
+if DIST_MODE then
+  -- the template main.lua exposes the app's module table M; the assistant loads lazily
+  local M = app.M
+  M.loadAssistant()
+  app = setmetatable({ core = M.core, wm = M.wm, wms = M.wms, draw = M.draw }, { __index = app })
+end
 local core, wm, wms = app.core, app.wm, app.wms
-check("reading the harness handles loads the eight modules", core ~= nil and wm ~= nil and loaded == 8, loaded .. " loaded")
+local wantLoads = DIST_MODE and 10 or 8      -- app.lua + 9 modules, or 3.1.0's eight
+check("reading the harness handles loads every module", core ~= nil and wm ~= nil and loaded == wantLoads, loaded .. " loaded")
 loadfile = realLoadfile
 local function require_rows() return wm.rows and wm.rows() or {} end
 

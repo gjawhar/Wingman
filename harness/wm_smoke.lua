@@ -1267,12 +1267,13 @@ if DIST_MODE then
   local r1 = rowOf("Cylinder 1 max temp")
   check("compare: right side starts at the plane's earlier setup", st and st.R and st.R.line:find("24x9") and st.R.n == 10, st and st.R and st.R.line)
   check("compare: medians and Difference (right vs left)", r1 and r1.left == "240°" and r1.right == "230°" and r1.diff == "-10°", r1 and (r1.left .. " " .. r1.right .. " " .. r1.diff))
+  paint(); step(0.05, 1)          -- the first paint tells wakeup the size; wakeup fits the strings
   drawn = {}
   check("compare: paints without error", paint() == nil and errorsDrawn() == nil, errorsDrawn())
-  check("compare: paint under 10k", lastPaint < 10000, lastPaint)
+  check("compare: paint under 8k (strings fitted in wakeup)", lastPaint < 8000, lastPaint)
   local seen = {}
   for _, t in ipairs(drawn) do seen[t] = true end
-  check("compare: headings", seen["Median of the last"] and seen["Difference"] and seen["right vs left"])
+  check("compare: headings", seen["Median of up to"] and seen["Difference"] and seen["right vs left"])
   registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
   for _ = 1, 100 do step(0.05, 1) if widget.cmp.built then break end end
   check("compare: the wheel moves to the flights with no setup", widget.cmp.R and widget.cmp.R.line == "No setup recorded" and widget.cmp.R.n == 10, widget.cmp.R and widget.cmp.R.line)
@@ -1284,12 +1285,49 @@ if DIST_MODE then
   for _ = 1, 100 do step(0.05, 1) if lastWakeup > worst2 then worst2 = lastWakeup end if widget.cmp.built then break end end
   check("compare: another model (no setups file) shows its flights", widget.cmp.R and widget.cmp.R.name == "CARF EXTRA 330" and widget.cmp.R.n == 2, widget.cmp.R and widget.cmp.R.name)
   WIN_W, WIN_H = 800, 480
+  paint(); step(0.05, 1)
   drawn = {}
   check("compare: full screen paints without error", paint() == nil and errorsDrawn() == nil, errorsDrawn())
+  check("compare: full-screen paint under 8k", lastPaint < 8000, lastPaint)
+  local seenF = {}
+  for _, t in ipairs(drawn) do seenF[t] = true end
+  check("compare: corner label says up to 10 flights (copy E19)", seenF["Median of up to"] and seenF["the last 10 flights"])
   WIN_W, WIN_H = nil, nil
   registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
   check("compare: RTN goes back to the Report", wms.view(widget) == "report" and widget.cmp == nil, wms.view(widget))
   table.remove(idx)
+end
+if DIST_MODE then
+  -- PM (W-20 AC, brief rev 98): erasing history keeps the setups
+  local D = "SCRIPTS:/FlightCountData/"
+  local own = core.S.key
+  local SP = D .. own .. "_setups.csv"
+  local before = FS[SP]
+  widget.pending.erase = true
+  registered.write(widget)
+  step(0.05, 2); settle()
+  check("erase keeps the setups file", FS[SP] == before and before ~= nil)
+  check("erase: the current setup stays selected", wm.setup() and wm.setup().id == 2, wm.setup() and wm.setup().id)
+  powerCycle()
+  flight(281, 6700)
+  check("erase: new flights record the current setup", (FS[D .. own .. "_wm.csv"] or ""):find("\n%d+,fsetup,2\n") ~= nil
+    or (FS[D .. own .. "_wm.csv"] or ""):find("^%d+,fsetup,2\n") ~= nil, FS[D .. own .. "_wm.csv"])
+  widget.view = "compare"
+  for _ = 1, 200 do step(0.05, 1) if widget.cmp and widget.cmp.built then break end end
+  local R = widget.cmp and widget.cmp.R
+  local dashes = true
+  for _, r in ipairs(widget.cmp and widget.cmp.rows or {}) do if r.right ~= "--" then dashes = false end end
+  check("erase: an earlier setup with no flights left shows dashes on Compare", R and R.line:find("24x9") and R.n == 0 and dashes, R and R.line)
+  registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
+  -- settings left while the widget was off screen (no paint): the flight commits the edit
+  registered.configure(widget)
+  local note = nil
+  for _, f in ipairs(formFields) do if f.line == "Setup note (optional)" and f.kind == "text" then note = f end end
+  note.set("Off screen")   -- (the last match: this opening's field)
+  powerCycle()
+  flight(281, 6700)
+  check("setup edited off screen is recorded before the next flight's row", wm.setup() and wm.setup().id == 3
+    and (FS[D .. own .. "_wm.csv"] or ""):find(",fsetup,3\n") ~= nil, wm.setup() and wm.setup().id)
 end
 print(string.format("\n%d checks, %d failed", checks, failures))
 if failures > 0 then error("wm_smoke: failures") end

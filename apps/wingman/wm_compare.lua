@@ -22,6 +22,7 @@ for i, m in ipairs(H.METRICS) do KEYS[i], LABELS[i] = m.key, m.label end
 
 local data = {}          -- per model key: { setups = {id = row}, ids = {desc}, groups = {id = group}, log = bool }
 local job = nil          -- the one file read under way
+local prepare            -- defined with paint below
 
 local function closeJob()
   if job and job.f then pcall(function() job.f:close() end) end
@@ -180,7 +181,8 @@ local function median(list)
   return (s[n / 2] + s[n / 2 + 1]) / 2
 end
 
-local function day(ts) return (string.gsub(os.date("%d %b", ts), "^0", "")) end
+-- Month first, like the rest of the app (copy, C27): "Sep 3"
+local function day(ts) return os.date("%b ", ts) .. (string.gsub(os.date("%d", ts), "^0", "")) end
 
 -- Header and figures of one side (built in wakeup).
 local function side(k, id)
@@ -201,14 +203,17 @@ local function side(k, id)
     local a, b = g.ts[1], g.ts[#g.ts]
     local span = a and day(a) or ""
     if a and b and day(a) ~= day(b) then
-      -- "3 to 9 Sep" within one month, "28 Nov to 3 Dec" across two
-      if os.date("%b%Y", a) == os.date("%b%Y", b) then span = (string.gsub(os.date("%d", a), "^0", "")) .. " to " .. day(b)
+      -- "Sep 3 to 9" within one month, "Nov 28 to Dec 3" across two (copy, step 5)
+      if os.date("%b%Y", a) == os.date("%b%Y", b) then span = day(a) .. " to " .. (string.gsub(os.date("%d", b), "^0", ""))
       else span = day(a) .. " to " .. day(b) end
     end
-    s.when = s.n .. (s.n == 1 and " flight, " or " flights, ") .. span
-    if s.note then s.when = s.note .. " \194\183 " .. s.when end
+    -- the third line: with a note, "{note} · {n} flights" (no dates; the note is cut
+    -- before the count); without, "{n} flights, {dates}", then "{n} flights" (copy + design)
+    local cnt = s.n .. (s.n == 1 and " flight" or " flights")
+    if s.note then s.whenNote, s.whenTail = s.note, " \194\183 " .. cnt
+    else s.whens = { cnt .. ", " .. span, cnt } end
   else
-    s.when = s.note
+    s.whenNote, s.whenTail = s.note, s.note and "" or nil
   end
   return s
 end
@@ -279,8 +284,10 @@ function C.wakeup(widget)
     if not st.cands then st.cands = candidates(own, st.ownId) end
     local c = st.cands[st.ci]
     if c and not data[c.key].log then need = { c.key, "log" }
-    elseif c and not (data[c.key].groups[c.id] and data[c.key].groups[c.id].n > 0) then
-      -- a side with no complete flight is skipped, in the direction the pilot went
+    elseif c and c.id == 0 and not (data[c.key].groups[0] and data[c.key].groups[0].n > 0) then
+      -- "no setup recorded" with no complete flight is no side at all: skipped, in the
+      -- direction the pilot went. A real setup with no flights (left after an erase)
+      -- stays and shows dashes (PM, W-20 AC, brief rev 98).
       table.remove(st.cands, st.ci)
       if st.dir < 0 then st.ci = st.ci - 1 end
       if st.ci < 1 then st.ci = #st.cands end
@@ -290,7 +297,13 @@ function C.wakeup(widget)
     end
   end
   if need then startJob(need[1], need[2]) return end
-  if not st.built then build(st) st.built = true end
+  if not st.built then build(st) st.built = true return end
+  local size = widget.cmpSize
+  if size and not (st.prep and st.prep.key == size and st.prep.version == st.version) then
+    local w, h = string.match(size, "^(%d+)x(%d+)$")
+    prepare(st, tonumber(w), tonumber(h))
+    pcall(lcd.invalidate)
+  end
 end
 
 local function headerBox(w, full)
@@ -298,18 +311,64 @@ local function headerBox(w, full)
   return { x = c2 - 10, y = 4, w = c3 - c2 - 4, h = full and 70 or 52 }
 end
 
+local function cols(full)
+  return 18, full and 260 or 200, full and 470 or 420, full and 668 or 650, 200
+end
+
+-- Every string fitted to its column and every font picked, in wakeup, for this screen
+-- size (build: paint only draws, no measuring). Redone when the size or the data change.
+prepare = function(st, w, h)
+  local full = h >= 400
+  local cL, c1, c2, c3, colW = cols(full)
+  local fsub = full and "s" or "xs"
+  local function sideText(s, box)
+    if not s then return nil end
+    local nw = box and colW - 34 or colW - 8
+    local t = { nameFont = full and "b" or "sb" }
+    if full then
+      for _, fn in ipairs({ "lb", "b" }) do
+        if draw.measure(fn, s.name) <= nw then t.nameFont = fn break end
+      end
+    end
+    t.name = draw.fit(s.name, nw, t.nameFont)
+    t.line = draw.fit(s.line, colW - 10, fsub)
+    if full then
+      if s.whens then
+        t.when = s.whens[#s.whens]
+        for _, x in ipairs(s.whens) do if draw.measure("xs", x) <= colW - 10 then t.when = x break end end
+        t.when = draw.fit(t.when, colW - 10, "xs")
+      elseif s.whenNote then
+        local tail = s.whenTail or ""
+        local room = colW - 10 - (tail ~= "" and draw.measure("xs", tail) or 0)
+        t.when = draw.fit(s.whenNote, room, "xs") .. tail
+      end
+    end
+    return t
+  end
+  local P = { key = w .. "x" .. h, version = st.version, L = sideText(st.L, false), R = sideText(st.R, true), rows = {} }
+  local fs = full and "std" or "s"
+  for i, r in ipairs(st.rows) do
+    P.rows[i] = draw.fit(full and r.label or r.short, c1 - cL - 10, fs)
+  end
+  st.prep = P
+end
+
+-- Paint: draws what prepare() made. Until wakeup has prepared this size it shows
+-- "Loading..." (one tick).
 function C.paint(widget, w, h, p)
   local st = widget.cmp
   local full = h >= 400
   local f, fs, fsub = full and "l" or "s", full and "std" or "s", full and "s" or "xs"
-  local cL, c1, c2, c3, colW = 18, full and 260 or 200, full and 470 or 420, full and 668 or 650, 200
-  draw.text(cL, full and 12 or 8, "Median of the last", p.sub, "xs")    -- copy E13
-  draw.text(cL, full and 28 or 22, "10 flights", p.sub, "xs")
-  if not (st and st.built) then
+  local cL, c1, c2, c3 = cols(full)
+  widget.cmpSize = w .. "x" .. h
+  draw.text(cL, full and 12 or 8, "Median of up to", p.sub, "xs")       -- copy E19
+  draw.text(cL, full and 28 or 22, "the last 10 flights", p.sub, "xs")
+  local P = st and st.built and st.prep
+  if not (P and P.key == widget.cmpSize and P.version == st.version) then
     draw.text(cL, full and 100 or 70, "Loading...", p.sub, "s")
     return
   end
-  local function head(s, x, box)
+  local function head(t, x, box)
     if box then
       local b = headerBox(w, full)
       draw.round(b.x, b.y, b.w, b.h, 6, p.tile)
@@ -319,29 +378,30 @@ function C.paint(widget, w, h, p)
       pcall(lcd.drawFilledTriangle, ax, ay + 5, ax + 8, ay, ax + 8, ay + 10)
       pcall(lcd.drawFilledTriangle, ax + 26, ay, ax + 34, ay + 5, ax + 26, ay + 10)
     end
-    draw.text(x, full and 8 or 4, s.name, p.text, full and "b" or "sb", box and colW - 34 or colW - 8)
-    draw.text(x, full and 36 or 24, s.line, p.sub, fsub, colW - 10)
-    if full and s.when then draw.text(x, 54, s.when, p.sub, "xs", colW - 10) end
+    draw.text(x, full and 8 or 4, t.name, p.text, t.nameFont)
+    draw.text(x, full and 36 or 24, t.line, p.sub, fsub)
+    if t.when then draw.text(x, 54, t.when, p.sub, "xs") end
   end
-  head(st.L, c1, false)
-  if st.R then head(st.R, c2, true)
-  else draw.text(c2, full and 8 or 4, "No other setup yet", p.sub, full and "b" or "sb", colW) end   -- copy E15
+  head(P.L, c1, false)
+  if P.R then head(P.R, c2, true)
+  else draw.text(c2, full and 8 or 4, "No other setup yet", p.sub, full and "b" or "sb") end   -- copy E15
   draw.text(c3, full and 8 or 4, "Difference", p.text, full and "b" or "sb")
   draw.text(c3, full and 36 or 24, "right vs left", p.sub, fsub)
   local top = full and 92 or 64
   draw.rect(12, top - 6, w - 24, 1, p.grid)
   local rows = st.rows
   if #rows == 0 then
-    draw.text(cL, top + 8, "No flights to compare yet", p.sub, "s")
+    draw.text(cL, top + 8, "No flights to compare yet", p.sub, "s")   -- across the table body (copy)
     return
   end
   local rh = math.floor((h - top - 6) / math.max(#rows, 6))
+  local bold = full and "b" or "sb"
   for i, r in ipairs(rows) do
     local y = top + (i - 1) * rh + math.floor((rh - (full and 27 or 18)) / 2)
-    draw.text(cL, y + (full and 1 or 0), full and r.label or r.short, p.text, fs, c1 - cL - 10)
+    draw.text(cL, y + (full and 1 or 0), P.rows[i], p.text, fs)
     draw.text(c1, y, r.left, r.left == "--" and p.sub or p.text, f)
     draw.text(c2, y, r.right, r.right == "--" and p.sub or p.text, f)
-    draw.text(c3, y, r.diff, r.diff == "--" and p.sub or p.text, full and "b" or "sb")
+    draw.text(c3, y, r.diff, r.diff == "--" and p.sub or p.text, bold)
   end
 end
 
@@ -379,5 +439,6 @@ function C.event(widget, category, value, x, y)
   return false
 end
 
+C._data = data      -- harness access (read only)
 M.wmcmp = C
 end

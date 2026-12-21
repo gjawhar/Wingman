@@ -1437,6 +1437,9 @@ function wm.onFlightClosed(sum)
   end
   local last = core.lastFlight()
   sum.ts = math.floor((last and last.ts) or os.time())
+  -- settings left while this widget was off screen leave the edit uncommitted (no paint
+  -- came to say the form closed); a flight means the form is long closed (build, step 5)
+  if S.setupEditing then S.formOpen = false setupCommit() end
   local su = wm.setup()
   sum.setupId = su and su.id or nil            -- spec 1.1: the setup on the plane for this flight
   S.afterFlight, S.engPrev = true, F.engineRunning()   -- W-23: the live switch shows the report now

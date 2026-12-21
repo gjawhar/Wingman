@@ -183,6 +183,7 @@ local function shot(name, w, h, note)
   f:write(string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" font-family="Roboto,Helvetica,Arial,sans-serif"><rect width="%d" height="%d" fill="%s"/>\n',
     w, h, w, h, w, h, bg))
   f:write(table.concat(ops, "\n")); f:write("\n</svg>\n"); f:close()
+  for i = #shots, 1, -1 do if shots[i].name == name then table.remove(shots, i) end end   -- a re-shot replaces
   shots[#shots + 1] = { name = name, w = w, h = h, note = note or "" }
 end
 
@@ -403,12 +404,16 @@ do
     for _ = 1, 400 do REG.wakeup(W) if WM.S.loadedKey and WM.S.setupKey == CORE.S.key and not WM.S.sj then break end end
     W.view, W.cmp = "compare", nil
     for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
+    shot("std_compare_self", 784, 294, "4.0 Compare: this plane's setup vs its flights before any setup")   -- first: the size reaches wakeup
     shot("std_compare_self", 784, 294, "4.0 Compare: this plane's setup vs its flights before any setup")
+    shot("fs_compare_self", 800, 480, "4.0 Compare at full screen")   -- first: the size reaches wakeup
     shot("fs_compare_self", 800, 480, "4.0 Compare at full screen")
     M_EVENT = true
     REG.event(W, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
     for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
+    shot("std_compare_other", 784, 294, "4.0 Compare: against another plane")   -- first: the size reaches wakeup
     shot("std_compare_other", 784, 294, "4.0 Compare: against another plane")
+    shot("fs_compare_other", 800, 480, "4.0 Compare: another plane at full screen")   -- first: the size reaches wakeup
     shot("fs_compare_other", 800, 480, "4.0 Compare: another plane at full screen")
     W.view, W.cmp = "home", nil
     table.remove(idx)

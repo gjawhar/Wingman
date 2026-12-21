@@ -21,16 +21,18 @@ class WingmanSettings4(EthosBaseTest):
     def steps(self):
         return [self.home, self.open_settings, self.plane_rows, self.compare, self.report_home]
 
-    def said(self, where):
+    def said(self, where, strict=False):
         texts = [t.text for t in self.read_screen()]
         print("QA OCR %s: %s" % (where, " | ".join(texts)[:700]))
+        if strict and any("error" in t.lower() for t in texts):
+            self.fail("an error on screen at %s: %s" % (where, " | ".join(t for t in texts if "error" in t.lower())[:300]))
         return texts
 
     def home(self):
         """Home screen with the widget (the Report)"""
         self.reset_backlight_timer()
         self.screenshot("s4-01-home")
-        self.said("home")
+        self.said("home", strict=True)
 
     def in_settings(self, texts):
         low = [t.lower() for t in texts]
@@ -102,13 +104,13 @@ class WingmanSettings4(EthosBaseTest):
         self.wait(5)                      # the files are read in slices across wakeups
         self.reset_backlight_timer()
         self.screenshot("s4-04-compare")
-        self.said("compare side 1")
+        self.said("compare side 1", strict=True)
         for n in (1, 2):
             self.turn_rotary_encoder(1)
             self.wait(4)
             self.reset_backlight_timer()
             self.screenshot("s4-05-compare-next%d" % n)
-            self.said("compare side %d" % (n + 1))
+            self.said("compare side %d" % (n + 1), strict=True)
 
     def report_home(self):
         """RTN: back to the Report"""
@@ -116,4 +118,4 @@ class WingmanSettings4(EthosBaseTest):
         self.wait(2)
         self.reset_backlight_timer()
         self.screenshot("s4-06-report-home")
-        self.said("report home")
+        self.said("report home", strict=True)

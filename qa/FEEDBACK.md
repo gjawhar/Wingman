@@ -22,5 +22,6 @@ BEST_PRACTICES.md once Gihad approves.
 
 | Date | Who | App and version | Radio and Ethos | What was seen | Evidence | Use case | Severity | Next |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-21 | QA (firmware simulator) | Wingman 4.0.0 pre-release; same path in 3.1.0 | X20RS, Ethos 26.2.1 (sim) | Settings page: "Wingman settings error ... wm_host.lua:116: attempt to index a boolean value (local 'src')"; Plane rows missing | QA shot settings-error-X20RS.jpg; 3.1.0 has the same storage.read into src (its line 110) | W-17 | Blocker | Fixed for 4.0.0 in fc7bcdb (a stored boolean reads as Not set); 3.1.0 not fixed, not seen on Gihad's 1.6.6 |
 | 2026-12-09 | A friend | Wingman 3.0.1 | X20 Pro, Ethos 26 | "Wingman settings error" after the first sensor row | message cut to config.lua:1 | W-17 | Blocker | Fixed in 3.0.2; not yet confirmed on that radio |
 | 2026-12-01 | A friend | Wingman 3.0.0 | X20 Pro, Ethos 26.2.0 | "Lua has used too much RAM, it has been killed" beside Nice Flight! and Throw Trainer | | S-21 | Blocker | Fixed in 3.0.1 (modules load on first create) |

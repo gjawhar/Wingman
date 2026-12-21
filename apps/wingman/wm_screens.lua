@@ -11,8 +11,6 @@ return function(M)
 local core, draw, wm, H = M.core, M.draw, M.wm, M.wmh
 local scr = {}
 
-local NEXT_BTN = { x = 532, y = 254, w = 120, h = 28 }
-local DBACK = { x = 664, y = 254, w = 104, h = 28 }
 
 local function colour(p, name)
   if name == "green" then return p.acc end
@@ -494,23 +492,37 @@ local function trendNote(d)
   return "In and out over the last 3 flights."
 end
 
+-- A bar's value label: the number only (the header and the range label carry the unit).
+local function barLabel(k, v)
+  local t = wm.fmtValue(k, v)
+  t = string.gsub(t, " V$", "") t = string.gsub(t, " dB$", "") t = string.gsub(t, "%%$", "") t = string.gsub(t, "°$", "")
+  return t
+end
+
+-- The Detail (W-14, redrawn for 4.0, mockup section 8): this flight's timeline across
+-- the full width, then the last flights as bars of their real values against the usual
+-- range (green lines), this flight's bar in its status colour.
 local function paintDetail(widget, w, h, p)
+  local full = h >= 400
+  local yb = h - (full and 42 or 32)
+  widget.dNext = { x = w - 252, y = yb, w = 120, h = 28 }
+  widget.dBack = { x = w - 118, y = yb, w = 104, h = 28 }
   local d = widget.detailKey and wm.detail(widget.detailKey)
   if not d then
     draw.text(18, 10, widget.detailKey and "Loading..." or "Nothing to show", p.sub, "s")
-    button(DBACK, "Back", p, true)
+    button(widget.dBack, "Back", p, true)
     return
   end
   local flagged = d.colour == "yellow" or d.colour == "red"
   local head = d.label .. ", flight " .. tostring(d.number) .. ": " .. d.value
   if d.range then head = head .. ", usual " .. d.usual end
-  draw.text(18, 8, head, p.text, "sb", 600)
-  if d.hint then draw.text(18, 176, d.hint, p.text, "s", w - 36) end
+  draw.text(18, full and 10 or 8, head, p.text, full and "std" or "sb", w - 160)
   if d.changeIndex > 0 and d.changeCount > 0 then
-    draw.textRight(w - 14, 10, "Change " .. d.changeIndex .. " of " .. d.changeCount, p.sub, "xs")
+    draw.textRight(w - 14, full and 14 or 10, "Change " .. d.changeIndex .. " of " .. d.changeCount, p.sub, "xs")
   end
-  -- timeline: everything was worked out in wakeup (scr.preparePlot); this only draws
-  local px, py, pw, ph = 18, 40, 500, 114     -- plot area; baseline at py + ph
+  -- 1. timeline: everything was worked out in wakeup (scr.preparePlot); this only draws
+  local R = 92                                 -- right gutter for the range labels
+  local px, py, pw, ph = 18, full and 48 or 36, w - 36 - R, full and 150 or 82
   local plot = d.plot
   if plot then
     if plot.band then
@@ -547,37 +559,62 @@ local function paintDetail(widget, w, h, p)
     draw.textRight(px + pw, py + ph + 6, "Ignition off", p.sub, "xs")
   else
     draw.rect(px, py + ph, pw, 1, p.grid)
-    draw.text(px, py + 40, "No timeline kept for this flight", p.sub, "s")
+    draw.text(px, py + math.floor(ph / 2) - 8, "No timeline kept for this flight", p.sub, "s")
   end
-  -- trend strip
+  -- 2. last flights: each bar is that flight's value; green lines = usual range
   local tr = d.trend or {}
-  if #tr > 0 then
+  local n = #tr
+  if n > 0 then
+    local ty = py + ph + (full and 34 or 26)
+    draw.text(18, ty, "Last " .. n .. " flights", p.sub, "xs")     -- copy D10
+    local by, bh = ty + (full and 40 or 18), full and 136 or 62
+    local rng = d.range
     local lo, hi = tr[1].value, tr[1].value
-    for _, t in ipairs(tr) do if t.value < lo then lo = t.value end if t.value > hi then hi = t.value end end
-    if d.range then lo = math.min(lo, d.range.lo) hi = math.max(hi, d.range.hi) end
-    if hi - lo < 1 then hi = lo + 1 end
-    local bx, by, bh = 18, 200, 56
-    for i, t in ipairs(tr) do
-      local x = bx + (i - 1) * 14
-      local hgt = math.max(3, math.floor((t.value - lo) / (hi - lo) * (bh - 6)) + 4)
-      local last = (i == #tr)
-      local c = last and (flagged and colour(p, d.colour) or p.text) or p.bar
-      if t.flagged and not last then
-        lcd.color(p.bar)
-        lcd.drawRectangle(x, by + bh - hgt, 9, hgt)
-      else
-        draw.rect(x, by + bh - hgt, 9, hgt, c)
+    for i = 2, n do local v = tr[i].value if v < lo then lo = v end if v > hi then hi = v end end
+    if rng then lo = math.min(lo, rng.lo) hi = math.max(hi, rng.hi) end
+    local pad = (hi - lo) * 0.25
+    if pad <= 0 then pad = 1 end
+    lo, hi = lo - pad, hi + pad * 0.6
+    local function Y(v) return by + bh - (v - lo) / (hi - lo) * bh end
+    local g0, g1
+    if rng then
+      g0, g1 = math.floor(Y(rng.hi) + 0.5), math.floor(Y(rng.lo) + 0.5)
+      draw.rect(px, g0, pw, math.max(2, g1 - g0), p.tile)
+    end
+    draw.rect(px, by + bh, pw, 1, p.grid)
+    local slot = pw / n
+    local barW = math.min(full and 34 or 22, math.floor(slot * 0.6))
+    for i = 1, n do
+      local t, last = tr[i], i == n
+      local mine = last and t.this              -- this flight's bar (no value = no bar of its own)
+      local x = math.floor(px + (i - 1) * slot + (slot - barW) / 2 + 0.5)
+      local y = math.floor(Y(t.value) + 0.5)
+      draw.rect(x, y, barW, math.max(1, by + bh - y), mine and colour(p, d.colour) or p.bar)
+      local cx = x + barW / 2
+      if full or last then
+        draw.textCenter(cx, by - 18, barLabel(d.key, t.value), mine and p.text or p.sub, mine and "xsb" or "xs")
+      end
+      if (full or i == 1 or last) and t.num then
+        draw.textCenter(cx, by + bh + 4, tostring(t.num), p.sub, "xs")
       end
     end
-    draw.text(232, 212, d.label .. ", last " .. #tr .. " flights", p.sub, "xs")
-    local note = flagged and trendNote(d) or nil
-    if note then draw.text(232, 232, note, p.text, "s", 280) end
+    if rng then
+      -- the usual range edges in green, over the bars, so they read as the normal lines
+      draw.rect(px, g0, pw, 2, p.acc)
+      draw.rect(px, g1 - 1, pw, 2, p.acc)
+      draw.text(px + pw + 12, g0 - 4, d.usual, p.acc, "xsb")
+      draw.text(px + pw + 12, g0 + 12, "Usual range", p.sub, "xs")
+    end
   end
+  -- 3. note and buttons
+  local note = d.hint or (flagged and trendNote(d)) or (d.colour == "green" and d.raw and d.range and d.raw >= d.range.lo and d.raw <= d.range.hi
+    and "Within the usual range.") or nil   -- copy D11 (only when the number really is inside)
   local hasNext = d.changeCount > 1 and d.changeIndex > 0
+  if note then draw.text(18, yb + 4, note, (flagged or d.hint) and p.text or p.sub, "s", (hasNext and widget.dNext.x or widget.dBack.x) - 30) end
   if not widget.detailSel then widget.detailSel = hasNext and 1 or 2 end
   if not hasNext then widget.detailSel = 2 end
-  if hasNext then button(NEXT_BTN, "Next change", p, widget.detailSel == 1) end
-  button(DBACK, "Back", p, widget.detailSel == 2)
+  if hasNext then button(widget.dNext, "Next change", p, widget.detailSel == 1) end
+  button(widget.dBack, "Back", p, widget.detailSel == 2)
 end
 
 -- ---------------------------------------------------------------- live
@@ -637,40 +674,42 @@ end
 local BANDABLE = { t1max = true, t2max = true, spread = true, vfr24 = true, vfr9 = true, rssi24 = true, rssi9 = true }
 local PLOT_SEGMENTS = 150
 
--- Turns d.points into at most PLOT_SEGMENTS + 1 normalised points (0..1 in both
+-- Turns d.pt/d.pv (times, values) into at most PLOT_SEGMENTS + 1 normalised points (0..1 in both
 -- axes) plus the band, limit and takeoff positions, so a paint is one plain
 -- drawLine loop well inside the 1.6 radio's budget. Called from wm.buildDetail.
 function scr.preparePlot(d)
-  local pts = d.points or {}
-  d.pointCount = #pts
-  d.points = nil                      -- the plot is all the Detail keeps
-  if #pts < 2 then d.plot = nil return end
+  local T, V, np = d.pt or {}, d.pv or {}, d.np or 0
+  d.pointCount = np
+  d.pt, d.pv = nil, nil                -- the plot is all the Detail keeps
+  if np < 2 then d.plot = nil return end
   local rng = BANDABLE[d.key] and d.range or nil
-  local lo, hi = pts[1].v, pts[1].v
-  for i = 2, #pts do
-    local v = pts[i].v
-    if v < lo then lo = v end
-    if v > hi then hi = v end
+  local lo, hi = V[1], V[1]
+  for i = 2, np do
+    local v = V[i]
+    if v < lo then lo = v elseif v > hi then hi = v end
   end
   if rng then lo = math.min(lo, rng.lo) hi = math.max(hi, rng.hi) end
   if hi - lo < 1 then hi = lo + 1 end
   local pad = (hi - lo) * 0.1
   lo, hi = lo - pad, hi + pad
-  local t0, t1 = pts[1].t, pts[#pts].t
+  local t0, t1 = T[1], T[np]
   if t1 - t0 < 1 then t1 = t0 + 1 end
   local span, vspan = t1 - t0, hi - lo
-  local step = math.max(1, math.ceil((#pts - 1) / PLOT_SEGMENTS))
-  local plot = { n = 0, fx = {}, fy = {}, out = {} }
-  local function add(pt)
-    local n = plot.n + 1
-    plot.n = n
-    plot.fx[n] = (pt.t - t0) / span
-    plot.fy[n] = (pt.v - lo) / vspan
-    plot.out[n] = rng and (pt.v > rng.hi or pt.v < rng.lo) or false
+  local step = math.max(1, math.ceil((np - 1) / PLOT_SEGMENTS))
+  local fx, fy, out, n = {}, {}, {}, 0
+  local rlo, rhi = rng and rng.lo, rng and rng.hi
+  local i = 1
+  while true do
+    local v = V[i]
+    n = n + 1
+    fx[n] = (T[i] - t0) / span
+    fy[n] = (v - lo) / vspan
+    out[n] = rng ~= nil and (v > rhi or v < rlo)
+    if i == np then break end
+    i = i + step
+    if i > np then i = np end
   end
-  local last = nil
-  for i = 1, #pts, step do add(pts[i]) last = i end
-  if last ~= #pts then add(pts[#pts]) end
+  local plot = { n = n, fx = fx, fy = fy, out = out }
   if rng then plot.band = { (rng.lo - lo) / vspan, (rng.hi - lo) / vspan } end
   if d.limit and d.limit > lo and d.limit < hi then plot.limitF = (d.limit - lo) / vspan end
   if d.counted then
@@ -750,7 +789,7 @@ function scr.paintSmall(widget, w, h)
       draw.text(20, 96, l2, p.sub, "s", 276)
       local x, y = 324, 12
       if #fl == 0 and rep then
-        local msg = (rep.empty and "Readings show after a flight") or (#rep.rows == 0 and "No sensors chosen")
+        local msg = (rep.empty and "Readings show after a flight") or (#rep.rows == 0 and "Pick them in settings")   -- copy H34 small slots
           or "All clear"                                -- copy H35
         draw.text(x, y + 4, msg, p.sub, "s", w - 184 - x - 8)
       end
@@ -784,7 +823,9 @@ function scr.paintSmall(widget, w, h)
           y = y + 36
         end
         if #fl == 0 then
-          draw.text(10, 60, rep and rep.empty and "Readings show after a flight" or l1, p.sub, "s", div - 20)
+          local msg = rep and ((rep.empty and "Readings show after a flight") or (#rep.rows == 0 and "Pick them in settings")
+            or "All clear") or l1                       -- copy H34/H35
+          draw.text(10, 60, msg, p.sub, "s", div - 20)
         end
       elseif fl[1] then draw.text(10, 56, shortLabel(fl[1].label) .. ": " .. shortWord(fl[1].word), p.text, "s", 220)
       else draw.text(10, 56, l1, p.sub, "s", 220) end
@@ -931,8 +972,8 @@ function scr.event(widget, category, value, x, y)
       return true
     end
     if isTouch then
-      if inside(DBACK, x, y) then widget.view = "report" return true end
-      if inside(NEXT_BTN, x, y) then nextChange(widget) return true end
+      if widget.dBack and inside(widget.dBack, x, y) then widget.view = "report" return true end
+      if widget.dNext and inside(widget.dNext, x, y) then nextChange(widget) return true end
       if liveSide then return toLive() end
       return true
     end

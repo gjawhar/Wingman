@@ -134,6 +134,22 @@ function F.current() return S.flight end
 
 -- ---------------------------------------------------------------- helpers
 
+-- One step of the timeline thinning started in sampleWindow: keeps every second row,
+-- `cols` columns at a time; tr.n drops to the new length once every column is done.
+local THIN_COLS = 2
+local function thinStep(fl, cols)
+  local th, tr = fl.thin, fl.trace
+  for _ = 1, cols do
+    local c = F.TRACE_COLS[th.ci]
+    if not c then break end
+    local col = tr[c]
+    for i = 1, th.m do col[i] = col[2 * i - 1] end
+    for i = th.m + 1, th.n do col[i] = nil end
+    th.ci = th.ci + 1
+  end
+  if not F.TRACE_COLS[th.ci] then tr.n = th.m fl.thin = nil end
+end
+
 local function median(list)
   local n = #list
   if n == 0 then return nil end
@@ -189,6 +205,7 @@ end
 -- ---------------------------------------------------------------- summary
 
 local function summarize(fl, now, reason, complete)
+  if fl.thin then thinStep(fl, #F.TRACE_COLS) end   -- the Detail reads the whole timeline
   local s = {
     startAt = fl.startAt, countedAt = fl.countedAt, endedAt = now, endReason = reason,
     confirmed = S.flightCounted and true or false,   -- the counter logged this flight
@@ -353,6 +370,7 @@ local function sampleWindow(inp, usable)
   -- running minima inside the current window, plus the window close every 2 s
   local fl = S.flight
   if not fl then return end
+  if fl.thin then thinStep(fl, THIN_COLS) end
   local has = inp.has or {}
   if not S.win then S.win, S.winAt = {}, inp.now end
   local w = S.win
@@ -383,6 +401,7 @@ local function sampleWindow(inp, usable)
     -- second row and samples half as often, so a long session costs no more memory.
     -- The file gets every row (the host caps that separately).
     fl.traceN = (fl.traceN or 0) + 1
+    if fl.thin then thinStep(fl, #F.TRACE_COLS) end   -- never append into a half-thinned timeline
     if fl.traceN % (fl.traceEvery or 1) == 0 then
       local tr = fl.trace
       local n = tr.n + 1
@@ -393,13 +412,8 @@ local function sampleWindow(inp, usable)
         tr[c][n] = v
       end
       if n >= F.CFG.traceKeep then
-        local m = math.floor((n + 1) / 2)
-        for _, c in ipairs(F.TRACE_COLS) do
-          local col = tr[c]
-          for i = 1, m do col[i] = col[2 * i - 1] end
-          for i = m + 1, n do col[i] = nil end
-        end
-        tr.n = m
+        -- 4.0: thinned a few columns per wakeup (all 12 at once was a ~10k tick, 4f)
+        fl.thin = { ci = 1, m = math.floor((n + 1) / 2), n = n }
         fl.traceEvery = (fl.traceEvery or 1) * 2
       end
     end

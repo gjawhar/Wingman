@@ -566,49 +566,92 @@ end
 -- Streamed: a trace file can be 120 KB, and reading it whole kept two copies plus
 -- a string per line alive at once. Pass one counts the lines, pass two parses
 -- every step-th one; one line is in memory at a time.
-local function eachLine(path, fn)
-  local f = io.open(path, "r")
-  if not f then return false end
-  local ok = pcall(function()
-    local n = 0
-    while n < TRACE_LINE_CAP + GROUND_LINE_CAP + 10 do
-      local line = f:read("*line")
-      if line == nil then break end
-      n = n + 1
-      fn(line)
-    end
-  end)
-  pcall(function() f:close() end)
-  return ok
+-- Trace reading (4.0): a resumable job that reads numeric 2 KB chunks (BEST_PRACTICES 3a),
+-- so the Detail of an older flight fills over a few wakeups instead of one ~14k tick.
+-- wm.readTrace runs the same job to the end for the callers that need it at once.
+local TRACE_CHUNKS = 2              -- chunks read per wakeup while a Detail waits for its timeline
+local TRACE_CHUNK = 2048
+
+local function traceClose(job)
+  if job and job.f then pcall(function() job.f:close() end) job.f = nil end
 end
 
-function wm.readTrace(slot, fields)
+local function traceBegin(slot, fields)
   if not (dir() and key()) then return nil end
   local path = tracePath(slot)
   fields = fields or { "rpm", "t1", "t2", "volt", "vfr24", "vfr9", "rssi24", "rssi9" }
-  -- one pass: the step comes from the file size (a row is ~55 bytes), the last
-  -- line is always kept, so the plot always ends at the ignition-off moment
+  -- the step comes from the file size (a row is ~55 bytes); the last line is always
+  -- kept, so the plot always ends at the ignition-off moment
   local _, st = core.exists(path)
   local est = (st and type(st.size) == "number") and math.floor(st.size / 55) or (TRACE_LINE_CAP + GROUND_LINE_CAP)
-  local step = math.max(1, math.ceil(est / F.CFG.traceKeep))
-  local out = { trace = F.newTrace(), n = 0 }
-  local tr = out.trace
+  local f = io.open(path, "r")
+  if not f then return nil end
   local want = { { "t", 1 }, { "eng", 12 } }
   for _, k in ipairs(fields) do if FILE_COL[k] then want[#want + 1] = { k, FILE_COL[k] } end end
-  local lineNo, lastLine = 0, nil
-  local ok = eachLine(path, function(line)
-    if string.sub(line, 1, 1) == "#" then
-      if string.sub(line, 1, 8) == "#flight," then out.ts = tonumber(string.match(line, "^#flight,(%d+)"))
-      elseif string.sub(line, 1, 9) == "#counted," then out.counted = tonumber(string.match(line, "^#counted,(%d+)")) end
-    else
-      lineNo = lineNo + 1
-      if lineNo % step == 0 then wm.traceLine(tr, line, want) lastLine = nil else lastLine = line end
+  return { f = f, buf = "", pos = 1, lines = 0, lineNo = 0, size = TRACE_CHUNK,
+           step = math.max(1, math.ceil(est / F.CFG.traceKeep)), want = want,
+           out = { trace = F.newTrace(), n = 0 } }
+end
+
+local function traceLineIn(job, line)
+  job.lines = job.lines + 1
+  if string.sub(line, 1, 1) == "#" then
+    local out = job.out
+    if string.sub(line, 1, 8) == "#flight," then out.ts = tonumber(string.match(line, "^#flight,(%d+)"))
+    elseif string.sub(line, 1, 9) == "#counted," then out.counted = tonumber(string.match(line, "^#counted,(%d+)")) end
+  else
+    job.lineNo = job.lineNo + 1
+    if job.lineNo % job.step == 0 then wm.traceLine(job.out.trace, line, job.want) job.lastLine = nil
+    else job.lastLine = line end
+  end
+end
+
+local function traceFinish(job)
+  traceClose(job)
+  if job.lastLine then wm.traceLine(job.out.trace, job.lastLine, job.want) job.lastLine = nil end
+  job.out.n = job.out.trace.n
+  return "done"
+end
+
+-- Reads up to `chunks` chunks; returns "more" or "done". The chunk joins job.buf before
+-- any line is parsed, and job.pos moves per line, so a slice cut short resumes cleanly.
+local function traceStep(job, chunks)
+  local cap = TRACE_LINE_CAP + GROUND_LINE_CAP + 10
+  for _ = 1, chunks do
+    local s = job.f:read(job.size)
+    if s == nil or s == "" then
+      local rest = string.sub(job.buf, job.pos)
+      job.buf, job.pos = "", 1
+      if rest ~= "" then traceLineIn(job, (string.gsub(rest, "\r$", ""))) end
+      return traceFinish(job)
     end
+    job.buf = string.sub(job.buf, job.pos) .. s
+    job.pos = 1
+    while true do
+      local nl = string.find(job.buf, "\n", job.pos, true)
+      if not nl then break end
+      local e = nl - 1
+      if string.byte(job.buf, e) == 13 then e = e - 1 end
+      local line = string.sub(job.buf, job.pos, e)
+      job.pos = nl + 1
+      traceLineIn(job, line)
+      if job.lines >= cap then return traceFinish(job) end
+    end
+  end
+  return "more"
+end
+
+function wm.readTrace(slot, fields)
+  local job = traceBegin(slot, fields)
+  if not job then return nil end
+  local ok, res = pcall(function()
+    local r = "more"
+    while r == "more" do r = traceStep(job, 8) end
+    return r
   end)
+  traceClose(job)
   if not ok then return nil end
-  if lastLine then wm.traceLine(tr, lastLine, want) end
-  out.n = tr.n
-  return out
+  return job.out
 end
 
 -- One data line into the columns; a merged or short line (12 fields exactly) is skipped.
@@ -638,11 +681,11 @@ end
 -- written when the count happens, minutes into the file, so the whole file is
 -- searched (wakeup work only: the Detail is built in precompute, never in paint).
 -- Until 2026-11-23 only the first 200 bytes were read and no trace was ever found.
-function wm.traceFor(ts, fields)
+local function slotFor(ts)
   if not (dir() and key()) then return nil end
   ts = math.floor(ts or 0)
   for slot = 1, wm.SLOTS do
-    if S.slotMarker[slot] == ts then return wm.readTrace(slot, fields) end
+    if S.slotMarker[slot] == ts then return slot end
   end
   -- No marker names this flight (traces written 2026-11-20 to 11-23 carry the previous
   -- flight's time): take the trace whose engine start is the latest one within the hour
@@ -655,7 +698,48 @@ function wm.traceFor(ts, fields)
       best, bestTs = slot, start
     end
   end
-  return best and wm.readTrace(best, fields) or nil
+  return best
+end
+
+function wm.traceFor(ts, fields)
+  local slot = slotFor(ts)
+  return slot and wm.readTrace(slot, fields) or nil
+end
+
+-- The Detail's timeline for the flight at ts, one slice per call (wakeup only).
+-- Returns true once S.traceCache holds it (or false: no timeline kept).
+local function dropTrace()
+  traceClose(S.trJob)
+  S.trJob, S.traceCache = nil, nil
+end
+wm.dropTrace = dropTrace
+
+local function traceTick(ts)
+  local tc = S.traceCache
+  if tc and tc.ts == ts then return true end
+  local job = S.trJob
+  if job and job.ts ~= ts then traceClose(job) job = nil S.trJob = nil end
+  if not job then
+    job = traceBegin(slotFor(ts) or 0, nil)
+    if not job then S.traceCache = { ts = ts, trace = false } return true end
+    job.ts = ts
+    S.trJob = job
+    return false                                -- finding the file was this tick's work
+  end
+  local ok, res = pcall(traceStep, job, TRACE_CHUNKS)
+  if not ok then
+    if string.find(tostring(res), "instruction", 1, true) and job.size > 256 then
+      job.size = math.floor(job.size / 2)       -- too big a slice for this radio: smaller reads
+      return false
+    end
+    traceClose(job)
+    S.trJob, S.traceCache = nil, { ts = ts, trace = false }
+    core.diag("wm_traceerr", tostring(res))
+    return true
+  end
+  if res == "more" then return false end
+  S.trJob, S.traceCache = nil, { ts = ts, trace = job.out.trace }
+  return false                                  -- build the Detail next tick (keeps this one light)
 end
 
 -- ---------------------------------------------------------------- history load and boot check
@@ -705,6 +789,7 @@ local function loadFailed(err)
   H.reset()
   S.loadError, S.loadedKey, S.lastRow, S.lastResult, S.lastSummary = err, nil, nil, nil, nil
   S.reportCache, S.detailCache, S.traceCache = nil, nil, nil
+  dropTrace()
 end
 
 local function startLoad()
@@ -712,7 +797,8 @@ local function startLoad()
   if not (dir() and key()) then return end
   H.reset()
   S.loadedKey, S.lastRow, S.lastResult, S.lastSummary = nil, nil, nil, nil
-  S.detailCache, S.traceCache = nil, nil
+  S.detailCache = nil
+  dropTrace()
   if not S.loadError then S.reportCache = nil end   -- after a failed read the counter page stays up while it retries
   local path, tmp = logPath(), dir() .. key() .. "_wm.tmp"
   local ld = { key = key(), path = path, phase = "read", keep = HISTORY_TRIM_TO, ring = {}, n = 0, sumLen = 0,
@@ -788,6 +874,7 @@ local function finishLoad(ld)
     end
   end
   S.reportCache, S.reportStamp, S.detailCache, S.detailKey, S.traceCache = nil, nil, nil, nil, nil
+  dropTrace()
   S.lastResult, S.lastSummary, S.lastRow = nil, nil, nil
   scanSlots()
   -- a trace with a counted marker but no flight row = power lost mid-flight last time.
@@ -897,6 +984,7 @@ function wm.erase()
   H.reset()
   S.markCache = nil
   S.reportCache, S.reportStamp, S.detailCache, S.detailKey, S.traceCache = nil, nil, nil, nil, nil
+  dropTrace()
   S.slotTs, S.slotMarker, S.slot, S.pending, S.needNl = {}, {}, nil, {}, false
   S.lastResult, S.lastSummary, S.lastRow = nil, nil, nil
   resetTracker()
@@ -1126,6 +1214,7 @@ end
 -- ---------------------------------------------------------------- callbacks
 
 function wm.onFlightClosed(sum)
+  S.justClosed = true            -- the Report is rebuilt next tick, not on top of this one (4f)
   if not sum.confirmed then
     -- the counter never logged it (assistant switched off during a ground run or
     -- before the count): there is no flight row to describe, so nothing is written
@@ -1276,8 +1365,11 @@ end
 -- Called from wakeup so the first paint of a view finds everything cached.
 function wm.precompute(view, detailKey)
   if not wm.cfg().on then S.markCache = nil return end
+  if S.justClosed then S.justClosed = nil return end
+  local before = S.reportCache
   if view == "report" or view == "detail" or view == "live" or view == "home" then wm.report() end
-  if view == "detail" and detailKey then wm.detail(detailKey) end
+  -- a Report rebuilt this tick leaves the Detail to the next one (each is a few k; 4f)
+  if view == "detail" and detailKey and S.reportCache == before then wm.detail(detailKey) end
   -- the mark is pure over these; rebuilt only when one of them changes
   local st = F.state()
   if S.markVer ~= H.version or S.markRow ~= S.lastRow or S.markCount ~= core.S.version
@@ -1362,11 +1454,11 @@ end
 -- Status-line message, most important first, or nil.
 function wm.status()
   local c = wm.cfg()
-  if S.oldFolder then return "bad", "Delete the old FlightCount2 folder from scripts", "Delete old FlightCount2" end
+  if S.oldFolder then return "bad", "Delete the old FlightCount2 folder from scripts", "Delete old folder" end   -- copy H31 short form
   if not c.on then return nil end
   if #S.pending > 0 then return "bad", "Can't write flight data - retrying" end
   if S.loadError then return "bad", "Can't read flight data - retrying" end
-  if not c.kill then return "warn", "Set the ignition switch in widget settings", "Set ignition switch" end
+  if not c.kill then return "warn", "Set the ignition switch in widget settings", "Set ignition" end   -- copy H31 short form
   return nil
 end
 
@@ -1472,6 +1564,7 @@ function wm.detail(k)
   local cache = S.detailCache
   if cache and cache[k] then return cache[k] end
   if S.inPaint then return nil end          -- in a paint or an event: the wakeup's precompute fills it
+  if rep.ts and not traceTick(rep.ts) then return nil end   -- the timeline is still being read ("Loading...")
   local d = wm.buildDetail(k, rep)
   if not cache then cache = { order = {} } S.detailCache = cache end
   cache[k] = d
@@ -1492,22 +1585,25 @@ function wm.buildDetail(k, rep)
   -- every column is read the first time (300 rows x 10 columns is small), so the
   -- next metric of the same flight costs no file access at all
   local tc = S.traceCache
-  local cached = tc and tc.ts == rep.ts and tc.trace or nil
-  if not cached then
-    local tr = wm.traceFor(rep.ts, nil)
-    S.traceCache = { ts = rep.ts, trace = tr and tr.trace or false }
+  if not (tc and tc.ts == rep.ts) then
+    local tr = wm.traceFor(rep.ts, nil)         -- a direct call (harness): read it all now
+    tc = { ts = rep.ts, trace = tr and tr.trace or false }
+    S.traceCache = tc
   end
-  local trace = S.traceCache.trace or nil
-  local points = {}
+  local trace = tc.trace or nil
+  -- two plain arrays, no table per point (a long flight's Detail was a ~10k tick, 4f)
+  local pt, pv, np = {}, {}, 0
   if trace and field then
-    local T, V, E = trace.t, trace[field], trace.eng
+    local T, V = trace.t, trace[field]
     for i = 1, trace.n do
-      if V[i] then points[#points + 1] = { t = T[i], v = V[i], eng = E[i] } end
+      local v = V[i]
+      if v then np = np + 1 pt[np] = T[i] pv[np] = v end
     end
   elseif trace and k == "spread" then
-    local T, A, B, E = trace.t, trace.t1, trace.t2, trace.eng
+    local T, A, B = trace.t, trace.t1, trace.t2
     for i = 1, trace.n do
-      if A[i] and B[i] then points[#points + 1] = { t = T[i], v = math.abs(B[i] - A[i]), eng = E[i] } end
+      local a, b = A[i], B[i]
+      if a and b then np = np + 1 pt[np] = T[i] pv[np] = (b > a) and (b - a) or (a - b) end
     end
   end
   local limit = nil
@@ -1530,8 +1626,15 @@ function wm.buildDetail(k, rep)
   elseif k == "ftRpm" and info.raw == nil and info.word == "Not enough data" then
     hint = "Under 10 s at full throttle in the air, so no comparison."
   end
+  -- the bars' flight numbers (a flight with no value leaves a gap in the numbers, so they
+  -- are looked up, not counted back) and whether the last bar is this flight
+  local trend = H.trend(k, 12)
+  for _, t in ipairs(trend) do
+    t.num = core.flightNumberAt(t.ts)
+    t.this = (t.ts == rep.ts)
+  end
   local d = { key = k, label = info.label, hint = hint, value = info.value, usual = info.usual, word = info.word, colour = info.colour,
-           range = info.range, points = points, limit = limit, trend = H.trend(k, 12), raw = info.raw,
+           range = info.range, pt = pt, pv = pv, np = np, limit = limit, trend = trend, raw = info.raw,
            changeIndex = idx, changeCount = #rep.changes, changes = rep.changes, number = rep.number,
            counted = S.lastSummary and S.lastSummary.ts == rep.ts and S.lastSummary.countedAt and
                      (S.lastSummary.countedAt - S.lastSummary.startAt) or nil }

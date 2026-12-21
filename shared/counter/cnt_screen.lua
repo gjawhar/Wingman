@@ -57,7 +57,8 @@ function screen.status(v, inst, cfg)
   if v.just then return "just", "Flight " .. v.just .. " logged", "Flight logged" end
   if v.note then return "note", v.note end
   if v.pending and v.pending > 0 then
-    return "warn", v.pending .. (v.pending == 1 and " flight" or " flights") .. " not saved yet - retrying"
+    return "warn", v.pending .. (v.pending == 1 and " flight" or " flights") .. " not saved yet - retrying",
+      v.pending .. " not saved"                     -- copy H31 short form (tile only)
   end
   local hk = M.hooks
   if hk and hk.status then

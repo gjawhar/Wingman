@@ -148,12 +148,13 @@ local function monthsOfFlying(counts, today)
   return rows
 end
 
-local W, CORE   -- current widget instance, its core
+local W, CORE, WM   -- current widget instance, its core, Wingman's host (4.0)
 
 local function freshBoot()
   local m = assert(loadfile("main.lua"))()
   m.init()
   CORE = m.core or (m.M and m.M.core)
+  WM = m.M   -- the app table; its .wm appears once Wingman loads
   W = REG.create()
   REG.read(W)
   -- 4.0 loads the counter log and the flight history in slices across wakeups (rule 4e):
@@ -351,6 +352,31 @@ do
   shot("fs_detail_runup", 800, 480, "x")
   W.view, W.detailKey, W.detailSel = "detail", "t2max", nil
   shot("std_detail_t2", 784, 294, "x")
+  if WM and WM.wm then
+    local WM = WM.wm
+    -- 4.0 detail redraw with a timeline: a made-up 12-minute trace for the last flight
+    local rep = WM.report()
+    local tr = { n = 0, t = {}, rpm = {}, t1 = {}, t2 = {}, volt = {}, vfr24 = {}, vfr9 = {}, rssi24 = {}, rssi9 = {}, eng = {} }
+    for i = 1, 300 do
+      local s = i * 2.4
+      local warm = math.min(1, s / 300)
+      tr.n = i
+      tr.t[i] = s
+      tr.rpm[i] = (i % 25 < 8) and 6650 or 3100
+      tr.t1[i] = 150 + 72 * warm + (i % 7)
+      tr.t2[i] = 150 + 140 * warm + (i % 9) + ((i > 200 and i < 240) and 8 or 0)
+      tr.volt[i], tr.eng[i] = 7.9, 1
+      tr.vfr24[i], tr.vfr9[i], tr.rssi24[i], tr.rssi9[i] = false, false, false, false
+    end
+    WM.S.traceCache, WM.S.detailCache = { ts = rep.ts, trace = tr }, nil
+    for _ = 1, 4 do REG.wakeup(W) end
+    shot("std_detail_t2_trace", 784, 294, "4.0 detail with a timeline (made-up trace)")
+    W.detailSel = nil
+    shot("fs_detail_t2_trace", 800, 480, "4.0 detail at full screen (made-up trace)")
+    W.view, W.detailKey, W.detailSel = "detail", "t1max", nil
+    for _ = 1, 4 do REG.wakeup(W) end
+    shot("std_detail_t1_trace", 784, 294, "4.0 detail, a normal reading")
+  end
   W.view = "home"
   local LV = { ["LEFT TEMP"] = 221, ["RIGHT TEMP"] = 268, ["ENGINE RPM"] = 6290, ["RxBatt"] = 7.9 }
   for k, n in pairs({ rpm = "ENGINE RPM", t1 = "LEFT TEMP", t2 = "RIGHT TEMP", volt = "RxBatt" }) do

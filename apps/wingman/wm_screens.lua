@@ -641,8 +641,9 @@ local function paintDetail(widget, w, h, p)
     local ink = (flagged or d.hint) and p.text or p.sub
     local l1, l2 = noteLines(d, note, nw)
     if l2 then
-      draw.text(18, yb - 12, l1, ink, "s", nw)
-      draw.text(18, yb + 8, l2, ink, "s", nw)
+      local y1 = full and (yb - 4) or (yb - 12)     -- clear of the bars' flight numbers (design)
+      draw.text(18, y1, l1, ink, "s", nw)
+      draw.text(18, y1 + 20, l2, ink, "s", nw)
     else
       draw.text(18, yb + 4, l1, ink, "s", nw)
     end

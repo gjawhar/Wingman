@@ -1640,12 +1640,12 @@ function wm.buildDetail(k, rep)
                    vfr24 = "vfr24", vfr9 = "vfr9", rssi24 = "rssi24", rssi9 = "rssi9" })[k]
   -- every column is read the first time (300 rows x 10 columns is small), so the
   -- next metric of the same flight costs no file access at all
+  -- the timeline comes only from S.traceCache, filled in slices by traceTick (wm.detail);
+  -- no cache = not read yet ("Loading..."); a harness fills it with wm.traceFor itself
   local tc = S.traceCache
   if not (tc and tc.ts == rep.ts) then
-    local tr = wm.traceFor(rep.ts, nil)         -- a direct call (harness): read it all now
-    tc = { ts = rep.ts, trace = tr and tr.trace or false,
-           counted = (tr and tr.counted and tr.ts) and (tr.counted - tr.ts) or nil }
-    S.traceCache = tc
+    if rep.ts then return nil end
+    tc = { trace = false }
   end
   local trace = tc.trace or nil
   -- two plain arrays, no table per point (a long flight's Detail was a ~10k tick, 4f)

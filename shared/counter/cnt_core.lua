@@ -1003,6 +1003,14 @@ end
 
 -- stored = one widget's saved values (read() callback: that widget belongs to
 -- the model being loaded, so the live model file name is the key).
+-- A stored or picked value is a switch only if it is one (userdata, or a table in the
+-- harness): Ethos 26.2.1 gives back a boolean from storage.read for an empty slot.
+local function asSrc(v)
+  local t = type(v)
+  return (t == "userdata" or t == "table") and v or nil
+end
+core.asSrc = asSrc
+
 function core.adoptCfg(stored)
   if stored.switch == nil and stored.at == nil then return false end
   local k = modelPath() or "?"
@@ -1010,7 +1018,7 @@ function core.adoptCfg(stored)
   local at = tonumber(stored.at) or 0
   if cur and cur.adoptedAt ~= nil and at <= cur.adoptedAt then return false end
   S.cfgByModel[k] = {
-    switch = stored.switch,
+    switch = asSrc(stored.switch),
     delay = tonumber(stored.delay) or 0,
     onePerCycle = stored.onePerCycle ~= false,
     border = stored.border == true,
@@ -1068,8 +1076,9 @@ end
 function core.poll(now)
   now = now or os.time()
   local cfg, c = core.cfg(), S.counter
-  if not cfg.switch then c.state = "noswitch" return c end
-  local ok, active = pcall(cfg.switch.state, cfg.switch)
+  local sw = asSrc(cfg.switch)
+  if not sw then c.state = "noswitch" return c end
+  local ok, active = pcall(sw.state, sw)
   active = ok and active == true
   local done = cfg.onePerCycle and S.key and S.countedThisPower[S.key]
   if not active then

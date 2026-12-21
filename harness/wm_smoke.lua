@@ -1183,9 +1183,21 @@ if DIST_MODE then
   local saved = {}
   for kk, vv in pairs(wm.S.cfgByModel) do saved[kk] = vv end
   local keep = {}
-  for _, kk in ipairs({ "wmAt", "wmSrc_t1", "wmSrc_t2", "wmSrc_rpm" }) do keep[kk] = STORE[kk] end
+  for _, kk in ipairs({ "wmAt", "wmSrc_t1", "wmSrc_t2", "wmSrc_rpm", "wmKill", "wmLive" }) do keep[kk] = STORE[kk] end
   STORE.wmAt, STORE.wmSrc_t1, STORE.wmSrc_t2, STORE.wmSrc_rpm = 4000000000, false, true, false
+  STORE.wmKill, STORE.wmLive = true, false
   local adopted = wm.adoptStored()
+  local okW, errW = pcall(function() for _ = 1, 3 do registered.wakeup(widget) end end)
+  local okL, errL = pcall(wm.live)
+  check("4.0: a boolean stored for the ignition or live switch reads as not set", wm.cfg().kill == nil
+    and wm.cfg().live == nil and okW and okL, tostring(errW or errL))
+  local coreSaved = {}
+  for kk, vv in pairs(core.S.cfgByModel) do coreSaved[kk] = vv end
+  core.adoptCfg({ switch = true, at = 4000000000 })
+  local okP, errP = pcall(core.poll)
+  check("4.0: a boolean stored for the trigger switch reads as no switch", core.cfg().switch == nil and okP, errP)
+  for kk in pairs(core.S.cfgByModel) do core.S.cfgByModel[kk] = nil end
+  for kk, vv in pairs(coreSaved) do core.S.cfgByModel[kk] = vv end
   wm.S.tempCAt = nil
   local okT = pcall(wm.tempIsCelsius)
   local nBefore = #formFields

@@ -28,7 +28,7 @@ function config.build(widget)
   line("Same on every widget of this model")
   line("Counting")
   local ln = line("Trigger switch")
-  form.addSwitchField(ln, nil, function() return cfg.switch end, function(val) cfg.switch = val end)
+  form.addSwitchField(ln, nil, function() return cfg.switch end, function(val) cfg.switch = core.asSrc(val) end)
 
   ln = line("Trigger delay")
   local f = form.addNumberField(ln, nil, 0, 1000, function() return cfg.delay end, function(val) cfg.delay = val end)

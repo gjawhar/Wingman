@@ -298,8 +298,8 @@ function wm.adoptStored()
   if cur and cur.adoptedAt ~= nil and at <= cur.adoptedAt then return false end
   local c = defaultCfg()
   c.on = true                                -- always on (W-01): a stored 3.x "off" is ignored
-  c.kill = storage.read("wmKill")
-  c.live = storage.read("wmLive")
+  c.kill = asSrc(storage.read("wmKill"))      -- switches too: a boolean comes back for an empty slot
+  c.live = asSrc(storage.read("wmLive"))
   local tl = tonumber(storage.read("wmTempLimit"))
   c.tempLimit = (tl and tl > 0) and tl or nil
   c.voltLimit = tonumber(storage.read("wmVoltLimit")) or 72
@@ -1246,6 +1246,7 @@ local function sticks()
 end
 
 local function switchOn(src)
+  src = asSrc(src)
   if not src then return nil end
   local ok, st = pcall(src.state, src)
   return ok and st == true

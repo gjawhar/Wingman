@@ -38,6 +38,9 @@ F.CFG = {
   dropSettle = 2,     -- ignore samples this long after telemetry returns
   thrFull = 973,      -- 95 % of +1024
   ftQualify = 10,     -- seconds at full throttle needed for a full-throttle RPM value
+  ftSettle = 1,       -- 4.0: the first second of each in-air full-throttle run is dropped (Gihad,
+                      -- 2026-12-21: it reads 200-350 RPM low while the engine clears); it does
+                      -- not count toward ftQualify either
   runupHold = 4,      -- full throttle held this long on the ground = a run-up (Gihad, 2026-11-20: 4 s)
   runupTail = 2,      -- the value is the median of the hold's last seconds
   runupBeforeTakeoff = 10, -- a hold that ended closer to the trigger than this is the takeoff roll
@@ -433,8 +436,15 @@ local function fullThrottle(inp, usable)
   local full = thr ~= nil and thr >= F.CFG.thrFull
   local dt = S.lastWakeAt and (inp.now - S.lastWakeAt) or 0
   if dt > 1 then dt = 1 end
+  if S.state ~= "flight" or not full then S.ftRunSince = nil end
   if S.state == "flight" then
     if full then
+      -- only the part of the run after its first ftSettle seconds counts
+      S.ftRunSince = S.ftRunSince or inp.now
+      local settledFor = inp.now - S.ftRunSince - F.CFG.ftSettle
+      if settledFor < dt then dt = settledFor end
+    end
+    if full and dt > 0 then
       fl.ftSec = fl.ftSec + dt
       if usable and S.engine and (inp.has or {}).rpm then
         -- every wakeup counts, so the median is weighted by time at full throttle;

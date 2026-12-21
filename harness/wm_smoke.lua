@@ -388,7 +388,7 @@ do
   check("sensors are pre-filled again after the reboot", wm.cfg().sensors.rpm.src ~= nil and wm.cfg().sensors.t2.src ~= nil)
   local rep0 = wm.report()
   if DIST_MODE then
-    check("4.0: before any flight the Report says No flights yet (W-10)", rep0 ~= nil and rep0.empty and rep0.result == "No flights yet", rep0 and rep0.result)
+    check("4.0: before any flight the Report says No report yet (W-10, copy H32)", rep0 ~= nil and rep0.empty and rep0.result == "No report yet", rep0 and rep0.result)
   else
     check("no report before any flight", rep0 == nil)
   end
@@ -805,7 +805,7 @@ widget.view = "report"
 paint()
 do
   local sawNone = false
-  local want = DIST_MODE and "No flights yet" or "No Wingman flight"
+  local want = DIST_MODE and "No report yet" or "No Wingman flight"
   for _, t in ipairs(drawn) do if t:find(want, 1, true) then sawNone = true end end
   check("empty report says there is no flight", sawNone)
 end
@@ -822,8 +822,15 @@ do
   step(0.05, 3); settle()
   local n = 0
   for _ in (FS["SCRIPTS:/FlightCountData/M1_wm.csv"] or ""):gmatch("\n") do n = n + 1 end
-  check("long history: rows in memory capped", #wm.S.cfgByModel >= 0 and #require_rows() <= 80, #require_rows())
-  check("long history: file trimmed to its tail", n <= 200 and n >= 150, n)
+  -- 4.0 adds its full-throttle rule marker once to a 3.x history (one row, one line)
+  local extra = DIST_MODE and 1 or 0
+  check("long history: rows in memory capped", #wm.S.cfgByModel >= 0 and #require_rows() <= 80 + extra, #require_rows())
+  check("long history: file trimmed to its tail", n <= 200 + extra and n >= 150, n)
+  if DIST_MODE then
+    local marks = 0
+    for _ in (FS["SCRIPTS:/FlightCountData/M1_wm.csv"] or ""):gmatch(",sensor,ftRpm,") do marks = marks + 1 end
+    check("4.0: the full-throttle rule marker is written once", marks == 1, marks)
+  end
   check("long history: the newest row is the one kept last", (FS["SCRIPTS:/FlightCountData/M1_wm.csv"] or ""):find(tostring(1794000000 + 500 * 600), 1, true) ~= nil)
   check("long history: trim logged", (FS["SCRIPTS:/FlightCountData/diag.csv"] or ""):find("wm_trim", 1, true) ~= nil)
 end
@@ -1023,6 +1030,15 @@ do
   registered.wakeup = realWakeup
   print(string.format("     idle wakeup: %d ticks, mean %d VM instr, worst %d; invalidates in 2 s: %d",
     ticks, total // ticks, worst, invalidates - inv0))
+end
+
+-- 4.0: the full-throttle rule marker is not written again by a reload
+if DIST_MODE then
+  wm.S.loadedKey = nil
+  step(1, 2); settle()
+  local marks = 0
+  for _ in (FS["SCRIPTS:/FlightCountData/" .. core.S.key .. "_wm.csv"] or ""):gmatch(",sensor,ftRpm,") do marks = marks + 1 end
+  check("4.0: a reload does not write the full-throttle marker again", marks == 1, marks)
 end
 
 -- 4.0 smaller slots (W-21): the latest flight's result and the mini counter; smaller cells

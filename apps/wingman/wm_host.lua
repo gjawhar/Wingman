@@ -729,7 +729,14 @@ local function startLoad()
   S.ld = ld
 end
 
+-- 4.0 full-throttle rule (drop each run's first second, Gihad 2026-12-21): the FT RPM row
+-- learns again once per model. The marker is a `sensor` row for the ftRpm metric (spec:
+-- ts,sensor,metric,name), which starts that metric's range over; 3.1.0 reads it the same way.
+local FT_MARK = ",sensor,ftRpm,"
+local FT_NAME = "4.0 full-throttle rule"
+
 local function addLine(ld, line)
+  if string.find(line, FT_MARK, 1, true) then ld.ftLine = line end
   local n = ld.n + 1
   ld.n, ld.sumLen = n, ld.sumLen + #line
   ld.ring[((n - 1) % ld.keep) + 1] = line
@@ -757,8 +764,21 @@ local function finishLoad(ld)
   local _, st = core.exists(path)
   local size = st and type(st.size) == "number" and st.size or nil
   S.needNl = (size ~= nil and total > 0 and size == sumLen + total - 1)
-  if total > HISTORY_TRIM_AT then trimHistoryFile(lines, total) end
+  if total > HISTORY_TRIM_AT then
+    local keep = lines
+    if ld.ftLine and lines[1] and not string.find(table.concat(lines, "\n"), ld.ftLine, 1, true) then
+      keep = { ld.ftLine }                       -- the marker outlives the trim (else the row relearns)
+      for i = 1, #lines do keep[i + 1] = lines[i] end
+    end
+    trimHistoryFile(keep, total)
+  end
   S.loadedKey, S.loadError = key(), nil
+  if not ld.ftLine then
+    local line = H.sensorLine(os.time(), "ftRpm", FT_NAME)
+    wm.appendLog(line)
+    H.addRow(line)
+    core.diag("wm_ftrule", key())
+  end
   if S.deferred and #S.deferred > 0 then          -- flights closed while the history was unreadable
     local list = S.deferred
     S.deferred = nil
@@ -1393,7 +1413,7 @@ local function emptyReport()
   local bad = S.loadError ~= nil
   return {
     empty = true, number = nil, rows = rows, changes = {},
-    result = bad and "Can't read flight data" or "No flights yet",
+    result = bad and "Can't read flight data" or "No report yet",   -- copy H32 (ea2b37e)
     landed = "", learning = bad and "" or ("Learning 0 of " .. H.LEARNING),
     tempLimit = wm.tempLimit(), voltLimit = wm.voltLimit(), tempC = wm.tempIsCelsius(),
   }

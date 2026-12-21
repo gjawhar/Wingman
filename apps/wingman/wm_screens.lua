@@ -434,7 +434,9 @@ local function paintReport(widget, w, h, p)
     draw.number(14, L.numY, rep.number, { "xxl", "xl" }, L.resX - 30, p.text, true)
     if sq then square(L.resX, L.resSq, sq) draw.text(L.resX + 17, L.resY, rep.result, p.text, L.resF)
     else draw.text(L.resX, L.resY, rep.result, p.sub, L.resF) end
-    draw.text(L.whenX, L.whenY1, l1, p.text, L.infoF)
+    local c1 = p.text
+    if l1 == "" then l1, l2, c1 = l2, "", p.sub end
+    draw.text(L.whenX, L.whenY1, l1, c1, L.infoF)
     draw.text(L.whenX, L.whenY2, l2, p.sub, L.infoF)
     draw.text(L.limX, L.whenY1, tl .. (rep.limitTemp and "" or " limit"), rep.limitTemp and p.bad or p.text, L.infoF)
     draw.text(L.limX, L.whenY2, vl .. (rep.limitVolt and "" or " limit"), rep.limitVolt and p.bad or p.text, L.infoF)
@@ -443,7 +445,9 @@ local function paintReport(widget, w, h, p)
     draw.number(PANEL_X, 20, rep.number, { "xl", "lb" }, PANEL_W, p.text, true)
     if sq then square(PANEL_X, 66, sq) draw.text(PANEL_X + 17, 62, rep.result, p.text, "sb", PANEL_W - 17)
     else draw.text(PANEL_X, 62, rep.result, p.sub, "sb", PANEL_W) end
-    draw.text(PANEL_X, 88, l1, p.text, "s", PANEL_W)
+    local c1 = p.text
+    if l1 == "" then l1, l2, c1 = l2, "", p.sub end   -- no landed line yet: the next one moves up
+    draw.text(PANEL_X, 88, l1, c1, "s", PANEL_W)
     draw.text(PANEL_X, 107, l2, p.sub, "s", PANEL_W)
     draw.text(PANEL_X, 134, "Limits", p.sub, "xs")
     draw.text(PANEL_X, 150, tl, rep.limitTemp and p.bad or p.text, "s", PANEL_W)
@@ -740,7 +744,9 @@ function scr.paintSmall(widget, w, h)
       draw.text(20, 16, "Flight " .. (number and tostring(number) or "--"), p.sub, "xs")
       if sq then square(20, 46, sq) draw.text(37, 40, result, p.text, "b", 260)
       else draw.text(20, 40, result, p.sub, "b", 276) end
-      draw.text(20, 76, l1, p.text, "s", 276)
+      local c1 = p.text
+      if l1 == "" then l1, l2, c1 = l2, "", p.sub end
+      draw.text(20, 76, l1, c1, "s", 276)
       draw.text(20, 96, l2, p.sub, "s", 276)
       local x, y = 324, 12
       if #fl == 0 and rep then
@@ -760,13 +766,30 @@ function scr.paintSmall(widget, w, h)
       if line then draw.text(w - 170, h - 30, line, statusColour(kind, p), "xs", 160) end
       if kind == "counting" then draw.bar(w - 170, h - 10, 160, 4, extra, p.warn, p.tile) end
     else
+      local tall = h >= 200                       -- X18 standard slot, about 472x260 (design, 21 Dec)
+      local div = tall and (w - 150) or 238
       draw.text(10, 4, "Flight " .. (number and tostring(number) or "--"), p.sub, "xs")
-      if sq then square(10, 30, sq) draw.text(27, 24, result, p.text, "b", 200)
-      else draw.text(10, 24, result, p.sub, "b", 210) end
-      if fl[1] then draw.text(10, 56, shortLabel(fl[1].label) .. ": " .. shortWord(fl[1].word), p.text, "s", 220)
+      if sq then square(10, 30, sq) draw.text(27, 24, result, p.text, "b", div - 38)
+      else draw.text(10, 24, result, p.sub, "b", div - 28) end
+      if tall then
+        -- the flagged readings under the result, as many as fit, as in the 784x132 layout
+        local y, room = 60, h - 40
+        for i = 1, #fl do
+          if y + 36 > room then break end
+          local r = fl[i]
+          square(10, y + 7, colour(p, r.colour))
+          draw.text(27, y, shortLabel(r.label), p.text, "sb", div - 140)
+          draw.text(div - 110, y, shortWord(r.word), p.text, "sb", 100)
+          draw.text(27, y + 18, r.value .. ", usual " .. wm.fmtRange(r.key, r.range, " to "), p.sub, "xs", div - 40)
+          y = y + 36
+        end
+        if #fl == 0 then
+          draw.text(10, 60, rep and rep.empty and "Readings show after a flight" or l1, p.sub, "s", div - 20)
+        end
+      elseif fl[1] then draw.text(10, 56, shortLabel(fl[1].label) .. ": " .. shortWord(fl[1].word), p.text, "s", 220)
       else draw.text(10, 56, l1, p.sub, "s", 220) end
-      draw.rect(238, 8, 1, h - 16, p.grid)
-      miniCounts(250, 6, w - 258, v, "lb", p)
+      draw.rect(div, 8, 1, h - 16, p.grid)
+      miniCounts(div + 12, 6, w - div - 20, v, "lb", p)
       if line then draw.text(10, h - 26, line, statusColour(kind, p), "s", w - 20) end
       if kind == "counting" then draw.bar(6, h - 6, w - 12, 4, extra, p.warn, p.tile) end
     end

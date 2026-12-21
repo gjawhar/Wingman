@@ -333,6 +333,8 @@ function C.wakeup(widget)
   end
 end
 
+local TAP_HINT = "Tap to change"     -- copy draft (Gihad 2026-12-21: instead of the arrows)
+
 local function headerBox(w, full)
   local c2, c3 = full and 470 or 420, full and 668 or 650
   return { x = c2 - 10, y = 4, w = c3 - c2 - 4, h = full and 70 or 54 }
@@ -352,11 +354,11 @@ prepare = function(st, w, h)
     if not s then return nil end
     -- inside the box everything stays clear of its right edge and of the arrows
     -- (Gihad's X20RS, 1.6.6: the name ran into the left arrow, the dates past the box)
-    -- the arrows sit at the right of the third line, so the name and setup line get
-    -- the box's full width (CARF EXTRA 330 fits)
+    -- "Tap to change" sits at the right of the third line (Gihad chose it over arrows,
+    -- 2026-12-21), so the name and setup line get the box's full width
     local nw = box and (c3 - c2 - 22) or colW - 8
     local room = box and (c3 - c2 - 22) or colW - 10
-    local room3 = box and (c3 - c2 - 62) or colW - 10
+    local room3 = box and (c3 - c2 - 22 - draw.measure("xs", TAP_HINT) - 10) or colW - 10
     local t = { nameFont = full and "b" or "sb" }
     if full then
       for _, fn in ipairs({ "lb", "b", "sb" }) do
@@ -419,11 +421,8 @@ function C.paint(widget, w, h, p)
     if box then
       local b = headerBox(w, full)
       draw.round(b.x, b.y, b.w, b.h, 6, p.tile)
-      -- previous / next arrows drawn as triangles (no glyph needed)
-      local ax, ay = c3 - 56, full and 57 or 43      -- right arrow ends 8 px inside the box, on line 3
-      lcd.color(p.sub)
-      pcall(lcd.drawFilledTriangle, ax, ay + 5, ax + 8, ay, ax + 8, ay + 10)
-      pcall(lcd.drawFilledTriangle, ax + 26, ay, ax + 34, ay + 5, ax + 26, ay + 10)
+      -- the hint on line 3, 8 px inside the box's right edge (copy; Gihad chose it over arrows)
+      draw.textRight(b.x + b.w - 8, full and 54 or 40, TAP_HINT, p.sub, "xs")
     end
     draw.text(x, full and 8 or 4, t.name, p.text, t.nameFont)
     draw.text(x, full and 36 or 24, t.line, p.sub, t.lineFont or fsub)

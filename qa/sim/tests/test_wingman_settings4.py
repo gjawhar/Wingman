@@ -129,6 +129,13 @@ class WingmanSettings4(EthosBaseTest):
             self.reset_backlight_timer()
             self.screenshot("s4-06-compare-tap%d" % n)
             self.said("compare tap %d" % n, strict=True)
+        # focus check: the wheel again now that the widget has been touched
+        for n in (1, 2):
+            self.turn_rotary_encoder(1)
+            self.wait(6)
+            self.reset_backlight_timer()
+            self.screenshot("s4-07-compare-wheel-after-tap%d" % n)
+            self.said("compare wheel after tap %d" % n, strict=True)
 
     def report_home(self):
         """RTN: back to the Report"""

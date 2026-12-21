@@ -108,7 +108,7 @@ jobs:
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 13-live-full_screen.png 13-live-full_screen_borderless.png
       - name: Screenshots as notes, 3
         if: always() && matrix.radio == 'X20RS'
-        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-06-compare-tap1.png s4-06-compare-tap2.png
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-07-compare-wheel-after-tap1.png s4-07-compare-wheel-after-tap2.png
       - name: Screenshots as notes, 4
         if: always() && matrix.radio == 'X20RS'
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-06-compare-tap3.png s4-05-compare-next1.png

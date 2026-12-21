@@ -69,7 +69,10 @@ function set.section(widget)
     end
   end
   line("Changing a sensor restarts that metric's history")
-  pcall(set.plane, widget)
+  -- a fault in the Plane rows is shown on the page and written to diag.csv (cfgerr),
+  -- never swallowed: the sensor rows above stay usable
+  local ok, err = pcall(set.plane, widget)
+  if not ok then config.showError("Plane: error", err) end
 end
 
 -- Plane setup (W-20, spec 1.1) and the Compare button (W-24). The rows edit a copy;

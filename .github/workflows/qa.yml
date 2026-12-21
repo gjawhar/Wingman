@@ -69,7 +69,7 @@ jobs:
   simulator:
     name: Ethos firmware simulator
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -94,6 +94,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TZ: UTC
+          WM_FLIGHT: ${{ matrix.radio == 'X20RS' && '1' || '' }}   # a whole replayed flight on real firmware
         run: |
           python3 qa/datasets/gen.py
           pip install -q -r tools/requirements.txt && python3 tools/build.py wingman
@@ -111,6 +112,9 @@ jobs:
       - name: Screenshots as notes, 4
         if: always() && matrix.radio == 'X20RS'
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py ocr-06-report-home.png ocr-03-settings.png
+      - name: Screenshots as notes, 5 (in-flight run)
+        if: always() && matrix.radio == 'X20RS'
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 14-in-flight.png 15-after-flight.png
       - name: Keep screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

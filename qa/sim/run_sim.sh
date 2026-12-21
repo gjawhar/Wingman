@@ -206,6 +206,32 @@ PY
     $RUN wait 6000 --port $PORT > /dev/null 2>&1
     shot "13-live-$LAYOUT"
   done
+  # In-flight run (WM_FLIGHT=1): a whole made-up flight through the replay, every sampling
+  # tick and the Live screen's paint on real firmware, then the flight closes and the Report
+  # is written. Fails on an instruction-limit line or a Lua error; reads the new flight row.
+  if [ -n "${WM_FLIGHT:-}" ]; then
+    FSECS="${WM_FLIGHT_SECS:-360}"
+    python3 qa/sim/make_flight_replay.py "$ST/scripts/Wingman/replay.csv" "$FSECS" > /dev/null
+    $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-before.json" 2>&1
+    $RUN reload all --port $PORT > /dev/null 2>&1
+    $RUN wait 3000 --port $PORT > /dev/null 2>&1
+    dismiss
+    $RUN applyModelJson "$OUT/model-fx-full_screen_borderless.json" --port $PORT > /dev/null 2>&1
+    T0=$(date +%s); HALF=$((FSECS / 2)); SHOT_MID=""
+    while [ $(( $(date +%s) - T0 )) -lt $((FSECS + 40)) ]; do
+      $RUN wait 15000 --port $PORT > /dev/null 2>&1
+      if [ -z "$SHOT_MID" ] && [ $(( $(date +%s) - T0 )) -ge $HALF ]; then shot "14-in-flight"; SHOT_MID=1; fi
+    done
+    shot "15-after-flight"
+    $RUN getLog --port $PORT > "$OUT/log-flight.json" 2>&1
+    $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-after.json" 2>&1
+    FB=$(grep -o ',flight,' "$OUT/wm-before.json" | wc -l); FA=$(grep -o ',flight,' "$OUT/wm-after.json" | wc -l)
+    note "in-flight run: ${FSECS} s replay, M1_wm.csv flight rows $FB -> $FA"
+    note "in-flight instruction-limit lines: $(grep -oE '[^"]{0,80}Max instructions[^"]{0,40}' "$OUT/log-flight.json" | head -3 | tr '\n' ' ')"
+    grep -q "Max instructions" "$OUT/log-flight.json" && FAILS="$FAILS in-flight-instruction-limit"
+    grep -qE '(attempt to|stack traceback|\.lua:[0-9]+:|Wingman failed to load)' "$OUT/log-flight.json" && FAILS="$FAILS in-flight-lua-error"
+    [ "$FA" -gt "$FB" ] || FAILS="$FAILS in-flight-no-flight-row"
+  fi
   rm -f "$ST/scripts/Wingman/replay.csv"
   $RUN getLog --port $PORT > "$OUT/log-fx.json" 2>&1
   # a Lua error, not the firmware's own file log (f_unlink of a missing trace slot is normal)

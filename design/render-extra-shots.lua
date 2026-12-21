@@ -384,8 +384,8 @@ do
     -- 4.0: full-throttle RPM right after the upgrade marker: one line where the bars go
     if APP_M and APP_M.wmh then
       local Hh = APP_M.wmh
-      Hh.addRow(Hh.sensorLine(os.time(), "ftRpm", "4.0 full-throttle rule"))
-      WM.S.detailCache = nil
+      Hh.addRow(Hh.sensorLine(os.time() - 86400 * 30, "ftRpm", "4.0 full-throttle rule"))   -- before every flight shown: as on the radio after the upgrade
+      WM.S.detailCache, WM.S.reportCache = nil, nil
       W.view, W.detailKey, W.detailSel = "detail", "ftRpm", nil
       for _ = 1, 4 do REG.wakeup(W) end
       shot("std_detail_ft_relearn", 784, 294, "4.0 detail, full-throttle RPM relearning (no bars yet)")

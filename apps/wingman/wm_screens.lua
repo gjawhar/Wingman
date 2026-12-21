@@ -535,7 +535,21 @@ local function paintDetail(widget, w, h, p)
   local flagged = d.colour == "yellow" or d.colour == "red"
   local head = d.label .. ", flight " .. tostring(d.number) .. ": " .. d.value
   if d.range then head = head .. ", usual " .. d.usual end
-  draw.text(18, full and 10 or 8, head, p.text, full and "std" or "sb", w - 160)
+  -- the numbers are the point of the title: a smaller font before it is cut (design);
+  -- measured once per size and kept on the cached detail, like the label widths
+  local tf = d.titleFont
+  if not tf or tf.w ~= w or tf.h ~= h then
+    local font = "sb"
+    if full then
+      for _, fn in ipairs({ "l", "std", "sb" }) do
+        font = fn
+        if draw.measure(fn, head) <= w - 160 then break end
+      end
+    end
+    tf = { w = w, h = h, font = font }
+    d.titleFont = tf
+  end
+  draw.text(18, full and 10 or 8, head, p.text, tf.font, w - 160)
   if d.changeIndex > 0 and d.changeCount > 0 then
     draw.textRight(w - 14, full and 14 or 10, "Change " .. d.changeIndex .. " of " .. d.changeCount, p.sub, "xs")
   end

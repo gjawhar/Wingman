@@ -211,6 +211,13 @@ return function(M)
   end
 
   function W.wakeup(widget)
+    if core.S.bootAt == nil then
+      -- power-up: the counter finds its model this tick and the assistant starts on the
+      -- next, so the two never share a tick (rule 4e)
+      local ok, err = pcall(counterTick)
+      if not ok then lastError = "wakeup: " .. tostring(err) end
+      return
+    end
     loadAssistant()
     local t0 = os.clock()
     perf.markAt, perf.liteFrame = t0, false

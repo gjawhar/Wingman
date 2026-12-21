@@ -130,24 +130,30 @@ function wm.voltLimit() return (wm.cfg().voltLimit or 72) / 10 end
 -- duplicates (the Skywing has two "VFR 2.4G"), and a lookup by name returns the
 -- first one, which may be the dead one. Enumerating lets us prefer the one that
 -- is sending. Falls back to the plain name lookup where enumeration is missing.
-local function sensorsByName()
-  local out, any = {}, false
-  if CATEGORY_TELEMETRY_SENSOR then
-    local misses = 0
-    for m = 0, 199 do
-      local src = safe(system.getSource, { category = CATEGORY_TELEMETRY_SENSOR, member = m })
-      local n = src and srcName(src)
-      if n == "---" or n == "" then n = nil end     -- an empty slot can come back as a "---" Source (timers do on 26.x)
-      if n then
-        misses = 0
-        out[n] = out[n] or {}; table.insert(out[n], src); any = true
-      else
-        misses = misses + 1
-        if misses >= 12 then break end
-      end
+-- The telemetry list is walked in slices across wakeups (rule 4e): up to 200 members
+-- with a pcall'd getSource each was one wakeup of ~9k instructions on its own.
+-- S.find = { kind = "find" | "recheck", m, misses, byName, ki, ... }
+local ENUM_STEP, PICK_STEP = 10, 2           -- members per wakeup; sensor rows per wakeup
+
+-- One slice of the walk: true once the list is done (12 empty members in a row end it).
+local function enumStep(job)
+  if not CATEGORY_TELEMETRY_SENSOR then return true end
+  local out = job.byName
+  for _ = 1, ENUM_STEP do
+    local m = job.m
+    if m > 199 or job.misses >= 12 then return true end
+    job.m = m + 1
+    local src = safe(system.getSource, { category = CATEGORY_TELEMETRY_SENSOR, member = m })
+    local n = src and srcName(src)
+    if n == "---" or n == "" then n = nil end     -- an empty slot can come back as a "---" Source (timers do on 26.x)
+    if n then
+      job.misses = 0
+      out[n] = out[n] or {}; table.insert(out[n], src)
+    else
+      job.misses = job.misses + 1
     end
   end
-  return out, any
+  return job.m > 199 or job.misses >= 12
 end
 
 local function pickSource(name, byName)
@@ -162,45 +168,41 @@ end
 -- Find sensors: fills only the rows that are Not set (decision, part 2).
 -- Marks every row as tried, so the wakeup does not repeat the lookups until the
 -- next retry window (sensors discovered later are picked up within a minute).
-function wm.findSensors(force, fromForm)
-  local c, found = wm.cfg(), 0
-  local byName = sensorsByName()
-  for _, k in ipairs(wm.SENSORS) do
+local function pickStep(job)
+  local c = wm.cfg()
+  local stop = math.min(#wm.SENSORS, job.ki + PICK_STEP - 1)
+  for i = job.ki, stop do
+    local k = wm.SENSORS[i]
     local s = c.sensors[k]
-    if force or not s.src then
+    if job.force or not s.src then
       for _, name in ipairs(NAMES[k]) do
-        local src, dup = pickSource(name, byName)
+        local src, dup = pickSource(name, job.byName)
         if src then
           s.src, s.auto = src, true
-          found = found + 1
+          job.found = job.found + 1
           if dup then core.diag("wm_dup_sensor", k .. " " .. name) end
           break
         end
       end
     end
     s.filled = true
+    job.ki = i + 1
   end
+  if job.ki <= #wm.SENSORS then return false end
   -- a model without some sensors (no 900M, say) is re-enumerated less and less often
-  if not force and not fromForm then S.prefillGap = math.min((S.prefillGap or 30) * 2, 600) end   -- automatic retries back off
+  if not job.force and not job.fromForm then S.prefillGap = math.min((S.prefillGap or 30) * 2, 600) end   -- automatic retries back off
   S.prefillAt = os.time() + (S.prefillGap or 60)
-  return found
+  if job.fromForm and form and form.invalidate then pcall(form.invalidate) end
+  return true
 end
 
--- The settings page asks; the next wakeup searches (wakeup has the instruction budget
--- a form callback lacks), then asks Ethos to redraw the open page.
-function wm.requestFind() S.findAsked = true end
-
 -- With the plane on: an auto-filled sensor that has never sent a value while a
--- same-named duplicate has, is swapped for the live one. Checked every 30 s.
-local function recheckDuplicates(c, tel)
-  local t = os.time()
-  if not tel or (t < (S.recheckAt or 0) and t > (S.recheckAt or 0) - 35) then return end
-  S.recheckAt = t + 30
-  local byName = nil
+-- same-named duplicate has, is swapped for the live one.
+local function recheckFinish(job)
+  local c, byName = wm.cfg(), job.byName
   for _, k in ipairs(wm.SENSORS) do
     local s = c.sensors[k]
     if s.auto and s.src and not (S.sawValue or {})[k] then
-      byName = byName or sensorsByName()
       local name = srcName(s.src)
       local list = name and byName[name]
       if list and #list > 1 then
@@ -213,6 +215,48 @@ local function recheckDuplicates(c, tel)
         end
       end
     end
+  end
+end
+
+local function startFind(kind, force, fromForm)
+  S.find = { kind = kind, force = force, fromForm = fromForm, m = 0, misses = 0, byName = {}, ki = 1, found = 0,
+             enumDone = false }
+end
+
+-- One slice of the search or the duplicate check (wakeup work only).
+local function findStep()
+  local job = S.find
+  if not job.enumDone then
+    job.enumDone = enumStep(job)
+    return
+  end
+  if job.kind == "recheck" then
+    S.find = nil
+    recheckFinish(job)
+  elseif pickStep(job) then
+    S.find = nil
+  end
+end
+
+-- Whole search at once (harness and tools; the widget searches in slices).
+function wm.findSensors(force, fromForm)
+  startFind("find", force, fromForm)
+  while S.find do findStep() end
+end
+
+-- The settings page asks; the next wakeups search (wakeup has the instruction budget
+-- a form callback lacks), then ask Ethos to redraw the open page.
+function wm.requestFind() S.findAsked = true end
+
+-- Checked every 30 s with the plane on, only while an auto-filled sensor has never sent.
+local function recheckDuplicates(c, tel)
+  local t = os.time()
+  if not tel or (t < (S.recheckAt or 0) and t > (S.recheckAt or 0) - 35) then return end
+  S.recheckAt = t + 30
+  if S.find then return end
+  for _, k in ipairs(wm.SENSORS) do
+    local s = c.sensors[k]
+    if s.auto and s.src and not (S.sawValue or {})[k] then startFind("recheck") return end
   end
 end
 
@@ -1015,7 +1059,10 @@ function wm.wakeup(now)
       end
     end
   end
-  if S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC then return end
+  if S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC then
+    if S.find and wm.cfg().on then findStep() end   -- a running sensor search uses the ticks between samples
+    return
+  end
   S.lastTick = now
   if S.oldFolder == nil then wm.oldFolderPresent() end      -- two stats, once per power-up, never in paint
   local c = wm.cfg()
@@ -1030,9 +1077,14 @@ function wm.wakeup(now)
   end
   if S.findAsked then
     S.findAsked = nil
-    wm.findSensors(false, true)
-    if form and form.invalidate then pcall(form.invalidate) end
-  elseif needPrefill(c) then wm.findSensors(false) end
+    if not (S.find and S.find.fromForm) then startFind("find", false, true) end   -- the page's ask wins over a background walk
+    findStep()
+  elseif S.find then
+    findStep()
+  elseif needPrefill(c) then
+    startFind("find", false, false)
+    findStep()
+  end
   -- Closed lasts until the next power-up (the counter's memory is empty again) or,
   -- with one count per power cycle off, until the counter logs another flight.
   if F.state() == "closed" then
@@ -1293,14 +1345,17 @@ end
 -- is wakeup work, never paint work (the 1.6 radio's paint budget is small).
 function wm.report()
   local ver, cfgAt = (H.version or 0), wm.cfg().at
+  -- the flight number comes from the counter's log, which may still be loading (4.0 slices)
+  local cready = core.ready() == true
   if S.reportCache ~= nil and S.reportVer == ver and S.reportKey == S.loadedKey and S.reportRow == S.lastRow
-     and S.reportCfgAt == cfgAt then
+     and S.reportCfgAt == cfgAt and S.reportCready == cready then
     return S.reportCache or nil
   end
   -- inside a paint or an event we only ever serve what is cached; the next wakeup rebuilds.
   -- While the history loads there is nothing to build from yet ("Loading...").
   if S.inPaint or S.ld then return S.reportCache or nil end
   S.reportCache, S.reportVer, S.reportKey, S.reportRow, S.reportCfgAt = wm.buildReport() or false, ver, S.loadedKey, S.lastRow, cfgAt
+  S.reportCready = cready
   S.detailCache, S.detailKey = nil, nil
   return S.reportCache or nil
 end

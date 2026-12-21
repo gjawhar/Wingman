@@ -212,7 +212,8 @@ end
 if DIST_MODE then
   -- the template main.lua exposes the app's module table M; the assistant loads lazily
   local M = app.M
-  M.loadAssistant()
+  -- the modules only: the widget still wires them in on its second wakeup, as on the radio
+  for _, f in ipairs({ "wm_flight.lua", "wm_history.lua", "wm_host.lua", "wm_screens.lua" }) do assert(M.need(f), f) end
   app = setmetatable({ core = M.core, wm = M.wm, wms = M.wms, draw = M.draw }, { __index = app })
 end
 local core, wm, wms = app.core, app.wm, app.wms
@@ -232,12 +233,12 @@ local function step(dt, n)
     registered.wakeup(widget)
   end
 end
--- 4.0 loads the history in slices across wakeups (rule 4e): tick at the radio's
--- ~20 Hz until the load is done (3.1.0 has no slices, so this returns at once)
+-- 4.0 loads the history and searches sensors in slices across wakeups (rule 4e): tick
+-- at the radio's ~20 Hz until that is done (3.1.0 has no slices, so this returns at once)
 local function settle()
   for _ = 1, 400 do
     local w = wm
-    if not (w and w.S and w.S.ld) then return end
+    if not (w and w.S and (w.S.ld or w.S.find or w.S.findAsked)) then return end
     clock = clock + 0.05
     registered.wakeup(widget)
   end
@@ -300,7 +301,7 @@ check("Wingman rows appear the moment the switch is turned on", formLines > n0 a
 check("every metric row is on the page", formField("RSSI 900M", "sensor") ~= nil and formField("Cylinder 1 temp", "sensor") ~= nil)
 check("building the page searches no sensors (X20 Pro, Ethos 26, 2026-12-09)", (ENUM_CALLS or 0) == 0, ENUM_CALLS)
 check("turning Wingman on rebuilds the page under 6k instructions (" .. nOn .. ")", nOn < 6000, nOn)
-step(0.05, 1)                        -- the next wakeup fills the rows still Not set
+step(0.05, 1); settle()              -- the next wakeups fill the rows still Not set
 check("sensor search stops a dozen past the last real sensor, '---' slots included", (ENUM_CALLS or 0) <= #ENUM + 12, ENUM_CALLS)
 EMPTY_DASH = nil
 check("the Wingman switch is on after the rebuild", wm.cfg().on == true)
@@ -365,7 +366,7 @@ do
   local w3 = registered.create()
   registered.read(w3)
   check("stored copy without sensors leaves rows unfilled", wm.cfg().sensors.rpm.src == nil)
-  step(0.05, 5)                 -- a quarter second: sampling runs every wm.SAMPLE_SEC (0.2 s), not every tick
+  step(0.05, 5); settle()       -- a quarter second: sampling runs every wm.SAMPLE_SEC (0.2 s), not every tick
   check("sensors are pre-filled again after the reboot", wm.cfg().sensors.rpm.src ~= nil and wm.cfg().sensors.t2.src ~= nil)
   local rep0 = wm.report()
   check("no report before any flight", rep0 == nil)
@@ -959,6 +960,29 @@ do
   registered.wakeup = realWakeup
   print(string.format("     idle wakeup: %d ticks, mean %d VM instr, worst %d; invalidates in 2 s: %d",
     ticks, total // ticks, worst, invalidates - inv0))
+end
+
+-- 4.0 (rule 4e): a counter log of 1,000 flights that the other app grew loads in slices:
+-- every tick stays under 10k, the counts stay on screen meanwhile, and every flight counts
+if DIST_MODE then
+  local p = "SCRIPTS:/FlightCountData/" .. core.S.key .. ".csv"
+  local before = core.lifetime()
+  local rows = {}
+  for i = 1, 1000 do rows[i] = string.format("%d,2025-06-01,f,1,", 1750000000 + i * 60) end
+  FS[p] = (FS[p] or "") .. table.concat(rows, "\n") .. "\n"
+  local worst, blank, ticks = 0, false, 0
+  for _ = 1, 400 do
+    clock = clock + 0.05
+    registered.wakeup(widget)
+    ticks = ticks + 1
+    if lastWakeup > worst then worst = lastWakeup end
+    if core.lifetime() == nil then blank = true end
+    if core.lifetime() == before + 1000 and not core.S.job then break end
+  end
+  print(string.format("     1,000-flight log reload: %d ticks, worst %d VM instr", ticks, worst))
+  check("1,000-flight log: every flight counts after the reload", core.lifetime() == before + 1000, core.lifetime())
+  check("1,000-flight log: no tick of the reload over 10k instructions", worst < 10000, worst)
+  check("1,000-flight log: the counts never went blank meanwhile", not blank)
 end
 
 print(string.format("     heaviest paint %d VM instructions, heaviest event %d", maxPaint, maxEvent))

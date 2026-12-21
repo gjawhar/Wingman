@@ -156,6 +156,15 @@ local function freshBoot()
   CORE = m.core or (m.M and m.M.core)
   W = REG.create()
   REG.read(W)
+  -- 4.0 loads the counter log and the flight history in slices across wakeups (rule 4e):
+  -- tick until both are in, as the radio does in its first fraction of a second
+  if m.M then
+    for _ = 1, 400 do
+      REG.wakeup(W)
+      local wmod = m.M.wm
+      if not CORE.S.job and wmod and not (wmod.S and (wmod.S.ld or wmod.S.find)) then break end
+    end
+  end
 end
 
 local shots = {}

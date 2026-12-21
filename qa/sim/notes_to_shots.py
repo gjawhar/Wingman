@@ -21,7 +21,7 @@ runs = api("repos/%s/commits/%s/check-runs" % (REPO, sha))["check_runs"]
 for r in runs:
     print("%-55s %s %s" % (r["name"], r["status"], r["conclusion"]))
 want = os.environ.get("QA_JOB", "")
-job = [r for r in runs if "X20RS" in r["name"] and want in r["name"]]
+job = [r for r in runs if "X20RS" in r["name"] and ((r["name"] == want[1:]) if want.startswith("=") else (want in r["name"]))]
 if not job:
     sys.exit("no X20RS simulator job for this commit")
 notes = api("repos/%s/check-runs/%d/annotations?per_page=100" % (REPO, job[0]["id"]))

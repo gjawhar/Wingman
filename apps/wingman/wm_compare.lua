@@ -381,6 +381,18 @@ prepare = function(st, w, h)
     return t
   end
   local P = { key = w .. "x" .. h, version = st.version, L = sideText(st.L, false), R = sideText(st.R, true), rows = {} }
+  -- one name size for both sides, the largest at which both fit, so the pair reads as a
+  -- pair (design, after the radio photo)
+  if full and P.L then
+    local cL2, c12, c22, c32, colW2 = cols(full)
+    local nwL, nwR = colW2 - 8, c32 - c22 - 22
+    local font = "sb"
+    for _, fn in ipairs({ "lb", "b", "sb" }) do
+      if draw.measure(fn, st.L.name) <= nwL and (not P.R or draw.measure(fn, st.R.name) <= nwR) then font = fn break end
+    end
+    P.L.nameFont, P.L.name = font, draw.fit(st.L.name, nwL, font)
+    if P.R then P.R.nameFont, P.R.name = font, draw.fit(st.R.name, nwR, font) end
+  end
   local fs = full and "std" or "s"
   for i, r in ipairs(st.rows) do
     P.rows[i] = draw.fit(full and r.label or r.short, c1 - cL - 10, fs)

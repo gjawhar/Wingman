@@ -115,9 +115,9 @@ class WingmanSettings4(EthosBaseTest):
         self.reset_backlight_timer()
         self.screenshot("s4-04-compare")
         self.said("compare side 1", strict=True)
-        for n in (1, 2):
+        for n in (1, 2, 3, 4):
             self.turn_rotary_encoder(1)
-            self.wait(4)
+            self.wait(6)
             self.reset_backlight_timer()
             self.screenshot("s4-05-compare-next%d" % n)
             self.said("compare side %d" % (n + 1), strict=True)

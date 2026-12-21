@@ -616,28 +616,6 @@ end
 
 local HISTORY_TRIM_AT, HISTORY_TRIM_TO = 400, 200   -- lines; only the last ~100 rows are ever read
 
--- The last `keep` lines of a file, streamed: one line in memory at a time, never
--- the whole file. Returns lines, err, total line count, bytes of line text.
-local function readTail(path, keep)
-  local f = io.open(path, "r")
-  if not f then return nil, "open failed" end
-  local ring, n, sumLen = {}, 0, 0
-  local ok = pcall(function()
-    while true do
-      local line = f:read("*line")
-      if line == nil then break end
-      n = n + 1
-      sumLen = sumLen + #line
-      ring[((n - 1) % keep) + 1] = line
-    end
-  end)
-  pcall(function() f:close() end)
-  if not ok then return nil, "read failed" end
-  local out, count = {}, math.min(n, keep)
-  for i = 1, count do out[i] = ring[((n - count + i - 1) % keep) + 1] end
-  return out, nil, n, sumLen
-end
-
 -- Rewrites the history file to its tail, through a temp file (adopted at the next
 -- load if power is lost between the remove and the rename).
 local function trimHistoryFile(lines, total)
@@ -663,30 +641,76 @@ local function trimHistoryFile(lines, total)
   core.diag("wm_trim", tostring(total) .. " to " .. tostring(HISTORY_TRIM_TO))
 end
 
-local function loadHistory()
+-- The history loads in slices across wakeups (rule 4e; 3.1.0 did it in one wakeup of
+-- ~120k instructions at 400 lines): read 2 KB chunks keeping the last lines, parse a
+-- few lines a tick, fold the ranges up to the last flight a few rows a tick, then finish.
+-- Until it is done the Report says "Loading..." and the mark is blank, as at power-up.
+local READ_CHUNKS, PARSE_STEP, FOLD_STEP = 4, 6, 12   -- per wakeup: 8 KB, 6 lines (~500 instr each), 12 rows
+
+local function closeLoad()
+  local ld = S.ld
+  S.ld = nil
+  if ld and ld.f then pcall(function() ld.f:close() end) end
+end
+
+local function loadFailed(err)
+  closeLoad()
+  -- nothing of another model may stay live while this one cannot be read
+  H.reset()
+  S.loadError, S.loadedKey, S.lastRow, S.lastResult, S.lastSummary = err, nil, nil, nil, nil
+  S.reportCache, S.detailCache, S.traceCache = nil, nil, nil
+end
+
+local function startLoad()
+  closeLoad()
   if not (dir() and key()) then return end
+  H.reset()
+  S.loadedKey, S.lastRow, S.lastResult, S.lastSummary = nil, nil, nil, nil
+  S.detailCache, S.traceCache = nil, nil
+  if not S.loadError then S.reportCache = nil end   -- after a failed read the counter page stays up while it retries
   local path, tmp = logPath(), dir() .. key() .. "_wm.tmp"
-  local lines, err, total, sumLen
-  if core.exists(path) then
-    lines, err, total, sumLen = readTail(path, HISTORY_TRIM_TO)
-  elseif core.exists(tmp) then                     -- a trim interrupted by power loss
-    lines, err, total, sumLen = readTail(tmp, HISTORY_TRIM_TO)
-    if lines then pcall(os.rename, tmp, path) end
-  else
-    lines, err, total, sumLen = {}, nil, 0, 0
+  local ld = { key = key(), path = path, phase = "read", keep = HISTORY_TRIM_TO, ring = {}, n = 0, sumLen = 0,
+               carry = "", scale = 1 }
+  local src = nil
+  if core.exists(path) then src = path
+  elseif core.exists(tmp) then src, ld.tmp = tmp, tmp     -- a trim interrupted by power loss
+  else ld.phase = "lines" end
+  if src then
+    local f = io.open(src, "r")
+    if not f then loadFailed("open failed") return end
+    ld.f = f
   end
-  if lines == nil then
-    -- nothing of another model may stay live while this one cannot be read
-    H.reset()
-    S.loadError, S.loadedKey, S.lastRow, S.lastResult, S.lastSummary = err, nil, nil, nil, nil
-    S.reportCache, S.detailCache, S.traceCache = nil, nil, nil
-    return
+  S.ld = ld
+end
+
+local function addLine(ld, line)
+  local n = ld.n + 1
+  ld.n, ld.sumLen = n, ld.sumLen + #line
+  ld.ring[((n - 1) % ld.keep) + 1] = line
+end
+
+-- One chunk: false at the end of the file. Lines are cut out of the chunk, never the file.
+local function readChunk(ld)
+  local chunk = ld.f:read(2048)
+  if chunk == nil or chunk == "" then return false end
+  local text = ld.carry .. chunk
+  local pos = 1
+  while true do
+    local e = string.find(text, "\n", pos, true)
+    if not e then break end
+    addLine(ld, string.sub(text, pos, e - 1))
+    pos = e + 1
   end
+  ld.carry = string.sub(text, pos)
+  return #chunk >= 2048
+end
+
+local function finishLoad(ld)
+  local path, lines, total, sumLen = ld.path, ld.lines, ld.n, ld.sumLen
   -- the last line lost its newline exactly when the size is one short of the lines plus a newline each
   local _, st = core.exists(path)
   local size = st and type(st.size) == "number" and st.size or nil
   S.needNl = (size ~= nil and total > 0 and size == sumLen + total - 1)
-  H.loadLines(lines)
   if total > HISTORY_TRIM_AT then trimHistoryFile(lines, total) end
   S.loadedKey, S.loadError = key(), nil
   if S.deferred and #S.deferred > 0 then          -- flights closed while the history was unreadable
@@ -739,6 +763,63 @@ local function loadHistory()
   end
 end
 
+local function loadStep()
+  local ld = S.ld
+  local phase = ld.phase
+  if phase == "read" then
+    local more = true
+    for _ = 1, READ_CHUNKS do
+      more = readChunk(ld)
+      if not more then break end
+    end
+    if more then return end
+    if ld.carry ~= "" then addLine(ld, ld.carry) end
+    ld.carry = ""
+    pcall(function() ld.f:close() end)
+    ld.f = nil
+    ld.phase = "lines"
+    return
+  elseif phase == "lines" then
+    local out, n, keep = {}, ld.n, ld.keep
+    local count = math.min(n, keep)
+    for i = 1, count do out[i] = ld.ring[((n - count + i - 1) % keep) + 1] end
+    ld.ring, ld.lines = nil, out
+    if ld.tmp then pcall(os.rename, ld.tmp, ld.path) end
+    ld.job = H.loadBegin(out)
+    ld.phase = "parse"
+  elseif phase == "parse" then
+    if not H.loadStep(ld.job, math.max(1, math.floor(PARSE_STEP * ld.scale))) then return end
+    H.loadEnd(ld.job)
+    ld.job = nil
+    -- the Report shows the newest flight against the ranges just before it
+    local last = H.lastFlight()
+    ld.target = last and (H.indexOf(last) or 1) - 1 or 0
+    ld.phase = "fold"
+  elseif phase == "fold" then
+    if H.advance(ld.target, math.max(1, math.floor(FOLD_STEP * ld.scale))) then ld.phase = "finish" end
+  elseif phase == "finish" then
+    S.ld = nil
+    finishLoad(ld)
+  end
+end
+
+-- One slice of the load, under pcall. A slice that runs out of instructions is retried
+-- smaller next tick; any other fault is a failed read (dashes and a retry, never zeros).
+local function loadSlice()
+  local ld = S.ld
+  local ok, err = pcall(loadStep)
+  if ok then return end
+  err = tostring(err)
+  if S.ld == ld and string.find(err, "instruction", 1, true) and ld.scale > 0.1 and (ld.phase == "parse" or ld.phase == "fold") then
+    ld.scale = ld.scale / 2
+    if ld.phase == "fold" then H.resetFold() end    -- a row may be half folded
+    core.diag("wm_slice", ld.phase .. " " .. err)
+    return
+  end
+  core.diag("wm_loaderr", err)
+  loadFailed("read failed")
+end
+
 -- Erase in the counter wipes Wingman too (decision, part 3).
 function wm.erase()
   if not (dir() and key()) then return end
@@ -746,6 +827,7 @@ function wm.erase()
   for slot = 1, wm.SLOTS do pcall(os.remove, tracePath(slot)) end
   pcall(os.remove, tidxPath())
   pcall(os.remove, dir() .. key() .. "_wm.tmp")
+  if S.ld then closeLoad() S.loadedKey = key() S.loadError = nil end   -- nothing left to load
   H.reset()
   S.markCache = nil
   S.reportCache, S.reportStamp, S.detailCache, S.detailKey, S.traceCache = nil, nil, nil, nil, nil
@@ -913,21 +995,30 @@ function wm.wakeup(now)
   -- fifteen source reads through the firmware (measured 20 ms a tick on the X20RS,
   -- 2026-11-25, a third of the processor all day). The tracker measures everything in
   -- seconds, with 2-second windows, and the replay harness proves it at 0.27 s spacing.
+  -- The history load runs a slice on every tick (not only sampling ticks), so it is
+  -- done in a fraction of a second; a model switch mid-load starts over.
+  local k = key()
+  if S.ld and S.ld.key ~= k then closeLoad() end
+  if k and k ~= S.loadedKey and dir() then
+    if S.resetKey ~= k then                       -- a new model: the tracker starts over, once
+      resetTracker()
+      S.resetKey = k
+    end
+    if S.ld then
+      loadSlice()
+    else
+      local t = os.time()
+      if S.loadTriedAt ~= t then                  -- a failing load is retried once a second, not 22 times
+        S.loadTriedAt = t
+        startLoad()
+        if S.ld then loadSlice() end
+      end
+    end
+  end
   if S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC then return end
   S.lastTick = now
   if S.oldFolder == nil then wm.oldFolderPresent() end      -- two stats, once per power-up, never in paint
   local c = wm.cfg()
-  if key() and key() ~= S.loadedKey and dir() then
-    if S.resetKey ~= key() then                   -- a new model: the tracker starts over, once
-      resetTracker()
-      S.resetKey = key()
-    end
-    local t = os.time()
-    if S.loadTriedAt ~= t then                    -- a failing load is retried once a second, not 22 times
-      S.loadTriedAt = t
-      loadHistory()
-    end
-  end
   local t = os.time()
   if t >= S.retryAt or t < S.retryAt - 70 then        -- a clock set back must not silence the retries
     S.retryAt = t + 1
@@ -1206,8 +1297,9 @@ function wm.report()
      and S.reportCfgAt == cfgAt then
     return S.reportCache or nil
   end
-  -- inside a paint or an event we only ever serve what is cached; the next wakeup rebuilds
-  if S.inPaint then return S.reportCache or nil end
+  -- inside a paint or an event we only ever serve what is cached; the next wakeup rebuilds.
+  -- While the history loads there is nothing to build from yet ("Loading...").
+  if S.inPaint or S.ld then return S.reportCache or nil end
   S.reportCache, S.reportVer, S.reportKey, S.reportRow, S.reportCfgAt = wm.buildReport() or false, ver, S.loadedKey, S.lastRow, cfgAt
   S.detailCache, S.detailKey = nil, nil
   return S.reportCache or nil

@@ -159,15 +159,27 @@ function H.load(content)
 end
 
 -- The host streams the file and hands over its last lines (no whole-file string).
-function H.loadLines(list)
+-- In slices (rule 4e): loadBegin, then loadStep until it returns true, then loadEnd.
+function H.loadBegin(list)
   H.reset()
   H.version = (H.version or 0) + 1
   local total = #list
-  local skipped = 0
-  for i = math.max(1, total - (H.KEEP + 20) + 1), total do
+  return { list = list, i = math.max(1, total - (H.KEEP + 20) + 1), total = total, skipped = 0 }
+end
+
+function H.loadStep(job, maxLines)
+  local list, rows = job.list, S.rows
+  local stop = job.total
+  if maxLines and job.i + maxLines - 1 < stop then stop = job.i + maxLines - 1 end
+  for i = job.i, stop do
     local r = parseLine(list[i])
-    if r then S.rows[#S.rows + 1] = r else skipped = skipped + 1 end
+    if r then rows[#rows + 1] = r else job.skipped = job.skipped + 1 end
+    job.i = i + 1                    -- per line: a slice cut short resumes at the next line
   end
+  return job.i > job.total
+end
+
+function H.loadEnd(job)
   -- Only the recent rows are ever consulted (ranges: the last 10 counted flights;
   -- trend: 12). Older rows would sit in memory all day at ~2 KB a flight.
   if #S.rows > H.KEEP then
@@ -175,7 +187,19 @@ function H.loadLines(list)
     for i = #S.rows - H.KEEP + 1, #S.rows do kept[#kept + 1] = S.rows[i] end
     S.rows = kept
   end
-  return #S.rows, skipped, total
+  return #S.rows, job.skipped, job.total
+end
+
+function H.loadLines(list)
+  local job = H.loadBegin(list)
+  H.loadStep(job)
+  return H.loadEnd(job)
+end
+
+-- Index of a row (nil when it is not among the kept rows).
+function H.indexOf(row)
+  for i, r in ipairs(S.rows) do if r == row then return i end end
+  return nil
 end
 
 -- Byte position where the last `keep` lines of content (with `total` newlines) begin.
@@ -203,66 +227,70 @@ function H.rows() return S.rows end
 -- toward each range (after the metric's last sensor row, with a value, and not
 -- a flagged value that is still "out": not adopted, not the 3rd in a row).
 -- One pass, because ten passes blew the radio's paint budget on day one.
-local function collectAll(upToIndex)
+-- The fold is kept between calls (rule 4e): rows are only ever appended, so the state
+-- after row i stays valid, and a later call continues from it instead of starting over.
+-- A load advances it a few rows per wakeup (H.advance); ranges at an index are
+-- memoised when the fold stands exactly there (later adopt rows flip `excluded`).
+local function newFold()
   local st = {}
   for _, k in ipairs(KEYS) do st[k] = { out = {}, consecutive = 0, pending = {} } end
-  local lastIdx = upToIndex or #S.rows
-  for i = 1, lastIdx do
-    local r = S.rows[i]
-    if r.kind == "sensor" then
-      local m = st[r.metric]
-      if m then m.out, m.consecutive, m.pending = {}, 0, {} end
-    elseif r.kind == "adopt" then
-      for _, key in ipairs(r.metrics) do
-        local m = st[key]
-        if m then
-          for _, pnd in ipairs(m.pending) do pnd.excluded = false end
-          m.pending, m.consecutive = {}, 0
-        end
+  return { st = st, at = 0 }
+end
+
+local function feed(st, r)
+  if r.kind == "sensor" then
+    local m = st[r.metric]
+    if m then m.out, m.consecutive, m.pending = {}, 0, {} end
+  elseif r.kind == "adopt" then
+    for _, key in ipairs(r.metrics) do
+      local m = st[key]
+      if m then
+        for _, pnd in ipairs(m.pending) do pnd.excluded = false end
+        m.pending, m.consecutive = {}, 0
       end
-    elseif r.kind == "flight" and r.complete then
-      for _, k in ipairs(KEYS) do
-        local v = r.v[k]
-        if v ~= nil then
-          local m = st[k]
-          local entry = { value = v, excluded = false }
-          if r.flags[k] then
-            -- three in a row, SAME direction (design, section 11): a swing up then down
-            -- is two different stories, not one trend
-            if m.lastDir ~= r.flags[k].dir then m.consecutive, m.pending = 0, {} end
-            m.lastDir = r.flags[k].dir
-            m.consecutive = m.consecutive + 1
-            if m.consecutive >= H.AUTO_ADOPT then
-              m.pending, m.consecutive = {}, 0     -- adopted: the next run starts from zero
-            else
-              entry.excluded = true
-              m.pending[#m.pending + 1] = entry
-            end
+    end
+  elseif r.kind == "flight" and r.complete then
+    for _, k in ipairs(KEYS) do
+      local v = r.v[k]
+      if v ~= nil then
+        local m = st[k]
+        local entry = { value = v, excluded = false }
+        if r.flags[k] then
+          -- three in a row, SAME direction (design, section 11): a swing up then down
+          -- is two different stories, not one trend
+          if m.lastDir ~= r.flags[k].dir then m.consecutive, m.pending = 0, {} end
+          m.lastDir = r.flags[k].dir
+          m.consecutive = m.consecutive + 1
+          if m.consecutive >= H.AUTO_ADOPT then
+            m.pending, m.consecutive = {}, 0     -- adopted: the next run starts from zero
           else
-            m.consecutive, m.pending, m.lastDir = 0, {}, nil
+            entry.excluded = true
+            m.pending[#m.pending + 1] = entry
           end
-          m.out[#m.out + 1] = entry
+        else
+          m.consecutive, m.pending, m.lastDir = 0, {}, nil
         end
+        m.out[#m.out + 1] = entry
       end
     end
   end
-  return st
 end
 
 -- Ranges of the last H.HISTORY counted flights for every metric, plus how many
 -- complete flights with a value exist at all per metric (for learning).
-function H.rangesAll(upToIndex)
-  local st = collectAll(upToIndex)
+local function rangesOf(st)
   local ranges, totals = {}, {}
   for _, k in ipairs(KEYS) do
     local entries = st[k].out
-    local counted, total = {}, 0
+    local counted = {}
     for i = #entries, 1, -1 do
       local e = entries[i]
-      total = total + 1
-      if not e.excluded and #counted < H.HISTORY then counted[#counted + 1] = e.value end
+      if not e.excluded then
+        counted[#counted + 1] = e.value
+        if #counted >= H.HISTORY then break end
+      end
     end
-    totals[k] = total
+    totals[k] = #entries
     if #counted > 0 then
       local lo, hi = counted[1], counted[1]
       for _, v in ipairs(counted) do
@@ -273,6 +301,55 @@ function H.rangesAll(upToIndex)
     end
   end
   return ranges, totals
+end
+
+local MEMO_KEEP = 4
+
+local function memoise(idx, fold)
+  local memo = S.memo
+  if not memo then memo = { order = {} } S.memo = memo end
+  local hit = memo[idx]
+  if hit then return hit end
+  local ranges, totals = rangesOf(fold.st)
+  hit = { ranges, totals }
+  memo[idx] = hit
+  local order = memo.order
+  order[#order + 1] = idx
+  if #order > MEMO_KEEP then memo[table.remove(order, 1)] = nil end
+  return hit
+end
+
+-- Moves the kept fold towards row `upTo` (default: all rows), at most `maxRows` rows
+-- (default: all). True once it stands at `upTo` (the ranges there are then memoised).
+function H.advance(upTo, maxRows)
+  upTo = upTo or #S.rows
+  local fold = S.fold
+  if not fold or fold.at > upTo then fold = newFold() S.fold = fold end
+  local stop = upTo
+  if maxRows and fold.at + maxRows < stop then stop = fold.at + maxRows end
+  local rows = S.rows
+  for i = fold.at + 1, stop do feed(fold.st, rows[i]) end
+  fold.at = stop
+  if stop < upTo then return false end
+  memoise(upTo, fold)
+  return true
+end
+
+function H.resetFold() S.fold = nil end
+
+function H.rangesAll(upToIndex)
+  local upTo = upToIndex or #S.rows
+  local hit = S.memo and S.memo[upTo]
+  if hit then return hit[1], hit[2] end
+  if not S.fold or S.fold.at <= upTo then
+    H.advance(upTo)
+    hit = S.memo[upTo]
+    return hit[1], hit[2]
+  end
+  -- an index behind the kept fold (not asked for today): fold a fresh copy
+  local fold = newFold()
+  for i = 1, upTo do feed(fold.st, S.rows[i]) end
+  return rangesOf(fold.st)
 end
 
 function H.range(metricKey, upToIndex)

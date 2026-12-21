@@ -45,6 +45,7 @@ return function(M)
       wm, wms = nullAssistant(tostring(errA))
       config.wm, config.onErase = nil, nil
       lastError = "assistant load: " .. tostring(errA)
+      pcall(core.diag, "wm_loaderr", tostring(errA))   -- the counter keeps running without it
     end
     screen.wm, screen.wms = wm, wms          -- home mark and status-line messages
     wms.screen = screen                      -- the Report's count tile shares the counter's status words

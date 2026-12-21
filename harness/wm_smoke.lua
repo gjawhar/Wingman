@@ -232,6 +232,16 @@ local function step(dt, n)
     registered.wakeup(widget)
   end
 end
+-- 4.0 loads the history in slices across wakeups (rule 4e): tick at the radio's
+-- ~20 Hz until the load is done (3.1.0 has no slices, so this returns at once)
+local function settle()
+  for _ = 1, 400 do
+    local w = wm
+    if not (w and w.S and w.S.ld) then return end
+    clock = clock + 0.05
+    registered.wakeup(widget)
+  end
+end
 local function paint()
   drawn = {}
   registered.paint(widget)
@@ -648,7 +658,7 @@ do
   local during = flightRows()
   check("history unreadable: no row judged against nothing", during == before and (FS["SCRIPTS:/FlightCountData/diag.csv"] or ""):find("wm_deferred", 1, true) ~= nil, tostring(during - before))
   io.open = realOpen
-  step(1, 3)                    -- the history load is retried once a second
+  step(1, 3); settle()           -- the history load is retried once a second
   local after, row = flightRows()
   check("history back: the deferred flight is written", after == before + 1, tostring(after - before))
   check("history back: judged against the real history, not Learning", row[20] ~= nil and not row[20]:find("Learning", 1, true), row[20])
@@ -668,7 +678,7 @@ do
   FS["SCRIPTS:/FlightCountData/M1_tidx.csv"] = (FS["SCRIPTS:/FlightCountData/M1_tidx.csv"] or "")
     .. slot .. "," .. (newestTs - 300000) .. "," .. (newestTs - 299000) .. "\n"
   wm.S.loadedKey = nil
-  step(1, 3)                    -- the history reloads once a second
+  step(1, 3); settle()           -- the history reloads once a second
   local n = 0
   for line in (FS[hist] or ""):gmatch("[^\n]+") do if line:find(",incomplete,", 1, true) then n = n + 1 end end
   check("stale orphan marker: no incomplete row written for a flight older than the newest", n == 1, n)
@@ -761,7 +771,7 @@ do
   end
   FS["SCRIPTS:/FlightCountData/M1_wm.csv"] = table.concat(lines, "\n") .. "\n"
   wm.S.loadedKey = nil
-  step(0.05, 3)
+  step(0.05, 3); settle()
   local n = 0
   for _ in (FS["SCRIPTS:/FlightCountData/M1_wm.csv"] or ""):gmatch("\n") do n = n + 1 end
   check("long history: rows in memory capped", #wm.S.cfgByModel >= 0 and #require_rows() <= 80, #require_rows())

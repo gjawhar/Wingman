@@ -499,6 +499,23 @@ local function barLabel(k, v)
   return t
 end
 
+-- The bottom note in one line, or split at a space into two when it would be cut
+-- (design, 4c: the run-up hint). Worked out once per Detail and width, not per paint.
+local function noteLines(d, note, nw)
+  local c = d.noteSplit
+  if c and c.w == nw and c.note == note then return c[1], c[2] end
+  local l1, l2 = note, nil
+  if draw.measure("s", note) > nw then
+    local cut = nil
+    for i = #note, 1, -1 do
+      if string.sub(note, i, i) == " " and draw.measure("s", string.sub(note, 1, i - 1)) <= nw then cut = i break end
+    end
+    if cut then l1, l2 = string.sub(note, 1, cut - 1), string.sub(note, cut + 1) end
+  end
+  d.noteSplit = { w = nw, note = note, l1, l2 }
+  return l1, l2
+end
+
 -- The Detail (W-14, redrawn for 4.0, mockup section 8): this flight's timeline across
 -- the full width, then the last flights as bars of their real values against the usual
 -- range (green lines), this flight's bar in its status colour.
@@ -537,10 +554,19 @@ local function paintDetail(widget, w, h, p)
       draw.dotted(px, ly, px + pw, ly, p.grid)
       draw.text(px + pw + 12, ly - 7, "Limit", p.sub, "xs")
     end
+    -- "Takeoff" under its line; an end label it would run into is left out (4c, design)
+    local showStart, showEnd = true, true
     if plot.takeoffF then
       local cx = px + plot.takeoffF * pw
       draw.dotted(cx, py, cx, py + ph, p.grid)
       draw.textCenter(cx, py + ph + 6, "Takeoff", p.sub, "xs")
+      local lw = d.labelW
+      if not lw then
+        lw = { draw.measure("xs", "Takeoff"), draw.measure("xs", "Engine start"), draw.measure("xs", "Ignition off") }
+        d.labelW = lw
+      end
+      showStart = cx - lw[1] / 2 > px + lw[2] + 8
+      showEnd = cx + lw[1] / 2 < px + pw - lw[3] - 8
     end
     draw.rect(px, py + ph, pw, 1, p.grid)
     local fx, fy, out = plot.fx, plot.fy, plot.out
@@ -555,8 +581,8 @@ local function paintDetail(widget, w, h, p)
       if hot then lcd.drawLine(lx, ly + 1, x, y + 1) end
       lx, ly = x, y
     end
-    draw.text(px, py + ph + 6, "Engine start", p.sub, "xs")
-    draw.textRight(px + pw, py + ph + 6, "Ignition off", p.sub, "xs")
+    if showStart then draw.text(px, py + ph + 6, "Engine start", p.sub, "xs") end
+    if showEnd then draw.textRight(px + pw, py + ph + 6, "Ignition off", p.sub, "xs") end
   else
     draw.rect(px, py + ph, pw, 1, p.grid)
     draw.text(px, py + math.floor(ph / 2) - 8, "No timeline kept for this flight", p.sub, "s")
@@ -610,7 +636,17 @@ local function paintDetail(widget, w, h, p)
   local note = d.hint or (flagged and trendNote(d)) or (d.colour == "green" and d.raw and d.range and d.raw >= d.range.lo and d.raw <= d.range.hi
     and "Within the usual range.") or nil   -- copy D11 (only when the number really is inside)
   local hasNext = d.changeCount > 1 and d.changeIndex > 0
-  if note then draw.text(18, yb + 4, note, (flagged or d.hint) and p.text or p.sub, "s", (hasNext and widget.dNext.x or widget.dBack.x) - 30) end
+  if note then
+    local nw = (hasNext and widget.dNext.x or widget.dBack.x) - 30
+    local ink = (flagged or d.hint) and p.text or p.sub
+    local l1, l2 = noteLines(d, note, nw)
+    if l2 then
+      draw.text(18, yb - 12, l1, ink, "s", nw)
+      draw.text(18, yb + 8, l2, ink, "s", nw)
+    else
+      draw.text(18, yb + 4, l1, ink, "s", nw)
+    end
+  end
   if not widget.detailSel then widget.detailSel = hasNext and 1 or 2 end
   if not hasNext then widget.detailSel = 2 end
   if hasNext then button(widget.dNext, "Next change", p, widget.detailSel == 1) end

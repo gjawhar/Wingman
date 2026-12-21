@@ -152,7 +152,9 @@ $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1
 $RUN wait 4000 --port $PORT > /dev/null 2>&1
 dismiss
 ALWAYS_ON=""; grep -q 'return { on = true, kill = nil' "$APP/wm_host.lua" 2>/dev/null && ALWAYS_ON=1
-if [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
+if [ -n "${WM_SKIP_OCR:-}" ]; then
+  note "screen tests skipped in this job (WM_SKIP_OCR): the whole-flight job"
+elif [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
   # 4.x: plane health always on (W-01). Seed made-up setups (spec 1.1) for Compare, then the
   # settings form, the Plane rows and the Compare screen through the real UI.
   python3 qa/sim/seed_setups.py "$ST/scripts/FlightCountData" | tr '\n' ' ' | sed 's/^/setups seeded: /' >> "$OUT/summary.txt"; echo >> "$OUT/summary.txt"

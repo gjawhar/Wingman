@@ -67,13 +67,16 @@ jobs:
             dist/
 
   simulator:
-    name: Ethos firmware simulator
+    name: Ethos firmware simulator (${{ matrix.radio }}${{ matrix.flight && ', whole flight' || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        radio: [X20RS, X20S]
+        include:   # screens on both radios; the 6-minute real-time flight as its own job, in parallel
+          - { radio: X20RS, flight: "" }
+          - { radio: X20S, flight: "" }
+          - { radio: X20RS, flight: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -94,32 +97,33 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TZ: UTC
-          WM_FLIGHT: ${{ matrix.radio == 'X20RS' && '1' || '' }}   # a whole replayed flight on real firmware
+          WM_FLIGHT: ${{ matrix.flight }}     # a whole replayed flight on real firmware
+          WM_SKIP_OCR: ${{ matrix.flight }}   # the flight job skips the screen tests (the other jobs run them)
         run: |
           python3 qa/datasets/gen.py
           pip install -q -r tools/requirements.txt && python3 tools/build.py wingman
           qa/sim/run_sim.sh ../ethos-tools ${{ matrix.radio }} dist/Wingman qa/datasets/out/shaped_like_gihad
       - name: Screenshots as notes, 1 (the cloud QA session can't download artifacts)
-        if: always() && matrix.radio == 'X20RS'
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight
         run: |
           cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 10-report-home-full_screen.png 10-report-home-full_screen_borderless.png
       - name: Screenshots as notes, 2
-        if: always() && matrix.radio == 'X20RS'
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 13-live-full_screen.png 13-live-full_screen_borderless.png
       - name: Screenshots as notes, 3
-        if: always() && matrix.radio == 'X20RS'
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-07-compare-wheel-after-tap1.png s4-07-compare-wheel-after-tap2.png
       - name: Screenshots as notes, 4
-        if: always() && matrix.radio == 'X20RS'
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-06-compare-tap3.png s4-05-compare-next1.png
       - name: Screenshots as notes, 5 (in-flight run)
-        if: always() && matrix.radio == 'X20RS'
+        if: always() && matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 14-in-flight.png 15-after-flight.png
       - name: Keep screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: simulator-${{ matrix.radio }}
+          name: simulator-${{ matrix.radio }}${{ matrix.flight && '-flight' || '' }}
           path: qa-sim-out/
 
   simulator-flightcount:

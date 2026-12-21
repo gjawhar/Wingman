@@ -14,6 +14,6 @@
     "core": ["shared/counter/cnt_core.lua", "shared/ui/ui_draw.lua", "shared/counter/cnt_screen.lua",
              "shared/counter/cnt_config.lua", "apps/wingman/wm_widget.lua"],
     "lazy": ["apps/wingman/wm_flight.lua", "apps/wingman/wm_history.lua", "apps/wingman/wm_host.lua",
-             "apps/wingman/wm_screens.lua"]
+             "apps/wingman/wm_screens.lua", "apps/wingman/wm_settings.lua"]
   }
 }

@@ -9,6 +9,10 @@ return function(M)
 
 local core, draw = M.core, M.draw
 local screen = {}
+-- M.hooks (N3, 4.0): what an app adds to the counter's screens, all optional and each
+-- pcall'd: status() -> kind, text, short; mark() -> { text, colour };
+-- headerButton(xr, y, p, focused) -> rect; panel(widget, x, y, w, h, p, lite) -> rect.
+-- No hooks = the plain counter (Flight Count).
 
 local function shortDate(date)            -- "2026-09-26" -> "9/26/26"
   if not date or #date < 10 then return "" end
@@ -53,8 +57,9 @@ function screen.status(v, inst, cfg)
   if v.pending and v.pending > 0 then
     return "warn", v.pending .. (v.pending == 1 and " flight" or " flights") .. " not saved yet - retrying"
   end
-  if screen.wm then
-    local okw, kind, text, short = pcall(screen.wm.status)
+  local hk = M.hooks
+  if hk and hk.status then
+    local okw, kind, text, short = pcall(hk.status)
     if okw and kind then return kind, text, short end
   end
   if inst.state == "counted" then return "sub", "Counted - power-cycle to count again", "Counted this power-up" end
@@ -107,9 +112,10 @@ local function paintFull(w, h, v, inst, cfg, p, now, widget)
     draw.text(left, 6, v.name, p.text, "lb", 290)
     -- Wingman's Flight report button at the far right; the last-flight time slides left to make room
     local xr = w - 14
-    if screen.wms and widget then
+    local hk = M.hooks
+    if hk and hk.headerButton and widget then
       local focused = lcd.hasFocus and lcd.hasFocus() or false
-      local ok, rect = pcall(screen.wms.drawReportButton, xr, 4, p, focused)
+      local ok, rect = pcall(hk.headerButton, xr, 4, p, focused)
       widget.reportBtn = ok and rect or nil       -- a lite frame keeps the last rect for touch
       if ok and rect then xr = rect.x - 12 end
     end
@@ -136,12 +142,10 @@ local function paintFull(w, h, v, inst, cfg, p, now, widget)
   -- Wingman on with a flight to show: the last flight takes the chart's place (Gihad,
   -- 2026-11-28). Off, or no Wingman flight on this model yet: the bars as before.
   local panel = nil
-  if v.ready and screen.wms and screen.wm and widget then
-    local okc, c = pcall(screen.wm.cfg)
-    if okc and c and c.on and not widget.countsPage then
-      local ok, rect = pcall(screen.wms.drawLastFlight, 322, 42, w - 336, h - 46, p, lite)
-      panel = ok and rect or nil
-    end
+  local hk = M.hooks
+  if v.ready and hk and hk.panel and widget then
+    local ok, rect = pcall(hk.panel, widget, 322, 42, w - 336, h - 46, p, lite)
+    panel = ok and rect or nil
     widget.lastFlightRect = panel
   end
   if v.ready and not lite and not panel then
@@ -157,8 +161,9 @@ end
 -- ---------------------------------------------------------------- full width, short
 
 local function markWord(xr, y, p)
-  if not screen.wm then return end
-  local ok, mk = pcall(screen.wm.mark)
+  local hk = M.hooks
+  if not (hk and hk.mark) then return end
+  local ok, mk = pcall(hk.mark)
   if ok and mk then
     local col = (mk.colour == "green" and p.acc) or (mk.colour == "yellow" and p.warn) or (mk.colour == "red" and p.bad) or p.sub
     draw.textRight(xr, y, mk.text, col, "sb")

@@ -29,25 +29,43 @@ return function(M)
 
   local perfMark                     -- defined below; hooked into screen at load
 
+  -- What the assistant adds to the counter's screens and settings (N3: M.hooks, see
+  -- cnt_screen / cnt_config). The stand-in assistant adds its status line only.
+  local function setHooks(a, as, real)
+    M.hooks = {
+      status = a.status,
+      mark = a.mark,
+      headerButton = as.drawReportButton,
+      -- the last flight takes the chart's place with Wingman on (Gihad, 2026-11-28)
+      panel = function(widget, x, y, w, h, p, lite)
+        local c = a.cfg()
+        if c and c.on and not widget.countsPage then return as.drawLastFlight(x, y, w, h, p, lite) end
+        return nil
+      end,
+      settings = real and function(widget)
+        if not M.need("wm_settings.lua") then error("wm_settings.lua did not load") end
+        return M.wmset.section(widget)
+      end or nil,
+      erase = real and function() M.wm.erase() end or nil,
+    }
+  end
+
   local function loadAssistant()
     if wm then return end
     local okA, errA = pcall(function()
       for _, f in ipairs({ "wm_flight.lua", "wm_history.lua", "wm_host.lua", "wm_screens.lua" }) do
         if not M.need(f) then error(f .. " did not load") end
       end
-      config.wm = M.wm                       -- the Wingman section of the settings form
-      config.onErase = function() M.wm.erase() end
       M.wm.init()
     end)
     if okA then
       wm, wms = M.wm, M.wms
     else
       wm, wms = nullAssistant(tostring(errA))
-      config.wm, config.onErase = nil, nil
       lastError = "assistant load: " .. tostring(errA)
       pcall(core.diag, "wm_loaderr", tostring(errA))   -- the counter keeps running without it
     end
-    screen.wm, screen.wms = wm, wms          -- home mark and status-line messages
+    setHooks(wm, wms, okA)
     wms.screen = screen                      -- the Report's count tile shares the counter's status words
     screen.mark = perfMark
   end
@@ -127,7 +145,7 @@ return function(M)
 
   local function assistantTick(widget)
     wm.wakeup(os.clock())
-    config.refreshLive(widget, os.clock())
+    if M.wmset then M.wmset.refreshLive(widget, os.clock()) end   -- live values beside the sensor rows
     widget.curView = wms.view(widget)
     wm.precompute(widget.curView, widget.detailKey)
     if widget.curView == "home" and wm.cfg().on then wms.preparePanel() end   -- the last-flight panel's strings

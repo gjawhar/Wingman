@@ -195,8 +195,9 @@ local function side(k, id)
   else
     local eng = su.engine ~= "" and su.engine or "No engine set"    -- copy E14
     local prop = (su.dia > 0 or su.pitch > 0) and (wm.inches(su.dia) .. "x" .. wm.inches(su.pitch)) or "prop not set"
-    s.line = eng .. ", " .. prop
-    s.note = su.note ~= "" and su.note or nil
+    -- the note rides on the setup line ("GP-76, 24x10, New carb", cut to fit), so the
+    -- third line always has the count and dates (PM, W-24.5)
+    s.line = eng .. ", " .. prop .. (su.note ~= "" and (", " .. su.note) or "")
   end
   if g and g.n > 0 then
     for _, key in ipairs(KEYS) do s.med[key] = median(g.v[key]) end
@@ -207,13 +208,9 @@ local function side(k, id)
       if os.date("%b%Y", a) == os.date("%b%Y", b) then span = day(a) .. " to " .. (string.gsub(os.date("%d", b), "^0", ""))
       else span = day(a) .. " to " .. day(b) end
     end
-    -- the third line: with a note, "{note}, {n} flights" (no dates; the note is cut
-    -- before the count); without, "{n} flights, {dates}", then "{n} flights" (copy + design)
+    -- the third line: "{n} flights, {dates}", or "{n} flights" when that is too wide
     local cnt = s.n .. (s.n == 1 and " flight" or " flights")
-    if s.note then s.whenNote, s.whenTail = s.note, ", " .. cnt
-    else s.whens = { cnt .. ", " .. span, cnt } end
-  else
-    s.whenNote, s.whenTail = s.note, s.note and "" or nil
+    s.whens = { cnt .. ", " .. span, cnt }
   end
   return s
 end
@@ -340,10 +337,6 @@ prepare = function(st, w, h)
         t.when = s.whens[#s.whens]
         for _, x in ipairs(s.whens) do if draw.measure("xs", x) <= colW - 10 then t.when = x break end end
         t.when = draw.fit(t.when, colW - 10, "xs")
-      elseif s.whenNote then
-        local tail = s.whenTail or ""
-        local room = colW - 10 - (tail ~= "" and draw.measure("xs", tail) or 0)
-        t.when = draw.fit(s.whenNote, room, "xs") .. tail
       end
     end
     return t

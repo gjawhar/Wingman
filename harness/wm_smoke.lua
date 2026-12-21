@@ -1365,6 +1365,9 @@ if DIST_MODE then
   check("compare: built from the files in slices", st and st.built, st and st.ci)
   check("compare: no wakeup over 10k while reading", worst < 10000, worst)
   check("compare: left side is this plane's current setup", st and st.L.line:find("GP%-76") and st.L.line:find("24x10") and st.L.n == 3, st and st.L.line)
+  check("compare: the note rides on the setup line, the third line keeps count and dates (W-24.5)",
+    st and st.L.line == "GP-76, 24x10, New carb" and st.L.whens and st.L.whens[1]:find("^3 flights, %a+ %d") ~= nil,
+    st and (st.L.line .. " | " .. tostring(st.L.whens and st.L.whens[1])))
   local function rowOf(lbl) for _, r in ipairs(st and st.rows or {}) do if r.label == lbl then return r end end end
   local r1 = rowOf("Cylinder 1 max temp")
   check("compare: right side starts at the plane's earlier setup", st and st.R and st.R.line:find("24x9") and st.R.n == 10, st and st.R and st.R.line)

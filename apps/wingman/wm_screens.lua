@@ -676,8 +676,12 @@ local function paintLive(widget, w, h, p)
   local tl = string.format("Alarm limit %d%s", math.floor(wm.tempLimit() + 0.5), deg)
   local function tval(v) return v and string.format("%d%s", math.floor(v + 0.5), deg) or nil end
   local tw = 369
-  liveTile(18, 12, tw, 130, cyl == 1 and "Cylinder" or "Cylinder 1", has.t1 and tval(lv.t1) or nil, tl, p)
-  if cyl == 2 then liveTile(397, 12, tw, 130, "Cylinder 2", has.t2 and tval(lv.t2) or nil, tl, p) end
+  -- 4.0 (Gihad 2026-12-21, card): a cylinder over its alarm limit reads red, as
+  -- the voltage tile already does (3.1.0 left it white)
+  local lim = wm.tempLimit()
+  local function tcol(v) return (v and v > lim) and p.bad or nil end   -- the alarm's own test
+  liveTile(18, 12, tw, 130, cyl == 1 and "Cylinder" or "Cylinder 1", has.t1 and tval(lv.t1) or nil, tl, p, has.t1 and tcol(lv.t1))
+  if cyl == 2 then liveTile(397, 12, tw, 130, "Cylinder 2", has.t2 and tval(lv.t2) or nil, tl, p, has.t2 and tcol(lv.t2)) end
   -- RPM tile with the usual full-throttle value beside it
   draw.round(18, 152, tw, 130, 8, p.tile)
   draw.label(34, 164, "RPM", p)

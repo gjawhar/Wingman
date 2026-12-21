@@ -330,17 +330,32 @@ function wm.sensorChanged(key, src)
   c.sensors[key].src, c.sensors[key].auto = src, false     -- hand-picked: never swapped automatically
 end
 
+-- The metrics each sensor feeds (a sensor change restarts these).
+local SENSOR_METRICS = { rpm = { "runup", "ftRpm" }, t1 = { "t1max", "spread" }, t2 = { "t2max", "spread" },
+                         volt = { "sag" }, vfr24 = { "vfr24" }, vfr9 = { "vfr9" }, rssi24 = { "rssi24" }, rssi9 = { "rssi9" } }
+wm.SENSOR_METRICS = SENSOR_METRICS
+
 function wm.commitSensorChanges()
   local snap = S.sensorsAtOpen
   if not snap then return end
   S.sensorsAtOpen = nil
   local c = wm.cfg()
-  for key, oldName in pairs(snap) do
-    local new = srcName(c.sensors[key].src) or ""
-    if new ~= oldName and S.loadedKey then
-      local line = H.sensorLine(os.time(), key, new)
-      wm.appendLog(line)
-      H.addRow(line)
+  -- 4.0 (Gihad 2026-12-21, card): the row names the METRICS the sensor feeds; 3.1.0
+  -- wrote the sensor key (rpm, t1, t2, volt), which matches no metric, so those changes
+  -- never restarted anything. Old rows stay as written (spec 1.0 frozen).
+  local done, t = {}, os.time()
+  for _, key in ipairs(wm.SENSORS) do
+    local oldName = snap[key]
+    local new = oldName and (srcName(c.sensors[key].src) or "")
+    if oldName and new ~= oldName and S.loadedKey then
+      for _, m in ipairs(SENSOR_METRICS[key] or { key }) do
+        if not done[m] then
+          done[m] = true
+          local line = H.sensorLine(t, m, new)
+          wm.appendLog(line)
+          H.addRow(line)
+        end
+      end
     end
   end
 end

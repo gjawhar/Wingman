@@ -784,7 +784,9 @@ end
 
 -- ---------------------------------------------------------------- history load and boot check
 
-local HISTORY_TRIM_AT, HISTORY_TRIM_TO = 400, 200   -- lines; only the last ~100 rows are ever read
+-- lines; only the last ~100 rows are judged. 4.0: 600/300 (was 400/200) because each flight
+-- now has an fsetup line too, so Compare still reaches ~150 flights back (spec 1.1)
+local HISTORY_TRIM_AT, HISTORY_TRIM_TO = 600, 300
 
 -- Rewrites the history file to its tail, through a temp file (adopted at the next
 -- load if power is lost between the remove and the rename).
@@ -888,6 +890,143 @@ local function readChunk(ld)
   return #chunk >= 2048
 end
 
+-- ---------------------------------------------------------------- plane setups (spec 1.1, W-20)
+
+-- M<n>_setups.csv: ts,setup,id,engine,dia,pitch,note, append only; the highest id is the
+-- current setup. Each flight row is followed by `<ts>,fsetup,<id>` in M<n>_wm.csv.
+wm.ENGINES = { "DA-35", "DA-50", "DA-60", "DA-70", "DA-85", "DA-100L", "DA-120", "DA-150L", "DA-170",
+  "DA-200L", "DA-215", "DLE-20", "DLE-35RA", "DLE-40", "DLE-55RA", "DLE-60", "DLE-65", "DLE-111",
+  "DLE-120", "DLE-130", "DLE-170", "DLE-222", "GP-38", "GP-61", "GP-76", "GP-123" }
+
+local function setupsPath(k) return dir() .. (k or key()) .. "_setups.csv" end
+wm.setupsPath = setupsPath
+
+-- Engines compare with case, spaces and hyphens ignored; a typed name that matches a
+-- listed engine IS that engine (its listed spelling).
+local function engKey(n) return string.lower((string.gsub(n or "", "[%s%-]", ""))) end
+function wm.engineName(n)
+  n = wm.cleanText(n)
+  if n == "" then return "" end
+  local k = engKey(n)
+  for _, e in ipairs(wm.ENGINES) do if engKey(e) == k then return e end end
+  return n
+end
+
+-- Commas and newlines become spaces; leading and trailing spaces go (the note and a typed engine).
+function wm.cleanText(t)
+  t = string.gsub(tostring(t or ""), "[,\r\n]", " ")
+  return (string.gsub(t, "^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Prop sizes are kept in tenths of an inch (245 = 24.5 in); 0 or nil = not set.
+local function inches(tenths)
+  if not tenths or tenths <= 0 then return "" end
+  if tenths % 10 == 0 then return tostring(math.floor(tenths / 10)) end
+  return string.format("%d.%d", math.floor(tenths / 10), tenths % 10)
+end
+wm.inches = inches
+
+function wm.parseSetup(line)
+  local f, pos = {}, 1
+  while true do
+    local c = string.find(line, ",", pos, true)
+    if not c then f[#f + 1] = string.sub(line, pos) break end
+    f[#f + 1] = string.sub(line, pos, c - 1)
+    pos = c + 1
+  end
+  if f[2] ~= "setup" then return nil end
+  local id = tonumber(f[3] or "")
+  if not id then return nil end
+  local function tenths(v) v = tonumber(v or "") return v and math.floor(v * 10 + 0.5) or 0 end
+  return { ts = tonumber(f[1]) or 0, id = id, engine = wm.engineName(f[4]), dia = tenths(f[5]),
+           pitch = tenths(f[6]), note = f[7] or "" }
+end
+
+-- The current setup of this model: the last valid row of its setups file, read in
+-- 2 KB chunks over the wakeups after the history load (the file is small).
+local function setupStep()
+  local job = S.sj
+  if not job then
+    S.sj = { key = key(), carry = "", last = nil }
+    job = S.sj
+    job.f = io.open(setupsPath(), "r")
+    if not job.f then S.sj, S.setup, S.setupKey = nil, nil, job.key return end
+    return
+  end
+  if job.key ~= key() then pcall(function() job.f:close() end) S.sj = nil return end
+  local s = job.f:read(2048)
+  if s and s ~= "" then
+    local buf = job.carry .. s
+    local pos = 1
+    while true do
+      local nl = string.find(buf, "\n", pos, true)
+      if not nl then break end
+      local r = wm.parseSetup((string.gsub(string.sub(buf, pos, nl - 1), "\r$", "")))
+      if r and (not job.last or r.id > job.last.id) then job.last = r end
+      pos = nl + 1
+    end
+    job.carry = string.sub(buf, pos)
+    return
+  end
+  if job.carry ~= "" then
+    local r = wm.parseSetup((string.gsub(job.carry, "\r$", "")))
+    if r and (not job.last or r.id > job.last.id) then job.last = r end
+  end
+  pcall(function() job.f:close() end)
+  S.sj, S.setup, S.setupKey = nil, job.last, job.key
+end
+
+function wm.setup() return S.setupKey == key() and S.setup or nil end
+
+-- The settings rows edit a copy; leaving settings (the first paint after the form)
+-- appends a row when anything differs from the current setup.
+function wm.setupEdit()
+  if S.setupEditing then return S.setupEditing end
+  local cur = wm.setup() or { engine = "", dia = 0, pitch = 0, note = "" }
+  local listed = false
+  for _, e in ipairs(wm.ENGINES) do if e == cur.engine then listed = true end end
+  S.setupEditing = { engine = listed and cur.engine or (cur.engine ~= "" and "Other" or ""),
+                     other = listed and "" or cur.engine, dia = cur.dia or 0, pitch = cur.pitch or 0,
+                     note = cur.note or "" }
+  return S.setupEditing
+end
+
+function wm.setupLine(ts, r)
+  return string.format("%d,setup,%d,%s,%s,%s,%s", ts, r.id, r.engine, inches(r.dia), inches(r.pitch), r.note)
+end
+
+local function setupCommit()
+  local e = S.setupEditing
+  S.setupEditing = nil
+  if not (e and dir() and key()) or S.setupKey ~= key() then return end
+  local engine = (e.engine == "Other") and wm.engineName(e.other) or e.engine
+  local new = { engine = engine or "", dia = e.dia or 0, pitch = e.pitch or 0, note = wm.cleanText(e.note) }
+  local cur = wm.setup()
+  if cur then
+    if cur.engine == new.engine and cur.dia == new.dia and cur.pitch == new.pitch and cur.note == new.note then return end
+  elseif new.engine == "" and new.dia == 0 and new.pitch == 0 and new.note == "" then
+    return                                       -- nothing entered, nothing to record
+  end
+  new.id = (cur and cur.id or 0) + 1
+  new.ts = os.time()
+  if appendLine(setupsPath(), wm.setupLine(new.ts, new), true) then
+    S.setup = new
+    core.diag("wm_setup", key() .. " " .. new.id)
+  else
+    core.diag("wm_append_fail", "setups")
+  end
+end
+wm.setupCommit = setupCommit
+
+-- The flight's fsetup row, straight after its flight row (in the same queue when the
+-- card is refusing writes, so the two stay in order).
+local function writeFsetup(ts, id)
+  if not id then return end
+  local line = H.fsetupLine(ts, id)
+  if #S.pending > 0 then queue(logPath(), line) else wm.appendLog(line) end
+  H.addRow(line)
+end
+
 local function finishLoad(ld)
   local path, lines, total, sumLen = ld.path, ld.lines, ld.n, ld.sumLen
   -- the last line lost its newline exactly when the size is one short of the lines plus a newline each
@@ -963,6 +1102,8 @@ local function orphanWrite(o, tr)
   local line = H.flightLine(sum, res)
   wm.appendLog(line)
   H.addRow(line)
+  local su = wm.setup()
+  writeFsetup(o.counted, su and su.id or nil)
   core.diag("wm_incomplete", tostring(o.counted))
 end
 
@@ -1237,6 +1378,8 @@ function wm.wakeup(now)
       end
     end
   end
+  if S.setupEditing and not S.formOpen then setupCommit() end        -- settings were left
+  if not S.ld and k and S.loadedKey == k and (S.sj or S.setupKey ~= k) then setupStep() end
   if S.orphans and not S.ld then
     if S.orphans[1].key ~= nil and S.orphans[1].key ~= k then S.orphans = nil else orphanStep() end
   end
@@ -1294,6 +1437,8 @@ function wm.onFlightClosed(sum)
   end
   local last = core.lastFlight()
   sum.ts = math.floor((last and last.ts) or os.time())
+  local su = wm.setup()
+  sum.setupId = su and su.id or nil            -- spec 1.1: the setup on the plane for this flight
   S.afterFlight, S.engPrev = true, F.engineRunning()   -- W-23: the live switch shows the report now
   if S.loadedKey ~= key() then
     -- the history could not be read (card hiccup): judged now, this flight would be
@@ -1314,6 +1459,7 @@ function wm.judge(sum)
   local line = H.flightLine(sum, res)
   wm.appendLog(line)
   S.lastRow = H.addRow(line)
+  writeFsetup(sum.ts, sum.setupId)
   S.lastResult, S.lastSummary = res, sum
   if sum.trace then S.traceCache = { ts = sum.ts, trace = sum.trace } end  -- the one timeline kept in memory
   sum.trace = nil

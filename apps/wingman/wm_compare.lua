@@ -328,7 +328,10 @@ prepare = function(st, w, h)
       end
     end
     t.name = draw.fit(s.name, nw, t.nameFont)
-    t.line = draw.fit(s.line, colW - 10, fsub)
+    -- a setup line too wide at S (a long note) drops to XS before it is cut (design)
+    t.lineFont = fsub
+    if fsub ~= "xs" and draw.measure(fsub, s.line) > colW - 10 then t.lineFont = "xs" end
+    t.line = draw.fit(s.line, colW - 10, t.lineFont)
     -- the third line (count and dates, or the note) on every size: in a screen with the
     -- title bar the slot is under 400 px, and without it two setups of one plane look
     -- the same (QA sim, X20RS 26.2.1)
@@ -375,7 +378,7 @@ function C.paint(widget, w, h, p)
       pcall(lcd.drawFilledTriangle, ax + 26, ay, ax + 34, ay + 5, ax + 26, ay + 10)
     end
     draw.text(x, full and 8 or 4, t.name, p.text, t.nameFont)
-    draw.text(x, full and 36 or 24, t.line, p.sub, fsub)
+    draw.text(x, full and 36 or 24, t.line, p.sub, t.lineFont or fsub)
     if t.when then draw.text(x, full and 54 or 40, t.when, p.sub, "xs") end
   end
   head(P.L, c1, false)

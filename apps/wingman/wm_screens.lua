@@ -11,7 +11,6 @@ return function(M)
 local core, draw, wm, H = M.core, M.draw, M.wm, M.wmh
 local scr = {}
 
-local BACK = { x = 18, y = 250, w = 120, h = 28 }
 local NEXT_BTN = { x = 532, y = 254, w = 120, h = 28 }
 local DBACK = { x = 664, y = 254, w = 104, h = 28 }
 
@@ -300,7 +299,7 @@ local function reportLayout(rep, w, h)
   if L.band then
     -- the band: Flight / number | result | landed + duration | limits | count tile
     local _, xsH = draw.measure("xs", "0")
-    local numW, numH = draw.measure("xxl", tostring(rep.number or ""))
+    local numW, numH = draw.measure("xxl", tostring(rep.number or "--"))
     L.bandH = math.max(8 + xsH + 4 + numH + 14, 8 + BAND_TILE_H + 12)
     L.tableX = 14
     L.numY = 8 + xsH + 4
@@ -312,6 +311,7 @@ local function reportLayout(rep, w, h)
     local x = L.resX + 17 + draw.measure("b", rep.result or "") + 24
     L.tile = { x = w - 12 - BAND_TILE_W, y = 8, w = BAND_TILE_W, h = BAND_TILE_H }
     local l1, l2 = whenLines(rep, os.time())
+    if rep.empty then l1, l2 = rep.landed, rep.learning end
     local lim = string.format("%d%s limit", math.floor((rep.tempLimit or 0) + 0.5), rep.tempC and "°C" or "°F")
       .. ((rep.limitTemp or rep.limitVolt) and " reached" or "")
     for _, f in ipairs({ "std", "s" }) do
@@ -359,8 +359,8 @@ local function focusFrame(b, p, on)
   end
 end
 
--- Today and Lifetime, with the counter's status (counting, logged, a warning) or
--- "Flight count >" on the last line. Enter or a tap opens the counter page.
+-- The mini counter (W-13): Today and Lifetime, with the counter's own status on the
+-- last line in its short form (3.1.0: "Flight count >"). It opens nothing.
 -- wide: the band's tile, the two counts side by side.
 local function countTile(b, p, selected, lite, wide)
   focusFrame(b, p, selected)
@@ -388,26 +388,26 @@ local function countTile(b, p, selected, lite, wide)
     local ok, k, t, e = pcall(sc.status, v, core.counter(), core.cfg())
     if ok then kind, text, extra = k, t, e end
   end
-  local line, col = "Flight count >", p.sub
+  local line = (type(extra) == "string" and extra) or text or ""
+  local col = p.sub
   if kind == "counting" then line, col = text, p.warn
-  elseif kind == "just" then line, col = text, p.acc
-  elseif kind == "bad" or kind == "warn" then line, col = type(extra) == "string" and extra or text, kind == "bad" and p.bad or p.warn
+  elseif kind == "just" then col = p.acc
+  elseif kind == "bad" then col = p.bad
+  elseif kind == "warn" then col = p.warn
   elseif kind == "note" then line, col = text, p.text end
   draw.text(x, b.y + b.h - 22, line, col, "xs", b.w - 24)
 end
 
 local function paintReport(widget, w, h, p)
   local rep = wm.report()
-  if not rep or not widget.homeReport then
-    -- no Wingman flight (reached from a pop-up or an old view): say so, with a way back
-    draw.text(18, 10, (rep == nil and wm.reportState() == "loading") and "Loading..." or "No Wingman flight on this model yet", p.sub, "s")
-    if not widget.homeReport then button(BACK, "Back", p, true) end
+  if not rep then
+    draw.text(18, 10, "Loading...", p.sub, "s")    -- the history is still loading (a fraction of a second)
     widget.rows, widget.repL = {}, nil
     return
   end
-  widget.rows = rep.rows
+  widget.rows, widget.repEmpty = rep.rows, rep.empty == true
   local n = #rep.rows
-  if not widget.sel or widget.sel < 1 or widget.sel > n + 1 then widget.sel = 1 end
+  if not widget.sel or widget.sel < 1 or widget.sel > n then widget.sel = 1 end
   local L = reportLayout(rep, w, h)
   widget.repL = L
   local lite = widget.lite == true
@@ -419,12 +419,13 @@ local function paintReport(widget, w, h, p)
     if sel == i then draw.round(L.tableX - 6, y - 3, w - L.tableX - 2, L.rowH - 1, 4, p.tile) end
     square(L.colStatus, y + L.sqOff, colour(p, r.colour))
   end
-  countTile(L.tile, p, sel == n + 1, lite, L.band)
+  countTile(L.tile, p, false, lite, L.band)
   if L.band then draw.rect(12, L.bandH - 4, w - 24, 1, p.grid)
   else draw.rect(L.tableX - 12, 8, 1, h - 16, p.grid) end
   if lite then return end
   local sq = resultSquare(rep, p)
-  local l1, l2 = whenLines(rep, os.time())
+  local l1, l2
+  if rep.empty then l1, l2 = rep.landed, rep.learning else l1, l2 = whenLines(rep, os.time()) end
   local deg = rep.tempC and "°C" or "°F"
   local tl = string.format("%d%s", math.floor(rep.tempLimit + 0.5), deg) .. (rep.limitTemp and " reached" or "")
   local vl = string.format("%.1f V", rep.voltLimit) .. (rep.limitVolt and " reached" or "")
@@ -449,6 +450,12 @@ local function paintReport(widget, w, h, p)
     draw.text(PANEL_X, 170, vl, rep.limitVolt and p.bad or p.text, "s", PANEL_W)
   end
   -- table
+  if n == 0 then
+    -- no sensors chosen (W-22): the counter keeps counting; say where to pick them
+    draw.text(L.tableX, L.top + 6, "No sensors chosen", p.text, L.band and "l" or "std")
+    draw.text(L.tableX, L.top + (L.band and 44 or 36), "Pick them in the widget's settings", p.sub, L.band and "std" or "s", w - L.tableX - 12)
+    return
+  end
   draw.text(L.colLabel, L.headY, "Metric", p.sub, L.headFont)
   draw.text(L.colValue, L.headY, "This flight", p.sub, L.headFont)
   draw.text(L.colUsual, L.headY, "Usual", p.sub, L.headFont)
@@ -670,21 +677,123 @@ function scr.preparePlot(d)
 end
 wm.preparePlot = scr.preparePlot
 
+-- ---------------------------------------------------------------- smaller slots (W-21)
+
+-- The flagged rows of a report, red first (built once per report, never per paint).
+local flaggedFor, flaggedList = nil, nil
+local function flaggedRows(rep)
+  if flaggedFor == rep then return flaggedList end
+  local reds, yellows = {}, {}
+  for _, r in ipairs(rep.rows) do
+    if r.colour == "red" then reds[#reds + 1] = r elseif r.colour == "yellow" then yellows[#yellows + 1] = r end
+  end
+  for _, r in ipairs(yellows) do reds[#reds + 1] = r end
+  flaggedFor, flaggedList = rep, reds
+  return reds
+end
+
+local function statusColour(kind, p)
+  if kind == "counting" or kind == "warn" then return p.warn end
+  if kind == "just" then return p.acc end
+  if kind == "bad" then return p.bad end
+  return p.sub
+end
+
+-- Today | Lifetime side by side: the mini counter of the smaller slots.
+local function miniCounts(x, y, w, v, f, p)
+  local half = math.floor(w / 2)
+  local sc = scr.screen
+  draw.label(x, y, "Today", p)
+  draw.label(x + half, y, "Lifetime", p)
+  draw.number(x, y + 16, v.ready and v.today or nil, { f, "b" }, half - 8, sc and sc.todayColor(v, p) or p.text)
+  draw.number(x + half, y + 16, v.ready and v.lifetime or nil, { f, "b" }, w - half, p.text)
+end
+
+local function counterStatus(v)
+  local sc = scr.screen
+  if not sc then return nil end
+  local ok, kind, text, extra = pcall(sc.status, v, core.counter(), core.cfg())
+  if not ok then return nil end
+  return kind, (type(extra) == "string" and extra) or text or "", extra
+end
+
+-- 784x132 and 388x132: the latest flight's result first, then the mini counter (3.1.0
+-- showed only the counter here); smaller cells: Today and Lifetime only.
+function scr.paintSmall(widget, w, h)
+  draw.begin()
+  local p = draw.palette()
+  draw.rect(0, 0, w, h, p.bg)
+  local now = os.time()
+  local v = core.cachedView(now)
+  local kind, line, extra = counterStatus(v)
+  local layoutName = scr.screen and scr.screen.layout(w, h) or "small"
+  local rep = wm.report()
+  if layoutName == "wide" or layoutName == "half" then
+    local number = rep and rep.number
+    local result = rep and rep.result or "Loading..."
+    local sq = rep and resultSquare(rep, p) or nil
+    local l1, l2 = "", ""
+    if rep and rep.empty then l1, l2 = rep.landed, rep.learning elseif rep then l1, l2 = whenLines(rep, now) end
+    local fl = rep and flaggedRows(rep) or {}
+    if layoutName == "wide" then
+      draw.round(8, 8, 300, h - 16, 8, p.tile)
+      draw.text(20, 16, "Flight " .. (number and tostring(number) or "--"), p.sub, "xs")
+      if sq then square(20, 46, sq) draw.text(37, 40, result, p.text, "b", 260)
+      else draw.text(20, 40, result, p.sub, "b", 276) end
+      draw.text(20, 76, l1, p.text, "s", 276)
+      draw.text(20, 96, l2, p.sub, "s", 276)
+      local x, y = 324, 12
+      if #fl == 0 and rep then
+        local msg = (rep.empty and "Readings show after a flight") or (#rep.rows == 0 and "No sensors chosen")
+          or "All clear"                                -- copy H35
+        draw.text(x, y + 4, msg, p.sub, "s", w - 184 - x - 8)
+      end
+      for i = 1, math.min(3, #fl) do
+        local r, yy = fl[i], y + (i - 1) * 36
+        square(x, yy + 7, colour(p, r.colour))
+        draw.text(x + 17, yy, shortLabel(r.label), p.text, "sb", 150)
+        draw.text(x + 172, yy, shortWord(r.word), p.text, "sb", 100)
+        draw.text(x + 17, yy + 18, r.value .. ", usual " .. wm.fmtRange(r.key, r.range, " to "), p.sub, "xs", 250)   -- copy H36
+      end
+      draw.rect(w - 184, 10, 1, h - 20, p.grid)
+      miniCounts(w - 170, 12, 160, v, "lb", p)
+      if line then draw.text(w - 170, h - 30, line, statusColour(kind, p), "xs", 160) end
+      if kind == "counting" then draw.bar(w - 170, h - 10, 160, 4, extra, p.warn, p.tile) end
+    else
+      draw.text(10, 4, "Flight " .. (number and tostring(number) or "--"), p.sub, "xs")
+      if sq then square(10, 30, sq) draw.text(27, 24, result, p.text, "b", 200)
+      else draw.text(10, 24, result, p.sub, "b", 210) end
+      if fl[1] then draw.text(10, 56, shortLabel(fl[1].label) .. ": " .. shortWord(fl[1].word), p.text, "s", 220)
+      else draw.text(10, 56, l1, p.sub, "s", 220) end
+      draw.rect(238, 8, 1, h - 16, p.grid)
+      miniCounts(250, 6, w - 258, v, "lb", p)
+      if line then draw.text(10, h - 26, line, statusColour(kind, p), "s", w - 20) end
+      if kind == "counting" then draw.bar(6, h - 6, w - 12, 4, extra, p.warn, p.tile) end
+    end
+  else
+    miniCounts(10, 8, w - 20, v, "xl", p)
+    if kind == "counting" then draw.bar(6, h - 6, w - 12, 4, extra, p.warn, p.tile) end
+  end
+  if core.cfg().border then
+    lcd.color(p.grid)
+    lcd.drawRectangle(0, 0, w, h)
+  end
+end
+
 -- ---------------------------------------------------------------- entry
 
 function scr.view(widget)
-  if widget.full == false then widget.homeReport = false return "home" end   -- smaller slots never leave the counter
+  if widget.full == false then widget.homeReport = false return "home" end   -- smaller slots: scr.paintSmall
   if wm.liveOn() then
     if not widget.liveDismissed then return "live" end
   else
     widget.liveDismissed = false
   end
   local v = widget.view or "home"
-  local on = wm.cfg().on
-  if v == "counts" and not on then v = "home" end
-  -- Wingman on with a flight to show (or the history still loading): the Report is home
-  widget.homeReport = on and wm.reportState() ~= "none" or false
-  if v == "home" and widget.homeReport then return "report" end
+  -- 4.0: the Report is always home (W-10), before the first flight too; the counter
+  -- page it used to open is gone (W-13: the mini counter opens nothing)
+  widget.homeReport = true
+  if v == "home" or v == "counts" then return "report" end
   return v
 end
 
@@ -744,40 +853,25 @@ function scr.event(widget, category, value, x, y)
   if view == "report" then
     local n = widget.rows and #widget.rows or 0
     local L = widget.repL
-    if not widget.homeReport or not L then
-      -- the empty Report: Back, Return, Enter or a tap on Back go home
-      if back or enter or (isTouch and x and y and inside(BACK, x, y)) then widget.view = "home" return true end
-      return isTouch
-    end
+    if not L then return isTouch end              -- still loading
     -- the Report is the home page: Return is Ethos's (it leaves the widget)
     if back then widget.view, widget.sel = "home", 1 return false end
-    if right then widget.sel = (widget.sel or 1) % (n + 1) + 1 return true end
-    if left then widget.sel = ((widget.sel or 1) - 2) % (n + 1) + 1 return true end
+    -- the wheel moves through the rows only and wraps (W-13: the mini counter is not a stop);
+    -- before the first flight there is nothing behind a row to open
+    if n == 0 then return right or left or enter or isTouch end
+    if not widget.sel or widget.sel > n then widget.sel = 1 end
+    if right then widget.sel = (widget.sel or 1) % n + 1 return true end
+    if left then widget.sel = ((widget.sel or 1) - 2) % n + 1 return true end
     if enter then
-      if (widget.sel or 1) > n then widget.view = "counts" else openDetail(widget, widget.rows[widget.sel].key) end
+      if not widget.repEmpty then openDetail(widget, widget.rows[widget.sel or 1].key) end
       return true
     end
     if isTouch and x and y then
-      local t = L.tile
-      if x >= t.x - 4 and x < t.x + t.w + 4 and y >= t.y - 4 and y < t.y + t.h + 4 then
-        widget.sel, widget.view = n + 1, "counts"
-        return true
-      end
+      if widget.repEmpty then return true end
       for i = 1, n do
         local ry = L.rows[i].y - 3
         if x >= L.tableX - 8 and y >= ry and y < ry + L.rowH then widget.sel = i openDetail(widget, widget.rows[i].key) return true end
       end
-      return true
-    end
-    return false
-  end
-  if view == "counts" then
-    -- the counter page reached from the Report's count tile; its Flight report button,
-    -- Return or Enter go back
-    if back or enter then widget.view = "home" return true end
-    if isTouch then
-      local b = widget.reportBtn
-      if b and x and y and x >= b.x - 4 and x < b.x + b.w + 4 and y >= b.y - 4 and y < b.y + b.h + 4 then widget.view = "home" end
       return true
     end
     return false

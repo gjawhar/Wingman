@@ -32,30 +32,18 @@ local function sensorRow(widget, c, key)
   widget.liveFields[key] = form.addStaticText(line("    now"), nil, text)
 end
 
--- The Wingman section (design part 2, section 13). Off by default: a pilot
--- who touches nothing has Flight Counter exactly as before.
+-- The Wingman section (design part 2, section 13).
 function set.section(widget)
   local c = wm.cfg()
   widget.liveFields = {}
   line("Wingman")
-  local ln = line("Wingman assistant")
-  form.addBooleanField(ln, nil, function() return c.on end, function(val)
-    c.on = val
-    -- the rows below exist only while the switch is on: rebuild the page at once, as
-    -- ThrowTrainer and Nice Flight do (pilot, 2026-11-23: the rows only appeared after
-    -- leaving Settings and coming back)
-    pcall(function() form.clear(); config.build(widget) end)
-  end)
-  if not c.on then
-    line("Switch it on for limits, the live screen and change tracking")
-    return
-  end
+  -- 4.0 (W-01): no "Wingman assistant" switch; plane health is always on
   -- No sensor search here: enumerating every telemetry sensor is the heaviest thing
   -- Wingman does, and Ethos caps a configure callback's instructions (an X20 Pro on
   -- Ethos 26, 2026-12-09, lost every row after the first sensor). Rows still Not set
   -- are filled by the next wakeup; the pickers and live slots follow on their own.
   wm.requestFind()
-  ln = line("Ignition switch (ends the flight)")
+  local ln = line("Ignition switch (ends the flight)")
   form.addSwitchField(ln, nil, function() return c.kill end, function(val) c.kill = val end)
   ln = line("Live screen switch")
   form.addSwitchField(ln, nil, function() return c.live end, function(val) c.live = val end)

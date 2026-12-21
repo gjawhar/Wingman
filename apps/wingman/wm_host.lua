@@ -60,7 +60,9 @@ wm.S = S
 local function defaultCfg()
   local sensors = {}
   for _, k in ipairs(wm.SENSORS) do sensors[k] = { src = nil, on = true, filled = false } end
-  return { on = false, kill = nil, live = nil, tempLimit = nil, voltLimit = 72, sensors = sensors,
+  -- 4.0 (W-01): plane health is always on; `on` stays in the table so the code that
+  -- reads it needs no second path, and is written as true so a 3.1.0 downgrade keeps it on
+  return { on = true, kill = nil, live = nil, tempLimit = nil, voltLimit = 72, sensors = sensors,
            at = nil, adoptedAt = nil }
 end
 
@@ -284,7 +286,7 @@ function wm.adoptStored()
   local at = tonumber(st) or 0
   if cur and cur.adoptedAt ~= nil and at <= cur.adoptedAt then return false end
   local c = defaultCfg()
-  c.on = storage.read("wmOn") == true
+  c.on = true                                -- always on (W-01): a stored 3.x "off" is ignored
   c.kill = storage.read("wmKill")
   c.live = storage.read("wmLive")
   local tl = tonumber(storage.read("wmTempLimit"))
@@ -1366,9 +1368,40 @@ function wm.reportState()
   return S.reportCache and "ready" or "none"
 end
 
+-- The row label for a metric, as the Report names it on this model.
+local function rowLabel(m, cyl, has)
+  local k, label = m.key, m.label
+  if cyl == 1 and k == "t1max" then label = "Cylinder max temp" end
+  if not has.vfr9 and k == "vfr24" then label = "VFR low" end
+  if not has.rssi9 and k == "rssi24" then label = "RSSI low" end
+  return label
+end
+
+local function tracked(k, has, cyl)
+  return has[H.SENSOR_OF[k]] and not (cyl == 1 and (k == "t2max" or k == "spread"))
+end
+
+-- 4.0 (W-10): the Report is home before the first flight too, with dashes in every
+-- row the model tracks (no rows at all = no sensors chosen, W-22). Words: copy H32.
+local function emptyReport()
+  local rows, has, cyl = {}, hasTable(), wm.cylinders()
+  for _, m in ipairs(H.METRICS) do
+    if tracked(m.key, has, cyl) then
+      rows[#rows + 1] = { key = m.key, label = rowLabel(m, cyl, has), value = "--", usual = "--", word = "--", colour = "grey" }
+    end
+  end
+  local bad = S.loadError ~= nil
+  return {
+    empty = true, number = nil, rows = rows, changes = {},
+    result = bad and "Can't read flight data" or "No flights yet",
+    landed = "", learning = bad and "" or ("Learning 0 of " .. H.LEARNING),
+    tempLimit = wm.tempLimit(), voltLimit = wm.voltLimit(), tempC = wm.tempIsCelsius(),
+  }
+end
+
 function wm.buildReport()
   local row = S.lastRow or H.lastFlight()
-  if not row then return nil end
+  if not row then return emptyReport() end
   local adopted = H.adoptedFor(row)
   local rows, changes = {}, {}
   local has, cyl = hasTable(), wm.cylinders()
@@ -1379,8 +1412,7 @@ function wm.buildReport()
   local v = core.view()
   for _, m in ipairs(H.METRICS) do
     local k = m.key
-    local tracked = has[H.SENSOR_OF[k]] and not (cyl == 1 and (k == "t2max" or k == "spread"))
-    if tracked then
+    if tracked(k, has, cyl) then
       local st = row.status and row.status[k] or { word = "Not compared", colour = "grey" }
       if adopted[k] then st = { word = "Adopted", colour = "grey" } end
       -- flights before 3.1 said "Not compared" for a missing run-up; it was no run-up
@@ -1390,10 +1422,7 @@ function wm.buildReport()
         st = { word = "Not enough data", colour = "grey" }
       end
       local rng = before[k]
-      local label = m.label
-      if cyl == 1 and k == "t1max" then label = "Cylinder max temp" end
-      if not has.vfr9 and k == "vfr24" then label = "VFR low" end
-      if not has.rssi9 and k == "rssi24" then label = "RSSI low" end
+      local label = rowLabel(m, cyl, has)
       rows[#rows + 1] = { key = k, label = label, value = wm.fmtValue(k, row.v[k]), usual = wm.fmtRange(k, rng),
                           word = st.word, colour = st.colour, raw = row.v[k], range = rng }
       if st.colour == "yellow" or st.colour == "red" then changes[#changes + 1] = k end

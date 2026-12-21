@@ -162,7 +162,8 @@ local function freshBoot()
     for _ = 1, 400 do
       REG.wakeup(W)
       local wmod = m.M.wm
-      if not CORE.S.job and wmod and not (wmod.S and (wmod.S.ld or wmod.S.find)) then break end
+      if not CORE.S.job and wmod and wmod.S and not (wmod.S.ld or wmod.S.find)
+         and (wmod.S.loadedKey ~= nil or wmod.S.loadError ~= nil) then break end
     end
   end
 end

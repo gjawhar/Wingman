@@ -48,11 +48,13 @@ end
 -- The one message the bottom line shows, most important first.
 -- Returns kind, text, extra (progress for "counting").
 function screen.status(v, inst, cfg)
-  if v.error then return "bad", "Can't read flight log - retrying" end
-  if not v.ready then return "sub", "Loading..." end
-  if inst.state == "noswitch" then return "warn", "No trigger switch - set one in widget settings", "No trigger switch" end
+  -- the third value, when a string, is the short form (a narrow line, Wingman's mini counter);
+  -- 4.0 short forms: copy H30 (tile only; the status line keeps the long forms)
+  if v.error then return "bad", "Can't read flight log - retrying", "Can't read log" end
+  if not v.ready then return "sub", "Loading...", "Loading..." end
+  if inst.state == "noswitch" then return "warn", "No trigger switch - set one in widget settings", "No trigger" end
   if inst.state == "counting" then return "counting", "Counting " .. (inst.left or 0) .. " s", inst.progress end
-  if v.just then return "just", "Flight " .. v.just .. " logged" end
+  if v.just then return "just", "Flight " .. v.just .. " logged", "Flight logged" end
   if v.note then return "note", v.note end
   if v.pending and v.pending > 0 then
     return "warn", v.pending .. (v.pending == 1 and " flight" or " flights") .. " not saved yet - retrying"
@@ -62,9 +64,9 @@ function screen.status(v, inst, cfg)
     local okw, kind, text, short = pcall(hk.status)
     if okw and kind then return kind, text, short end
   end
-  if inst.state == "counted" then return "sub", "Counted - power-cycle to count again", "Counted this power-up" end
+  if inst.state == "counted" then return "sub", "Counted - power-cycle to count again", "Counted" end
   local sw = switchName(cfg) or "?"
-  return "idle", "Trigger " .. sw .. " - " .. (cfg.delay or 0) .. " s delay"
+  return "idle", "Trigger " .. sw .. " - " .. (cfg.delay or 0) .. " s delay", "Trigger " .. sw
 end
 
 -- kind/text/extra come from one screen.status call per paint (the caller's)

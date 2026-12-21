@@ -289,6 +289,23 @@ local n0 = formLines
 -- flip the Wingman switch ON the form: the section must appear at once, without leaving
 -- Settings (the X20RS, 2026-11-23), with sensors pre-filled by name
 local sw = formField("Wingman assistant", "bool")
+if DIST_MODE then
+  -- 4.0 (W-01): always on. No switch; the Wingman rows are on the page from the start,
+  -- and the boot has already searched the sensors. Rebuilding the page searches none.
+  check("4.0: no Wingman switch, the Wingman rows are there at once",
+    sw == nil and formField("Ignition switch (ends the flight)", "switch") ~= nil, formLines)
+  EMPTY_DASH = true
+  ENUM_CALLS = 0
+  local nOn = 0
+  debug.sethook(function() nOn = nOn + 1 end, "", 1)
+  form.clear(); registered.configure(widget)
+  debug.sethook()
+  check("every metric row is on the page", formField("RSSI 900M", "sensor") ~= nil and formField("Cylinder 1 temp", "sensor") ~= nil)
+  check("building the page searches no sensors (X20 Pro, Ethos 26, 2026-12-09)", (ENUM_CALLS or 0) == 0, ENUM_CALLS)
+  check("the settings page builds under 6k instructions (" .. nOn .. ")", nOn < 6000, nOn)
+  step(0.05, 1); settle()            -- the page asked; the next wakeups search
+  check("sensor search stops a dozen past the last real sensor, '---' slots included", (ENUM_CALLS or 0) <= #ENUM + 12, ENUM_CALLS)
+else
 check("the form has the Wingman switch", sw ~= nil and sw.get() == false)
 EMPTY_DASH = true                    -- empty sensor slots come back as "---" Sources
 local nOn = 0
@@ -303,6 +320,7 @@ check("building the page searches no sensors (X20 Pro, Ethos 26, 2026-12-09)", (
 check("turning Wingman on rebuilds the page under 6k instructions (" .. nOn .. ")", nOn < 6000, nOn)
 step(0.05, 1); settle()              -- the next wakeups fill the rows still Not set
 check("sensor search stops a dozen past the last real sensor, '---' slots included", (ENUM_CALLS or 0) <= #ENUM + 12, ENUM_CALLS)
+end
 EMPTY_DASH = nil
 check("the Wingman switch is on after the rebuild", wm.cfg().on == true)
 check("sensors pre-filled from names", wm.cfg().sensors.rpm.src ~= nil and wm.cfg().sensors.t2.src ~= nil)
@@ -369,7 +387,11 @@ do
   step(0.05, 5); settle()       -- a quarter second: sampling runs every wm.SAMPLE_SEC (0.2 s), not every tick
   check("sensors are pre-filled again after the reboot", wm.cfg().sensors.rpm.src ~= nil and wm.cfg().sensors.t2.src ~= nil)
   local rep0 = wm.report()
-  check("no report before any flight", rep0 == nil)
+  if DIST_MODE then
+    check("4.0: before any flight the Report says No flights yet (W-10)", rep0 ~= nil and rep0.empty and rep0.result == "No flights yet", rep0 and rep0.result)
+  else
+    check("no report before any flight", rep0 == nil)
+  end
 end
 
 -- status line asks for the ignition switch
@@ -459,6 +481,20 @@ do
   check("the Report draws the count tile", sawToday)
   check("the Report has no hint line", not sawHint)
 end
+if DIST_MODE then
+  -- 4.0 (W-13): the mini counter opens nothing; the wheel moves through the rows only and wraps
+  local n = #widget.rows
+  widget.sel = n
+  registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
+  check("4.0: the wheel wraps from the last row to the first", widget.sel == 1, widget.sel)
+  local t = widget.repL and widget.repL.tile
+  registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, t.y + 20)
+  check("4.0: a tap on the mini counter opens nothing", wms.view(widget) == "report", wms.view(widget))
+  local sawOld = false
+  for _, tx in ipairs(drawn) do if tx:find("Flight count", 1, true) then sawOld = true end end
+  check("4.0: the mini counter's last line is the counter's status, not Flight count >", not sawOld)
+  paint()
+else
 -- the count tile: wheel past the last row, Enter opens the counter page, Return comes back
 widget.sel = #widget.rows + 1
 check("Enter on the count tile opens the counter page", registered.event(widget, EVT_KEY, KEY_ENTER_BREAK, 0, 0) and wms.view(widget) == "counts", wms.view(widget))
@@ -483,6 +519,7 @@ do
   check("tap on the Flight report button goes back to the Report",
     b and registered.event(widget, EVT_TOUCH, TOUCH_END, b.x + 5, b.y + 5) and wms.view(widget) == "report", wms.view(widget))
 end
+end
 -- 3.1: Ethos's full-screen layout (800 x 480): the band arrangement, the table full width
 do
   WIN_W, WIN_H = 800, 480
@@ -497,10 +534,15 @@ do
   check("full-screen Report paint under 12k instructions", lastPaint < 12000, lastPaint)
   print("     full-screen Report paint: " .. lastPaint .. " VM instr")
   local t = L and L.tile
-  check("full screen: tap on the count tile opens the counter page",
-    t and registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, t.y + 20) and wms.view(widget) == "counts", wms.view(widget))
-  check("full screen: counter page paints without error", paint() == nil, errorsDrawn())
-  registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
+  if DIST_MODE then
+    registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, t.y + 20)
+    check("4.0 full screen: a tap on the mini counter opens nothing", wms.view(widget) == "report", wms.view(widget))
+  else
+    check("full screen: tap on the count tile opens the counter page",
+      t and registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, t.y + 20) and wms.view(widget) == "counts", wms.view(widget))
+    check("full screen: counter page paints without error", paint() == nil, errorsDrawn())
+    registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
+  end
   paint()
   local r = L and L.rows[2]
   check("full screen: tap on a row opens its detail",
@@ -754,12 +796,17 @@ check("erase reset the tracker and logged it", wm.state() == "idle" and (FS["SCR
 check("erase raised no error", errorsDrawn() == nil and paint() == nil, errorsDrawn())
 
 step(0.05, 2)
-check("report state is none after erase (not loading forever)", wm.reportState() == "none", wm.reportState())
+if DIST_MODE then
+  check("4.0: after erase the Report is ready and empty (not loading forever)", wm.reportState() == "ready" and wm.report().empty, wm.reportState())
+else
+  check("report state is none after erase (not loading forever)", wm.reportState() == "none", wm.reportState())
+end
 widget.view = "report"
 paint()
 do
   local sawNone = false
-  for _, t in ipairs(drawn) do if t:find("No Wingman flight", 1, true) then sawNone = true end end
+  local want = DIST_MODE and "No flights yet" or "No Wingman flight"
+  for _, t in ipairs(drawn) do if t:find(want, 1, true) then sawNone = true end end
   check("empty report says there is no flight", sawNone)
 end
 widget.view = "home"
@@ -824,6 +871,11 @@ do
     paint()
     check("the Report frame a second later is full", cyl2())
     widget.view = "home"
+    if DIST_MODE then
+      -- 4.0 (W-01): no assistant-off home; the slide-frame checks below run on the Report
+      clock = clock + 1
+      paint()
+    else
     -- assistant off: the bars are back
     wm.cfg().on = false
     step(0.05, 2)
@@ -831,6 +883,7 @@ do
     paint()
     check("assistant off: the bars again, no panel", has("FLIGHTS PER MONTH") and starts("LAST FLIGHT ") == nil and widget.lastFlightRect == nil)
     check("assistant off: home is the counter page", wms.view(widget) == "home", wms.view(widget))
+    end
     -- the counter page's slide-frame checks below run with the assistant off (3.1: with
     -- it on, home is the Report, checked above)
     clock = clock + 1                -- the measured paint below is a full one, not a slide frame
@@ -860,6 +913,8 @@ do
     local function has0(t) for _, d in ipairs(drawn) do if d == t then return true end end return false end
     -- a full frame shows the chart title, or the last-flight panel's title with the assistant on
     local function has(t)
+      -- 4.0: home is always the Report; its full frames carry the column heads
+      if t == "FLIGHTS PER MONTH" and DIST_MODE then return has0("Status") end
       if t == "FLIGHTS PER MONTH" then
         for _, d in ipairs(drawn) do if d == t or d:sub(1, 12) == "LAST FLIGHT " then return true end end
         return false
@@ -873,7 +928,11 @@ do
     local liteN = #drawn
     check("a paint 0.1 s after the last is a lite frame: no chart title", not has("FLIGHTS PER MONTH"))
     check("lite frame draws the four tiles only (at most 9 texts)", liteN <= 9, fullN .. " -> " .. liteN)
-    check("lite frame still shows the Today tile", has("TODAY") or has("Today"))
+    if DIST_MODE then
+      check("4.0: a Report lite frame draws shapes only", liteN <= 2, liteN)
+    else
+      check("lite frame still shows the Today tile", has("TODAY") or has("Today"))
+    end
     clock = clock + 0.1
     paint()
     check("frames keep coming lite while the slide lasts", not has("FLIGHTS PER MONTH"))
@@ -901,7 +960,11 @@ do
     step(0.05, 8)                                 -- let the follow-up full repaint be asked
     paint()
     -- the first home frame after another view is full (Live -> home, Report -> home)
-    widget.view = "report"
+    if DIST_MODE then                             -- 4.0: Report and home are one view; Detail -> home
+      widget.view, widget.detailKey = "detail", widget.rows[1].key
+    else
+      widget.view = "report"
+    end
     clock = clock + 1
     paint()
     widget.view = "home"
@@ -960,6 +1023,44 @@ do
   registered.wakeup = realWakeup
   print(string.format("     idle wakeup: %d ticks, mean %d VM instr, worst %d; invalidates in 2 s: %d",
     ticks, total // ticks, worst, invalidates - inv0))
+end
+
+-- 4.0 smaller slots (W-21): the latest flight's result and the mini counter; smaller cells
+-- Today and Lifetime only. And a model with no sensors chosen (W-22).
+if DIST_MODE then
+  for _, sz in ipairs({ { 784, 132, "wide" }, { 388, 132, "half" }, { 250, 100, "small" } }) do
+    WIN_W, WIN_H = sz[1], sz[2]
+    clock = clock + 1
+    step(0.05, 2)
+    local err = paint()
+    check("4.0 " .. sz[3] .. " slot paints without error", err == nil, err)
+    local sawToday, sawLife, sawFlight = false, false, false
+    for _, t in ipairs(drawn) do
+      if t == "TODAY" or t == "Today" then sawToday = true end
+      if t == "LIFETIME" or t == "Lifetime" then sawLife = true end
+      if t:find("^Flight ") then sawFlight = true end
+    end
+    check("4.0 " .. sz[3] .. " slot shows Today and Lifetime", sawToday and sawLife)
+    if sz[3] ~= "small" then check("4.0 " .. sz[3] .. " slot shows the latest flight first", sawFlight) end
+    check("4.0 " .. sz[3] .. " slot paint under 10k instructions", lastPaint < 10000, lastPaint)
+  end
+  WIN_W, WIN_H = nil, nil
+  local c = wm.cfg()
+  local saved = {}
+  for k, sn in pairs(c.sensors) do saved[k] = sn.src sn.src = nil sn.filled = true end
+  c.at = (c.at or 0) + 1                    -- as leaving settings does: the Report rebuilds
+  wm.S.prefillAt = os.time() + 3600         -- no search meanwhile
+  clock = clock + 1
+  step(0.05, 2)
+  widget.view = "home"
+  local err = paint()
+  local sawNone = false
+  for _, t in ipairs(drawn) do if t == "No sensors chosen" then sawNone = true end end
+  check("4.0: no sensors chosen shows the Report frame with the hint (W-22)", err == nil and sawNone, err)
+  for k, sn in pairs(c.sensors) do sn.src = saved[k] end
+  c.at = c.at + 1
+  clock = clock + 1
+  step(0.05, 2)
 end
 
 -- 4.0 (rule 4e): a counter log of 1,000 flights that the other app grew loads in slices:

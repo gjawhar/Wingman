@@ -39,7 +39,7 @@ return function(M)
       -- the last flight takes the chart's place with Wingman on (Gihad, 2026-11-28)
       panel = function(widget, x, y, w, h, p, lite)
         local c = a.cfg()
-        if c and c.on and not widget.countsPage then return as.drawLastFlight(x, y, w, h, p, lite) end
+        if c and c.on then return as.drawLastFlight(x, y, w, h, p, lite) end
         return nil
       end,
       settings = real and function(widget)
@@ -200,7 +200,7 @@ return function(M)
       or wm.S.reportCache ~= widget.lastRep or wm.S.detailCache ~= widget.lastDet or widget.detailKey ~= widget.lastDetailKey
     local half = view == "live" and math.floor(os.clock() * 2) or 0
     local homeMoving = cs == "counting" or v.just ~= nil or v.note ~= nil
-    local homeLike = view == "home" or view == "counts" or (view == "report" and widget.homeReport == true)
+    local homeLike = view == "home" or (view == "report" and widget.homeReport == true)
     local periodic = (view == "live" and (now ~= widget.lastInvalidate or half ~= widget.lastHalf))
       or (homeLike and homeMoving and now ~= widget.lastInvalidate)
     if changed or periodic then
@@ -279,7 +279,7 @@ return function(M)
     widget.wantPaint = nil
     -- the page that shows when the model screen slides in: the counter, the counts page, or
     -- the Report when it is Wingman's home (3.1)
-    local homeLike = view == "home" or view == "counts" or (view == "report" and widget.homeReport == true)
+    local homeLike = view == "home" or (view == "report" and widget.homeReport == true)
     widget.lite = not asked and homeLike and widget.full and widget.lastPaintView == view
       and widget.lastPaintAt ~= nil and t0 >= widget.lastPaintAt and t0 - widget.lastPaintAt < LITE_GAP
       and (widget.liteRun or 0) < LITE_RUN
@@ -297,11 +297,12 @@ return function(M)
     if not widget.lite then widget.liteAsked, widget.liteAskedAt = nil, nil end
     wm.S.inPaint = true              -- nothing heavy is built while this is set
     local ok, err
-    widget.countsPage = view == "counts"     -- the counter page reached from the Report: bars, no panel
-    if view ~= "home" and view ~= "counts" and widget.full then
+    if widget.full then
       ok, err = pcall(wms.paint, widget, w, h, view)
+    elseif wms.paintSmall then
+      ok, err = pcall(wms.paintSmall, widget, w, h)     -- 4.0: result + mini counter (W-21)
     else
-      ok, err = pcall(screen.paint, w, h, core.counter(), core.cfg(), nil, widget)
+      ok, err = pcall(screen.paint, w, h, core.counter(), core.cfg(), nil, widget)   -- the stand-in assistant
     end
     wm.S.inPaint = false
     pcall(wm.painted)

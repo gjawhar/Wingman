@@ -54,6 +54,8 @@ jobs:
         run: python3 tools/build.py wingman
       - name: Contract test, Wingman beside Flight Count 4.0.0 as released (FLIGHTCOUNTDATA_SPEC.md)
         run: python3 qa/contract/run.py
+      - name: Spec 1.1 kit checks C13-C15 (setups; 3.1.0 and Flight Count 4.0.0 on 1.1 data)
+        run: python3 qa/datasets/gen.py && python3 qa/contract/spec11.py
       - name: Self-tests (every planted bug must turn its check red)
         run: python3 qa/selftest.py
       - name: Keep the renders

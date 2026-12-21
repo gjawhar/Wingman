@@ -69,6 +69,48 @@ function set.section(widget)
     end
   end
   line("Changing a sensor restarts that metric's history")
+  pcall(set.plane, widget)
+end
+
+-- Plane setup (W-20, spec 1.1) and the Compare button (W-24). The rows edit a copy;
+-- leaving settings records a new setup when anything changed (wm.setupCommit).
+local OTHER = #wm.ENGINES + 1
+function set.plane(widget)
+  local e = wm.setupEdit()
+  line("Plane")                                             -- copy E10
+  local choices = { { "Not set", 0 } }
+  for i, n in ipairs(wm.ENGINES) do choices[#choices + 1] = { n, i } end
+  choices[#choices + 1] = { "Other", OTHER }
+  local nameField = nil
+  local function engIndex()
+    if e.engine == "Other" then return OTHER end
+    for i, n in ipairs(wm.ENGINES) do if n == e.engine then return i end end
+    return 0
+  end
+  form.addChoiceField(line("Engine"), nil, choices, engIndex, function(v)   -- copy E11
+    if v == OTHER then e.engine = "Other" elseif v == 0 then e.engine = "" else e.engine = wm.ENGINES[v] end
+    if nameField then pcall(function() nameField:enable(e.engine == "Other") end) end
+  end)
+  nameField = form.addTextField(line("Engine name"), nil, function() return e.other end,
+    function(v) e.other = v end)
+  pcall(function() nameField:enable(e.engine == "Other") end)
+  local f = form.addNumberField(line("Propeller diameter"), nil, 0, 500, function() return e.dia end,
+    function(v) e.dia = v end)
+  pcall(function() f:decimals(1) end)
+  pcall(function() f:suffix(" in") end)
+  f = form.addNumberField(line("Propeller pitch"), nil, 0, 400, function() return e.pitch end,
+    function(v) e.pitch = v end)
+  pcall(function() f:decimals(1) end)
+  pcall(function() f:suffix(" in") end)
+  form.addTextField(line("Setup note (optional)"), nil, function() return e.note end, function(v) e.note = v end)
+  line("Compare")                                           -- copy E10
+  -- the button only marks the screen: it opens as a full widget screen when settings
+  -- close (probe P5a, X20RS 1.6.6); system.exit does not close settings (P5c)
+  form.addTextButton(line("Compare this plane with another"), nil, "Compare planes", function()   -- copy E12
+    widget.view = "compare"
+    widget.cmp = nil
+    return true
+  end)
 end
 
 -- Called from wakeup while the form is open: the live value next to each sensor.

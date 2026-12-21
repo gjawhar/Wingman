@@ -135,7 +135,7 @@ system = {
 }
 local formLines, formFields, formLast = 0, {}, nil
 local function field(kind)
-  local f = { kind = kind, line = formLast, value = function(self, v) self.v = v end, suffix = function() end, decimals = function() end, default = function() end, step = function() end }
+  local f = { kind = kind, line = formLast, value = function(self, v) self.v = v end, enable = function(self, b) self.enabled = b end, suffix = function() end, decimals = function() end, default = function() end, step = function() end }
   formFields[#formFields + 1] = f
   return f
 end
@@ -149,9 +149,10 @@ form = {
   addSwitchField = function() return field("switch") end,
   addSourceField = function() return field("source") end,
   addSensorField = function() return field("sensor") end,
-  addNumberField = function() return field("number") end,
+  addNumberField = function(ln, r, lo, hi, get, set) local f = field("number") f.get, f.set = get, set return f end,
+  addTextField = function(ln, r, get, set) local f = field("text") f.get, f.set = get, set return f end,
   addBooleanField = function(ln, r, get, set) local f = field("bool") f.get, f.set = get, set return f end,
-  addChoiceField = function() return field("choice") end,
+  addChoiceField = function(ln, r, ch, get, set) local f = field("choice") f.choices, f.get, f.set = ch, get, set return f end,
   addStaticText = function(ln, r, t)
     if REFUSE_STATIC_RECT and r ~= nil then error("bad argument #2 to 'addStaticText' (test)") end
     return field("static")
@@ -858,7 +859,8 @@ widget.view = "home"
 -- a history file that grew for seasons: only its tail is parsed, and it is trimmed on the card
 do
   local lines = {}
-  for i = 1, 500 do
+  local NL = DIST_MODE and 700 or 500           -- 4.0 trims at 600 lines to 300 (fsetup lines, spec 1.1)
+  for i = 1, NL do
     lines[#lines + 1] = string.format("%d,flight,1,300,220,280,60,6400,6700,0.30,96,93,62,58,,,kill,80,0,t1max:green:Normal", 1794000000 + i * 600)
   end
   FS["SCRIPTS:/FlightCountData/M1_wm.csv"] = table.concat(lines, "\n") .. "\n"
@@ -869,13 +871,14 @@ do
   -- 4.0 adds its full-throttle rule marker once to a 3.x history (one row, one line)
   local extra = DIST_MODE and 1 or 0
   check("long history: rows in memory capped", #wm.S.cfgByModel >= 0 and #require_rows() <= 80 + extra, #require_rows())
-  check("long history: file trimmed to its tail", n <= 200 + extra and n >= 150, n)
+  local keepTo = DIST_MODE and 300 or 200
+  check("long history: file trimmed to its tail", n <= keepTo + extra and n >= keepTo - 50, n)
   if DIST_MODE then
     local marks = 0
     for _ in (FS["SCRIPTS:/FlightCountData/M1_wm.csv"] or ""):gmatch(",sensor,ftRpm,") do marks = marks + 1 end
     check("4.0: the full-throttle rule marker is written once", marks == 1, marks)
   end
-  check("long history: the newest row is the one kept last", (FS["SCRIPTS:/FlightCountData/M1_wm.csv"] or ""):find(tostring(1794000000 + 500 * 600), 1, true) ~= nil)
+  check("long history: the newest row is the one kept last", (FS["SCRIPTS:/FlightCountData/M1_wm.csv"] or ""):find(tostring(1794000000 + (DIST_MODE and 700 or 500) * 600), 1, true) ~= nil)
   check("long history: trim logged", (FS["SCRIPTS:/FlightCountData/diag.csv"] or ""):find("wm_trim", 1, true) ~= nil)
 end
 
@@ -1173,6 +1176,177 @@ if DIST_MODE then
   check("4.0: an RPM sensor change restarts run-up and full-throttle RPM", has("runup") and has("ftRpm"), added)
   check("4.0: a cylinder 1 sensor change restarts its max temp and the spread", has("t1max") and has("spread"), added)
   check("4.0: no sensor-key rows (3.1.0 wrote rpm/t1, which restarted nothing)", not has("rpm") and not has("t1"), added)
+end
+if DIST_MODE then
+  local function lastField(lineText, kind)
+    local hit = nil
+    for _, f in ipairs(formFields) do if f.line == lineText and (kind == nil or f.kind == kind) then hit = f end end
+    return hit
+  end
+  -- 4.0 plane setups (W-20, spec 1.1): settings rows, the setups file, fsetup rows
+  settle()
+  local k = core.S.key
+  local SP, WP = "SCRIPTS:/FlightCountData/" .. k .. "_setups.csv", "SCRIPTS:/FlightCountData/" .. k .. "_wm.csv"
+  FS[SP] = nil
+  wm.S.setupKey = nil
+  step(0.05, 4)
+  check("setups: no file reads as no setup", wm.setup() == nil)
+  registered.configure(widget)
+  local eng, name, dia, pitch, note = lastField("Engine", "choice"), lastField("Engine name", "text"),
+    lastField("Propeller diameter", "number"), lastField("Propeller pitch", "number"), lastField("Setup note (optional)", "text")
+  check("setups: Plane rows on the settings page", eng and name and dia and pitch and note and #eng.choices == 28)
+  check("setups: Engine name is off until Other is picked", name and name.enabled == false)
+  check("setups: Compare planes button", lastField("Compare this plane with another", "button") ~= nil)
+  local gp76 = nil
+  for _, c in ipairs(eng.choices) do if c[1] == "GP-76" then gp76 = c[2] end end
+  eng.set(gp76); dia.set(240); pitch.set(100); note.set("New carb, rebuilt")
+  check("setups: nothing written while settings are open", FS[SP] == nil)
+  paint(); step(0.05, 2)
+  local body = FS[SP] or ""
+  check("setups: leaving settings writes setup 1", body:find("^%d+,setup,1,GP%-76,24,10,New carb  rebuilt\n") ~= nil, body)
+  registered.configure(widget); paint(); step(0.05, 2)
+  check("setups: leaving with nothing changed writes nothing", FS[SP] == body, FS[SP])
+  registered.configure(widget)
+  eng = lastField("Engine", "choice"); name = lastField("Engine name", "text")
+  eng.set(#eng.choices - 1)
+  check("setups: Engine name turns on with Other", name.enabled == true)
+  name.set(" gp 76 "); lastField("Propeller diameter", "number").set(245)
+  paint(); step(0.05, 2)
+  check("setups: a typed engine that matches the list is written as listed", (FS[SP] or ""):find("\n%d+,setup,2,GP%-76,24.5,10,New carb  rebuilt\n") ~= nil, FS[SP])
+  check("setups: current setup is 2", wm.setup() and wm.setup().id == 2)
+  powerCycle()
+  flight(281, 6700)
+  local last, nextl = nil, nil
+  local lines = {}
+  for line in (FS[WP] or ""):gmatch("[^\n]+") do lines[#lines + 1] = line end
+  for i = #lines, 1, -1 do if lines[i]:find(",flight,", 1, true) then last, nextl = lines[i], lines[i + 1] break end end
+  local nf = 0
+  for _ in (last .. ","):gmatch("([^,]*),") do nf = nf + 1 end
+  check("setups: the flight row keeps exactly 20 fields", nf == 20, nf)
+  local ts = last:match("^(%d+),")
+  check("setups: an fsetup row follows the flight row", nextl == ts .. ",fsetup,2", nextl)
+  local fr = wm.S.lastRow
+  check("setups: the flight row in memory knows its setup", fr and fr.setup == 2, fr and fr.setup)
+  wm.S.loadedKey = nil
+  step(0.05, 3); settle()
+  local lf = nil
+  for _, r in ipairs(wm.history and wm.history() or {}) do if r.kind == "flight" then lf = r end end
+  if not lf and app.M and app.M.wmh then for _, r in ipairs(app.M.wmh.rows()) do if r.kind == "flight" then lf = r end end end
+  check("setups: a reload joins the fsetup row onto its flight", lf and lf.setup == 2, lf and lf.setup)
+end
+if DIST_MODE then
+  -- 4.0 Compare planes (W-24): sides are setups; median of each side's last 10 flights
+  local D = "SCRIPTS:/FlightCountData/"
+  local own = core.S.key
+  local function row(ts, t1, ft) return string.format("%d,flight,1,300,%d,280,60,6400,%d,0.30,96,93,62,58,,,kill,80,0,", ts, t1, ft) end
+  local L = {}
+  for i = 1, 14 do L[#L + 1] = row(1790000000 + i * 600, 220 + i, 6900) end            -- no setup: old flights
+  for i = 1, 12 do L[#L + 1] = row(1791000000 + i * 600, 230, 6700) L[#L + 1] = (1791000000 + i * 600) .. ",fsetup,1" end
+  for i = 1, 3 do L[#L + 1] = row(1792000000 + i * 600, 240, 6650) L[#L + 1] = (1792000000 + i * 600) .. ",fsetup,2" end
+  L[#L + 1] = "1792009999,flight,0,30,250,290,40,,,0.1,,,,,,,kill,80,0,"           -- incomplete: not compared
+  L[#L + 1] = "1792009999,fsetup,2"
+  FS[D .. own .. "_wm.csv"] = table.concat(L, "\n") .. "\n"
+  FS[D .. own .. "_setups.csv"] = "1791000000,setup,1,GP-76,24,9,\n1792000000,setup,2,GP-76,24,10,New carb\n"
+  FS[D .. "M9_wm.csv"] = row(1790500000, 210, 7400) .. "\n" .. row(1790500600, 214, 7380) .. "\n"
+  local idx = core.S.index
+  idx[#idx + 1] = { key = "M9", file = "carf.bin", rxid = "", name = "CARF EXTRA 330", created = "", v1 = "" }
+  wm.S.loadedKey = nil
+  step(0.05, 3); settle(); step(0.05, 4)
+  widget.view = "compare"
+  local worst = 0
+  for _ = 1, 200 do
+    step(0.05, 1)
+    if lastWakeup > worst then worst = lastWakeup end
+    if widget.cmp and widget.cmp.built then break end
+  end
+  local st = widget.cmp
+  check("compare: built from the files in slices", st and st.built, st and st.ci)
+  check("compare: no wakeup over 10k while reading", worst < 10000, worst)
+  check("compare: left side is this plane's current setup", st and st.L.line:find("GP%-76") and st.L.line:find("24x10") and st.L.n == 3, st and st.L.line)
+  local function rowOf(lbl) for _, r in ipairs(st and st.rows or {}) do if r.label == lbl then return r end end end
+  local r1 = rowOf("Cylinder 1 max temp")
+  check("compare: right side starts at the plane's earlier setup", st and st.R and st.R.line:find("24x9") and st.R.n == 10, st and st.R and st.R.line)
+  check("compare: medians and Difference (right vs left)", r1 and r1.left == "240°" and r1.right == "230°" and r1.diff == "-10°", r1 and (r1.left .. " " .. r1.right .. " " .. r1.diff))
+  paint(); step(0.05, 1)          -- the first paint tells wakeup the size; wakeup fits the strings
+  drawn = {}
+  check("compare: paints without error", paint() == nil and errorsDrawn() == nil, errorsDrawn())
+  check("compare: paint under 8k (strings fitted in wakeup)", lastPaint < 8000, lastPaint)
+  local seen = {}
+  for _, t in ipairs(drawn) do seen[t] = true end
+  check("compare: headings", seen["Median of up to"] and seen["Difference"] and seen["right vs left"])
+  registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
+  for _ = 1, 100 do step(0.05, 1) if widget.cmp.built then break end end
+  check("compare: the wheel moves to the flights with no setup", widget.cmp.R and widget.cmp.R.line == "No setup recorded" and widget.cmp.R.n == 10, widget.cmp.R and widget.cmp.R.line)
+  local r1b = nil
+  for _, r in ipairs(widget.cmp.rows) do if r.label == "Cylinder 1 max temp" then r1b = r end end
+  check("compare: no-setup side = median of its last 10 flights", r1b and r1b.right == "230°", r1b and r1b.right)
+  registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
+  local worst2 = 0
+  for _ = 1, 100 do step(0.05, 1) if lastWakeup > worst2 then worst2 = lastWakeup end if widget.cmp.built then break end end
+  check("compare: another model (no setups file) shows its flights", widget.cmp.R and widget.cmp.R.name == "CARF EXTRA 330" and widget.cmp.R.n == 2, widget.cmp.R and widget.cmp.R.name)
+  WIN_W, WIN_H = 800, 480
+  paint(); step(0.05, 1)
+  drawn = {}
+  check("compare: full screen paints without error", paint() == nil and errorsDrawn() == nil, errorsDrawn())
+  check("compare: full-screen paint under 8k", lastPaint < 8000, lastPaint)
+  local seenF = {}
+  for _, t in ipairs(drawn) do seenF[t] = true end
+  check("compare: corner label says up to 10 flights (copy E19)", seenF["Median of up to"] and seenF["the last 10 flights"])
+  WIN_W, WIN_H = nil, nil
+  registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
+  check("compare: RTN goes back to the Report", wms.view(widget) == "report" and widget.cmp == nil, wms.view(widget))
+  table.remove(idx)
+end
+if DIST_MODE then
+  -- PM (W-20 AC, brief rev 98): erasing history keeps the setups
+  local D = "SCRIPTS:/FlightCountData/"
+  local own = core.S.key
+  local SP = D .. own .. "_setups.csv"
+  local before = FS[SP]
+  widget.pending.erase = true
+  registered.write(widget)
+  step(0.05, 2); settle()
+  check("erase keeps the setups file", FS[SP] == before and before ~= nil)
+  check("erase: the current setup stays selected", wm.setup() and wm.setup().id == 2, wm.setup() and wm.setup().id)
+  powerCycle()
+  flight(281, 6700)
+  check("erase: new flights record the current setup", (FS[D .. own .. "_wm.csv"] or ""):find("\n%d+,fsetup,2\n") ~= nil
+    or (FS[D .. own .. "_wm.csv"] or ""):find("^%d+,fsetup,2\n") ~= nil, FS[D .. own .. "_wm.csv"])
+  widget.view = "compare"
+  for _ = 1, 200 do step(0.05, 1) if widget.cmp and widget.cmp.built then break end end
+  local R = widget.cmp and widget.cmp.R
+  local dashes = true
+  for _, r in ipairs(widget.cmp and widget.cmp.rows or {}) do if r.right ~= "--" then dashes = false end end
+  check("erase: an earlier setup with no flights left shows dashes on Compare", R and R.line:find("24x9") and R.n == 0 and dashes, R and R.line)
+  registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
+  -- settings left while the widget was off screen (no paint): the flight commits the edit
+  registered.configure(widget)
+  local note = nil
+  for _, f in ipairs(formFields) do if f.line == "Setup note (optional)" and f.kind == "text" then note = f end end
+  note.set("Off screen")   -- (the last match: this opening's field)
+  powerCycle()
+  flight(281, 6700)
+  check("setup edited off screen is recorded before the next flight's row", wm.setup() and wm.setup().id == 3
+    and (FS[D .. own .. "_wm.csv"] or ""):find(",fsetup,3\n") ~= nil, wm.setup() and wm.setup().id)
+end
+if DIST_MODE then
+  -- build: a setup edit pending when the model changes goes to the OLD model, never the new
+  local D = "SCRIPTS:/FlightCountData/"
+  local own = core.S.key
+  settle()
+  local before = FS[D .. own .. "_setups.csv"]
+  registered.configure(widget)
+  local note = nil
+  for _, f in ipairs(formFields) do if f.line == "Setup note (optional)" and f.kind == "text" then note = f end end
+  note.set("Before the switch")
+  core.S.key = "M7"                       -- the model switch (no paint came: settings never closed for us)
+  step(0.05, 6)
+  local after = FS[D .. own .. "_setups.csv"] or ""
+  check("model switch: a pending setup edit lands on the old model", after ~= before and after:find(",Before the switch\n") ~= nil, after)
+  check("model switch: nothing written to the new model's setups", FS[D .. "M7_setups.csv"] == nil)
+  core.S.key = own
+  wm.S.loadTriedAt = nil
+  step(0.05, 3); settle(); step(0.05, 4)
 end
 print(string.format("\n%d checks, %d failed", checks, failures))
 if failures > 0 then error("wm_smoke: failures") end

@@ -108,6 +108,7 @@ end
 
 function H.shownLine(ts) return fmt(ts) .. ",shown" end
 function H.adoptLine(ts, metrics) return fmt(ts) .. ",adopt," .. table.concat(metrics, ";") end
+function H.fsetupLine(ts, id) return fmt(ts) .. ",fsetup," .. tostring(id) end   -- spec 1.1
 function H.sensorLine(ts, metric, name) return fmt(ts) .. ",sensor," .. metric .. "," .. tostring(name or "") end
 
 local function parseLine(line)
@@ -143,8 +144,21 @@ local function parseLine(line)
     return { kind = "adopt", ts = ts, metrics = metrics }
   elseif kind == "sensor" then
     return { kind = "sensor", ts = ts, metric = f[3], name = f[4] }
+  elseif kind == "fsetup" then                 -- spec 1.1: joined onto its flight row by ts
+    return { kind = "fsetup", ts = ts, id = tonumber(f[3] or "") }
   end
   return nil
+end
+
+-- An fsetup row sets .setup on the flight row with the same ts (the last one wins);
+-- it is not kept as a row of its own. Returns true when it was one.
+local function joinSetup(rows, r)
+  if r.kind ~= "fsetup" then return false end
+  for i = #rows, math.max(1, #rows - 6), -1 do
+    local fr = rows[i]
+    if fr.kind == "flight" and fr.ts == r.ts then fr.setup = r.id break end
+  end
+  return true
 end
 
 -- Load the whole file content (chunked reading is the host's business).
@@ -164,7 +178,8 @@ function H.loadBegin(list)
   H.reset()
   H.version = (H.version or 0) + 1
   local total = #list
-  return { list = list, i = math.max(1, total - (H.KEEP + 20) + 1), total = total, skipped = 0 }
+  -- 2 x KEEP: since spec 1.1 every flight row is followed by its fsetup line
+  return { list = list, i = math.max(1, total - (2 * H.KEEP + 20) + 1), total = total, skipped = 0 }
 end
 
 function H.loadStep(job, maxLines)
@@ -173,7 +188,9 @@ function H.loadStep(job, maxLines)
   if maxLines and job.i + maxLines - 1 < stop then stop = job.i + maxLines - 1 end
   for i = job.i, stop do
     local r = parseLine(list[i])
-    if r then rows[#rows + 1] = r else job.skipped = job.skipped + 1 end
+    if r then
+      if not joinSetup(rows, r) then rows[#rows + 1] = r end
+    else job.skipped = job.skipped + 1 end
     job.i = i + 1                    -- per line: a slice cut short resumes at the next line
   end
   return job.i > job.total
@@ -215,6 +232,7 @@ end
 
 function H.addRow(line)
   local r = parseLine(line)
+  if r and joinSetup(S.rows, r) then return nil end
   if r then S.rows[#S.rows + 1] = r; H.version = (H.version or 0) + 1 end
   return r
 end

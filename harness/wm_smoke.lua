@@ -117,7 +117,7 @@ local ENUM = { SENSORS["ENGINE RPM"], SENSORS["LEFT TEMP"], SENSORS["RIGHT TEMP"
 local spoken, tones, haptics, dialogs = {}, 0, 0, {}
 local registered = nil
 system = {
-  registerWidget = function(t) registered = t end,
+  registerWidget = function(t) wrapStorage(t) registered = t end,
   getSource = function(q)
     if type(q) == "string" then return (q == "VFR 2.4G") and deadVfr or SENSORS[q] end   -- by name: the dead duplicate wins
     if q.category == CATEGORY_TELEMETRY_SENSOR then
@@ -161,8 +161,30 @@ form = {
   getFieldSlots = function(ln, spec) return { { x = 400, y = 0, w = 70, h = 30 }, { x = 480, y = 0, w = 180, h = 30 }, { x = 670, y = 0, w = 110, h = 30 } } end,
   openDialog = function(t) dialogs[#dialogs + 1] = t return { close = function() end } end,
 }
-local STORE = {}
-storage = { read = function(k) return STORE[k] end, write = function(k, v) STORE[k] = v end }
+-- Ethos widget storage is POSITIONAL: read() returns values in the order write() stored
+-- them and ignores the key (QA sim 26.2.1, 2026-12-21: 4.0 dropped one read and every
+-- setting after it loaded into the wrong field). Each write() callback stores a fresh
+-- list; each read() callback starts reading from its top. STORE is a keyed view of the
+-- same list so checks (and tests that change one stored value) can still name keys.
+local STORE, SLOTKEYS, slotCursor, slotWriting = {}, {}, 0, false
+storage = {
+  read = function(k)
+    slotCursor = slotCursor + 1
+    local key = SLOTKEYS[slotCursor]
+    if key == nil then return nil end
+    return STORE[key]
+  end,
+  write = function(k, v)
+    if not slotWriting then SLOTKEYS, slotWriting = {}, true end
+    SLOTKEYS[#SLOTKEYS + 1] = k
+    STORE[k] = v
+  end,
+}
+function wrapStorage(t)                -- global: system.registerWidget (above) calls it
+  local rd, wr = t.read, t.write
+  if rd then t.read = function(...) slotCursor = 0 return rd(...) end end
+  if wr then t.write = function(...) slotWriting = false local r = wr(...) slotWriting = false return r end end
+end
 model = { name = function() return "SKYWING 88" end, path = function() return "skywing 88.bin" end, id = function() return { 48, 49 } end }
 
 -- ---------------------------------------------------------------- load the widget
@@ -1186,7 +1208,9 @@ if DIST_MODE then
   for _, kk in ipairs({ "wmAt", "wmSrc_t1", "wmSrc_t2", "wmSrc_rpm", "wmKill", "wmLive" }) do keep[kk] = STORE[kk] end
   STORE.wmAt, STORE.wmSrc_t1, STORE.wmSrc_t2, STORE.wmSrc_rpm = 4000000000, false, true, false
   STORE.wmKill, STORE.wmLive = true, false
-  local adopted = wm.adoptStored()
+  local w5 = registered.create()
+  registered.read(w5)
+  local adopted = wm.cfg().adoptedAt == 4000000000
   local okW, errW = pcall(function() for _ = 1, 3 do registered.wakeup(widget) end end)
   local okL, errL = pcall(wm.live)
   check("4.0: a boolean stored for the ignition or live switch reads as not set", wm.cfg().kill == nil
@@ -1211,6 +1235,49 @@ if DIST_MODE then
   for kk in pairs(wm.S.cfgByModel) do wm.S.cfgByModel[kk] = nil end
   for kk, vv in pairs(saved) do wm.S.cfgByModel[kk] = vv end
   wm.S.tempCAt = nil
+end
+if DIST_MODE then
+  -- upgrade: what 3.1.0's write() stored is read back by 4.0 field for field (positional)
+  local saved, savedCore = {}, {}
+  for kk, vv in pairs(wm.S.cfgByModel) do saved[kk] = vv end
+  for kk, vv in pairs(core.S.cfgByModel) do savedCore[kk] = vv end
+  local keepKeys, keepStore = SLOTKEYS, {}
+  for kk, vv in pairs(STORE) do keepStore[kk] = vv end
+  local trig, kill, live = SENSORS["ENGINE RPM"], SENSORS["LEFT TEMP"], SENSORS["RIGHT TEMP"]
+  local rpmS, t2S = SENSORS["ENGINE RPM"], SENSORS["RIGHT TEMP"]
+  local seq = { { "switch", trig }, { "delay", 3 }, { "onePerCycle", false }, { "border", true }, { "cfgAt", 4100000000 },
+                { "wmAt", 4100000000 }, { "wmOn", true }, { "wmKill", kill }, { "wmLive", live },
+                { "wmTempLimit", 240 }, { "wmVoltLimit", 66 } }
+  for _, key in ipairs(wm.SENSORS) do
+    seq[#seq + 1] = { "wmSrc_" .. key, (key == "rpm" and rpmS) or (key == "t2" and t2S) or nil }
+    seq[#seq + 1] = { "wmOnS_" .. key, key ~= "volt" }
+  end
+  SLOTKEYS, STORE = {}, {}
+  for i, kv in ipairs(seq) do SLOTKEYS[i] = kv[1] STORE[kv[1]] = kv[2] end
+  local w6 = registered.create()
+  registered.read(w6)
+  local c, cc = wm.cfg(), core.cfg()
+  check("upgrade: 3.1.0's stored trigger, delay, one-per-power-up and border read back", cc.switch == trig
+    and cc.delay == 3 and cc.onePerCycle == false and cc.border == true)
+  check("upgrade: 3.1.0's stored ignition and live switch read back", c.kill == kill and c.live == live)
+  check("upgrade: 3.1.0's stored limits read back", c.tempLimit == 240 and c.voltLimit == 66,
+    tostring(c.tempLimit) .. " " .. tostring(c.voltLimit))
+  check("upgrade: 3.1.0's stored sensors and on/off read back", c.sensors.rpm.src == rpmS and c.sensors.t2.src == t2S
+    and c.sensors.t1.src == nil and c.sensors.volt.on == false and c.sensors.rpm.on == true)
+  -- and 4.0's own write() reads back the same way
+  registered.write(w6)
+  local w7 = registered.create()
+  wm.S.cfgByModel, core.S.cfgByModel = {}, {}
+  registered.read(w7)
+  c = wm.cfg()
+  check("4.0 write then read: settings come back field for field", c.kill == kill and c.live == live
+    and c.tempLimit == 240 and c.voltLimit == 66 and c.sensors.rpm.src == rpmS and c.sensors.volt.on == false
+    and core.cfg().switch == trig)
+  SLOTKEYS, STORE = keepKeys, keepStore
+  for kk in pairs(wm.S.cfgByModel) do wm.S.cfgByModel[kk] = nil end
+  for kk, vv in pairs(saved) do wm.S.cfgByModel[kk] = vv end
+  for kk in pairs(core.S.cfgByModel) do core.S.cfgByModel[kk] = nil end
+  for kk, vv in pairs(savedCore) do core.S.cfgByModel[kk] = vv end
 end
 if DIST_MODE then
   local function lastField(lineText, kind)

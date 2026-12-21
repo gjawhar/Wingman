@@ -121,6 +121,14 @@ class WingmanSettings4(EthosBaseTest):
             self.reset_backlight_timer()
             self.screenshot("s4-05-compare-next%d" % n)
             self.said("compare side %d" % (n + 1), strict=True)
+        # the other way to pick the next side: a tap on the right half of the right box
+        w, h = self.display[0] or 800, self.display[1] or 480
+        for n in (1, 2, 3):
+            self.touch(w * 600 // 800, h * 110 // 480)
+            self.wait(6)
+            self.reset_backlight_timer()
+            self.screenshot("s4-06-compare-tap%d" % n)
+            self.said("compare tap %d" % n, strict=True)
 
     def report_home(self):
         """RTN: back to the Report"""

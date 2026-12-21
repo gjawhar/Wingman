@@ -377,7 +377,12 @@ prepare = function(st, w, h)
       if s.whens then
         t.when = s.whens[#s.whens]
         for _, x in ipairs(s.whens) do if draw.measure("xs", x) <= room3 then t.when = x break end end
-        t.when = draw.fit(t.when, room3, "xs")
+        if box and draw.measure("xs", t.when) > room3 then
+          -- the count is never cut: the hint gives way instead (design)
+          t.hint = draw.fit(TAP_HINT, room - draw.measure("xs", t.when) - 10, "xs")
+        else
+          t.when = draw.fit(t.when, room3, "xs")
+        end
       end
     end
     return t
@@ -422,7 +427,7 @@ function C.paint(widget, w, h, p)
       local b = headerBox(w, full)
       draw.round(b.x, b.y, b.w, b.h, 6, p.tile)
       -- the hint on line 3, 8 px inside the box's right edge (copy; Gihad chose it over arrows)
-      draw.textRight(b.x + b.w - 8, full and 54 or 40, TAP_HINT, p.sub, "xs")
+      draw.textRight(b.x + b.w - 8, full and 54 or 40, t.hint or TAP_HINT, p.sub, "xs")
     end
     draw.text(x, full and 8 or 4, t.name, p.text, t.nameFont)
     draw.text(x, full and 36 or 24, t.line, p.sub, t.lineFont or fsub)

@@ -241,13 +241,13 @@ local function build(st)
   local own = st.own
   local L = side(own, st.leftId or st.ownId)
   if st.standIn and L.whens then
-    -- copy draft: the stand-in says these are the flights before the current setup
+    -- copy E20: the stand-in says these are the flights before the current setup
     for i, x in ipairs(L.whens) do L.whens[i] = "Earlier: " .. x end
   elseif L.n == 0 then
-    L.whens = { "No flights yet" }                         -- copy draft: why the column is empty
+    L.whens = { "No flights yet" }                         -- copy E21: why the column is empty
   end
   local R = st.cands[st.ci] and side(st.cands[st.ci].key, st.cands[st.ci].id) or nil
-  if R and R.n == 0 then R.whens = { "No flights yet" } end    -- copy draft: why the column is empty
+  if R and R.n == 0 then R.whens = { "No flights yet" } end    -- copy E21: why the column is empty
   local rows = {}
   for i, k in ipairs(KEYS) do
     local a, b = L.med[k], R and R.med[k]

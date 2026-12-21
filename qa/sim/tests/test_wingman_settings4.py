@@ -107,7 +107,7 @@ class WingmanSettings4(EthosBaseTest):
         for i in range(4):
             texts = self.said("after settings %d" % i)
             low = " ".join(texts).lower()
-            if not any(m in low for m in ("configure screens", "widget", "screen 1", "layout")):
+            if not any(m in low for m in ("configure screens", "layout")):
                 break
             self.press("RTN")
             self.wait(1.5)

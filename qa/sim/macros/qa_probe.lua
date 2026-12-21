@@ -24,11 +24,17 @@ end)
 -- The real 3.1.0 counter core on real firmware storage: finds or creates
 -- FlightCountData, binds the loaded model, reads its log in 2 KB chunks.
 try("core", function()
-  local chunk, err = loadfile("/scripts/Wingman/core.lua")
-  if not chunk then error("loadfile: " .. tostring(err)) end
-  local core = chunk()
+  local core
+  local chunk, err = loadfile("/scripts/Wingman/core.lua")      -- 3.1.0 layout
+  if chunk then core = chunk()
+  else                                                          -- 4.x template layout
+    chunk, err = loadfile("/scripts/Wingman/cnt_core.lua")
+    if not chunk then error("loadfile: " .. tostring(err)) end
+    local M = { app = { id = "wingman", name = "Wingman", version = "4.x" } }
+    chunk()(M); core = M.core; core.APP = "wingman"
+  end
   core.init()
-  for _ = 1, 3 do core.service() end
+  for _ = 1, 400 do core.service(); if not core.ready or core.ready() then break end end
   local v = core.view(os.time())
   return string.format("app=%s v=%s key=%s ready=%s lifetime=%s error=%s dir=%s", tostring(core.APP),
     tostring(core.VERSION), tostring(core.S.key), tostring(v.ready), tostring(v.lifetime), tostring(v.error), tostring(core.S.dir))

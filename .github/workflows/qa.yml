@@ -96,7 +96,8 @@ jobs:
           TZ: UTC
         run: |
           python3 qa/datasets/gen.py
-          qa/sim/run_sim.sh ../ethos-tools ${{ matrix.radio }} Wingman qa/datasets/out/shaped_like_gihad
+          pip install -q -r tools/requirements.txt && python3 tools/build.py wingman
+          qa/sim/run_sim.sh ../ethos-tools ${{ matrix.radio }} dist/Wingman qa/datasets/out/shaped_like_gihad
       - name: Screenshots as notes, 1 (the cloud QA session can't download artifacts)
         if: always() && matrix.radio == 'X20RS'
         run: |

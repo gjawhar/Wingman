@@ -100,7 +100,11 @@ class WingmanSettings4(EthosBaseTest):
         """Compare planes -> back to the home screen: the Compare screen, then two more sides"""
         self.touch_text("Compare planes")
         self.wait(1.5)
-        self.back()
+        self.back()                       # out of the widget form: "Configure screens"
+        self.wait(1.5)
+        texts = self.said("after settings")
+        if any("configure screens" in t.lower() for t in texts):
+            self.go_home()                # settings were opened from the screens tab
         self.wait(5)                      # the files are read in slices across wakeups
         self.reset_backlight_timer()
         self.screenshot("s4-04-compare")

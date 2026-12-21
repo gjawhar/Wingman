@@ -353,13 +353,14 @@ return function(M)
   -- also flushes any Wingman rows that could not be written yet.
   function W.read(widget)
     loadAssistant()
-    pcall(core.adoptCfg, {
-      switch = storage.read("switch"),
-      delay = storage.read("delay"),
-      onePerCycle = storage.read("onePerCycle"),
-      border = storage.read("border"),
-      at = storage.read("cfgAt"),
-    })
+    -- storage.read is positional (BEST_PRACTICES 2): one statement per read, in exactly
+    -- W.write's order, never inside a table constructor (its order is not guaranteed)
+    local sw = storage.read("switch")
+    local delay = storage.read("delay")
+    local one = storage.read("onePerCycle")
+    local border = storage.read("border")
+    local at = storage.read("cfgAt")
+    pcall(core.adoptCfg, { switch = sw, delay = delay, onePerCycle = one, border = border, at = at })
     pcall(wm.adoptStored)
   end
 

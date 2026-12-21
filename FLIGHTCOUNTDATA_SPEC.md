@@ -186,7 +186,8 @@ Rules:
 - The compatibility kit adds: C13 a setups file and `fsetup` rows written by Wingman pass
   the validator, and every `flight` row has exactly 20 fields; C14 1.0 data (no file, no
   `fsetup` rows) reads as "No setup recorded"; C15 Flight Count 4.0.0 and Wingman 3.1.0
-  read 1.1 data with unchanged totals **and every 1.1 flight visible in 3.1.0's history**,
+  read 1.1 data with unchanged totals, and 3.1.0's history shows the newest flight and
+  about its last 50 (`fsetup` rows share its 160-line tail; 80 on 1.0 data, only a downgrade sees it),
   and a flight row a 1.0 writer appends to a 1.1 `M<n>_wm.csv` (no `fsetup` row) reads in
   1.1 as "No setup recorded".
 

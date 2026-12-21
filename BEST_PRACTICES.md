@@ -68,6 +68,15 @@ Ethos's `io` is a restricted subset, not standard Lua.
   boot [TT RX sensor], or let Ethos persist it through the widget's
   `read()/write()` with `storage.read/write` [FC2 trigger switch]. Throw
   Trainer's CHANGE/UNDO switches still have this bug open.
+- **`storage.read` is positional: read in exactly the write order.** Widget
+  storage hands values back in the order `write()` stored them and ignores the
+  key passed. Read every stored value in `write()`'s order, one statement each
+  (not inside a table constructor), and never drop, insert or reorder one; a
+  new setting goes at the end of both. Check what each value holds before using
+  it as a switch or sensor (keep it only if it is userdata). One skipped read in
+  a Wingman 4 build shifted every later setting, so booleans landed in source
+  slots and `src:state()` faulted every wakeup. [Wingman 4, 2026-12-21; approved
+  by the pilot 2026-12-21]
 - **Re-resolve any nil source every wakeup.** A boot-time lookup that fails
   once otherwise kills capture for the whole session. [TT]
 - **A pulse can be missed.** The template's `ALT_CALL` is a 100 ms pulse;

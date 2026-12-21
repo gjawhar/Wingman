@@ -807,10 +807,17 @@ end
 
 function scr.view(widget)
   if widget.full == false then widget.homeReport = false return "home" end   -- smaller slots: scr.paintSmall
+  -- The live switch (W-23, Gihad 2026-12-21): before a flight it shows the live screen;
+  -- after the flight, until the next engine start, the report table. A tap that hits no
+  -- button flips between the two, both ways (widget.liveFlip).
   if wm.liveOn() then
-    if not widget.liveDismissed then return "live" end
+    local after = wm.afterFlight()
+    if widget.liveFlipAfter ~= after then widget.liveFlip, widget.liveFlipAfter = false, after end
+    local showLive = not after
+    if widget.liveFlip then showLive = not showLive end
+    if showLive then return "live" end
   else
-    widget.liveDismissed = false
+    widget.liveFlip, widget.liveFlipAfter = false, nil
   end
   local v = widget.view or "home"
   -- 4.0: the Report is always home (W-10), before the first flight too; the counter
@@ -858,8 +865,19 @@ function scr.event(widget, category, value, x, y)
   local right = isKey and value == KEY_ROTARY_RIGHT
   local left = isKey and value == KEY_ROTARY_LEFT
   if view == "live" then
-    if enter or back or isTouch then widget.liveDismissed = true return true end
+    if enter or back or isTouch then
+      widget.liveFlip = not widget.liveFlip       -- to the report (and a tap there comes back)
+      widget.view = "home"
+      return true
+    end
     return false
+  end
+  -- with the live switch on, a tap that hits no button goes to the live screen (W-23)
+  local liveSide = wm.liveOn()
+  local function toLive()
+    widget.liveFlip = not widget.liveFlip
+    widget.view = "home"
+    return true
   end
   if view == "home" then
     if not wm.cfg().on or not wm.report() then return false end
@@ -877,11 +895,12 @@ function scr.event(widget, category, value, x, y)
     local n = widget.rows and #widget.rows or 0
     local L = widget.repL
     if not L then return isTouch end              -- still loading
+    if isTouch and liveSide then return toLive() end   -- rows don't open on a tap then (wheel + Enter do)
     -- the Report is the home page: Return is Ethos's (it leaves the widget)
     if back then widget.view, widget.sel = "home", 1 return false end
     -- the wheel moves through the rows only and wraps (W-13: the mini counter is not a stop);
     -- before the first flight there is nothing behind a row to open
-    if n == 0 then return right or left or enter or isTouch end
+    if n == 0 then return (right or left or enter or isTouch) and true or false end
     if not widget.sel or widget.sel > n then widget.sel = 1 end
     if right then widget.sel = (widget.sel or 1) % n + 1 return true end
     if left then widget.sel = ((widget.sel or 1) - 2) % n + 1 return true end
@@ -914,6 +933,7 @@ function scr.event(widget, category, value, x, y)
     if isTouch then
       if inside(DBACK, x, y) then widget.view = "report" return true end
       if inside(NEXT_BTN, x, y) then nextChange(widget) return true end
+      if liveSide then return toLive() end
       return true
     end
   end

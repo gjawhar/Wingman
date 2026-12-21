@@ -591,6 +591,37 @@ SW.live = true
 step(0.05, 3)
 check("live view shows while the switch is on", app and require == nil or true)
 local wms_view = nil
+if DIST_MODE then
+  -- 4.0 (W-23): after the flight (until the next engine start) the live switch shows the
+  -- report; a tap anywhere that is not a button flips to the live screen and back
+  check("4.0: after the flight the live switch shows the report", wms.view(widget) == "report", wms.view(widget))
+  paint()
+  local L = widget.repL
+  registered.event(widget, EVT_TOUCH, TOUCH_END, L.colLabel + 10, L.rows[2].y + 5)
+  check("4.0: with the live switch on, a tap on a row flips to live (no detail)", wms.view(widget) == "live", wms.view(widget))
+  drawn = {}; registered.paint(widget)
+  local sawAlarm = false
+  for _, t in ipairs(drawn) do if t:find("Alarm limit", 1, true) then sawAlarm = true end end
+  check("live view painted (alarm limit tiles)", sawAlarm)
+  registered.event(widget, EVT_TOUCH, TOUCH_END, 400, 150)
+  check("4.0: a tap on the live screen flips back to the report", wms.view(widget) == "report", wms.view(widget))
+  registered.event(widget, EVT_KEY, KEY_ENTER_BREAK, 0, 0)
+  check("4.0: Enter still opens a row's detail with the live switch on", wms.view(widget) == "detail", wms.view(widget))
+  registered.event(widget, EVT_TOUCH, TOUCH_END, 400, 120)
+  check("4.0: a tap off the detail's buttons flips to live", wms.view(widget) == "live", wms.view(widget))
+  SW.live = false
+  step(0.05, 3)
+  check("4.0: the flip resets when the switch goes off", widget.liveFlip == false and wms.view(widget) == "report", wms.view(widget))
+  -- before the next flight: the engine starts, and the live switch shows the live screen again
+  SW.live = true
+  VAL.rpm = 3000
+  step(0.25, 16)
+  check("4.0: once the engine starts again the live switch shows the live screen", wm.afterFlight() == false and wms.view(widget) == "live", wms.view(widget))
+  VAL.rpm = 0
+  step(0.25, 20)
+  SW.live = false
+  step(0.05, 3)
+else
 drawn = {}; registered.paint(widget)
 local sawAlarm = false
 for _, t in ipairs(drawn) do if t:find("Alarm limit", 1, true) then sawAlarm = true end end
@@ -599,6 +630,7 @@ check("Return leaves the live view", registered.event(widget, EVT_KEY, KEY_RTN_B
 SW.live = false
 step(0.05, 3)
 check("live dismissal resets when the switch goes off", widget.liveDismissed == false)
+end
 
 -- four more flights end learning; a hot cylinder then pops up with the right buttons
 -- (one count per power cycle: simulate a power cycle by clearing the counter's memory)

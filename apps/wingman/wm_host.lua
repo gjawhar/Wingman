@@ -1117,6 +1117,10 @@ function wm.wakeup(now)
   S.lastLoggedSeen = core.S.lastLoggedAt
   loadReplay()
   F.wakeup(buildInput(now))
+  -- W-23: "after the flight" lasts until the engine starts again
+  local eng = F.engineRunning() and true or false
+  if S.afterFlight and S.engPrev == false and eng then S.afterFlight = nil end
+  S.engPrev = eng
 end
 
 -- ---------------------------------------------------------------- callbacks
@@ -1130,6 +1134,7 @@ function wm.onFlightClosed(sum)
   end
   local last = core.lastFlight()
   sum.ts = math.floor((last and last.ts) or os.time())
+  S.afterFlight, S.engPrev = true, F.engineRunning()   -- W-23: the live switch shows the report now
   if S.loadedKey ~= key() then
     -- the history could not be read (card hiccup): judged now, this flight would be
     -- "Learning 1 of 5" for ever. It waits until the history is back.
@@ -1292,6 +1297,8 @@ function wm.liveOn()
 end
 
 function wm.live() return F.live() end
+-- From the flight's report until the next engine start (W-23, Gihad 2026-12-21).
+function wm.afterFlight() return S.afterFlight == true end
 function wm.rows() return H.rows() end     -- harness only
 function wm.state() return F.state() end
 

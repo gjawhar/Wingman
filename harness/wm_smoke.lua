@@ -1178,6 +1178,29 @@ if DIST_MODE then
   check("4.0: no sensor-key rows (3.1.0 wrote rpm/t1, which restarted nothing)", not has("rpm") and not has("t1"), added)
 end
 if DIST_MODE then
+  -- QA sim 2026-12-21 (26.2.1): storage.read gave a boolean for an empty sensor slot, and
+  -- the settings page faulted at src.unit before the Plane rows
+  local saved = {}
+  for kk, vv in pairs(wm.S.cfgByModel) do saved[kk] = vv end
+  local keep = {}
+  for _, kk in ipairs({ "wmAt", "wmSrc_t1", "wmSrc_t2", "wmSrc_rpm" }) do keep[kk] = STORE[kk] end
+  STORE.wmAt, STORE.wmSrc_t1, STORE.wmSrc_t2, STORE.wmSrc_rpm = 4000000000, false, true, false
+  local adopted = wm.adoptStored()
+  wm.S.tempCAt = nil
+  local okT = pcall(wm.tempIsCelsius)
+  local nBefore = #formFields
+  local okC, errC = pcall(registered.configure, widget)
+  local plane = false
+  for i = nBefore + 1, #formFields do if formFields[i].line == "Engine" then plane = true end end
+  check("4.0: a boolean stored for a sensor slot reads as Not set", adopted and wm.cfg().sensors.t1.src == nil
+    and wm.cfg().sensors.t2.src == nil and okT)
+  check("4.0: the settings page still reaches the Plane rows", okC and plane, errC)
+  for kk, vv in pairs(keep) do STORE[kk] = vv end
+  for kk in pairs(wm.S.cfgByModel) do wm.S.cfgByModel[kk] = nil end
+  for kk, vv in pairs(saved) do wm.S.cfgByModel[kk] = vv end
+  wm.S.tempCAt = nil
+end
+if DIST_MODE then
   local function lastField(lineText, kind)
     local hit = nil
     for _, f in ipairs(formFields) do if f.line == lineText and (kind == nil or f.kind == kind) then hit = f end end

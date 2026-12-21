@@ -195,7 +195,7 @@ local function side(k, id)
   else
     local eng = su.engine ~= "" and su.engine or "No engine set"    -- copy E14
     local prop = (su.dia > 0 or su.pitch > 0) and (wm.inches(su.dia) .. "x" .. wm.inches(su.pitch)) or "prop not set"
-    s.line = eng .. " \194\183 " .. prop
+    s.line = eng .. ", " .. prop
     s.note = su.note ~= "" and su.note or nil
   end
   if g and g.n > 0 then
@@ -207,10 +207,10 @@ local function side(k, id)
       if os.date("%b%Y", a) == os.date("%b%Y", b) then span = day(a) .. " to " .. (string.gsub(os.date("%d", b), "^0", ""))
       else span = day(a) .. " to " .. day(b) end
     end
-    -- the third line: with a note, "{note} · {n} flights" (no dates; the note is cut
+    -- the third line: with a note, "{note}, {n} flights" (no dates; the note is cut
     -- before the count); without, "{n} flights, {dates}", then "{n} flights" (copy + design)
     local cnt = s.n .. (s.n == 1 and " flight" or " flights")
-    if s.note then s.whenNote, s.whenTail = s.note, " \194\183 " .. cnt
+    if s.note then s.whenNote, s.whenTail = s.note, ", " .. cnt
     else s.whens = { cnt .. ", " .. span, cnt } end
   else
     s.whenNote, s.whenTail = s.note, s.note and "" or nil

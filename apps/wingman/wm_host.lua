@@ -93,13 +93,24 @@ end
 
 -- Source calls go through pcall directly: a closure per call, 22 times a second
 -- for a dozen sources, was most of the garbage this widget made.
+-- A stored or picked value counts as a source only if it is one (userdata, or a table in
+-- the harness). Ethos 26.2.1 hands back a boolean from storage.read for a slot stored
+-- empty, and src.unit on a boolean faults before any pcall can catch it (QA sim, 2026-12-21).
+local function asSrc(v)
+  local t = type(v)
+  return (t == "userdata" or t == "table") and v or nil
+end
+wm.asSrc = asSrc
+
 local function srcName(src)
+  src = asSrc(src)
   if not src then return nil end
   local ok, n = pcall(src.name, src)
   return (ok and n ~= nil) and tostring(n) or nil
 end
 
 local function srcValue(src)
+  src = asSrc(src)
   if not src then return nil end
   local ok, v = pcall(src.value, src)
   if ok and type(v) == "number" then return v end
@@ -110,7 +121,7 @@ function wm.tempIsCelsius()
   local now = os.time()
   if S.tempCAt == now then return S.tempC end     -- asked many times a second; answered once a second
   local c = wm.cfg()
-  local src = c.sensors.t1.src or c.sensors.t2.src
+  local src = asSrc(c.sensors.t1.src) or asSrc(c.sensors.t2.src)
   local isC = false
   if src and UNIT_CELSIUS then
     local ok, u = pcall(src.unit, src)
@@ -293,7 +304,7 @@ function wm.adoptStored()
   c.tempLimit = (tl and tl > 0) and tl or nil
   c.voltLimit = tonumber(storage.read("wmVoltLimit")) or 72
   for _, key in ipairs(wm.SENSORS) do
-    c.sensors[key].src = storage.read("wmSrc_" .. key)
+    c.sensors[key].src = asSrc(storage.read("wmSrc_" .. key))
     c.sensors[key].on = storage.read("wmOnS_" .. key) ~= false
     c.sensors[key].filled = false   -- pre-fill is per power-up, never persisted: rows still Not set get another try
   end
@@ -327,7 +338,7 @@ function wm.sensorChanged(key, src)
   local c = wm.cfg()
   S.sensorsAtOpen = S.sensorsAtOpen or {}
   if S.sensorsAtOpen[key] == nil then S.sensorsAtOpen[key] = srcName(c.sensors[key].src) or "" end
-  c.sensors[key].src, c.sensors[key].auto = src, false     -- hand-picked: never swapped automatically
+  c.sensors[key].src, c.sensors[key].auto = asSrc(src), false     -- hand-picked: never swapped automatically
 end
 
 -- The metrics each sensor feeds (a sensor change restarts these).

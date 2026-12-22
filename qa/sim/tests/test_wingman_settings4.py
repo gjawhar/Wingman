@@ -8,6 +8,8 @@ to the Report home. Copied into ethos-tools/simulation/tests/ by qa/sim/run_sim.
     python3 tests/run_tests.py --port 8765 wingman_settings4
 Every step prints the texts it read, so a failure shows where the path broke.
 """
+import re
+
 from ethos_test import EthosBaseTest
 
 OPEN_WORDS = ("Configure widget", "Configure", "Widget settings", "Settings", "Edit widget")
@@ -19,7 +21,7 @@ class WingmanSettings4(EthosBaseTest):
     TITLE = "Wingman 4.x settings, Plane rows, Compare screen"
 
     def steps(self):
-        return [self.home, self.open_settings, self.plane_rows, self.compare, self.report_home]
+        return [self.home, self.open_settings, self.plane_rows, self.prop_step, self.compare, self.report_home]
 
     def said(self, where, strict=False):
         texts = [t.text for t in self.read_screen()]
@@ -95,6 +97,43 @@ class WingmanSettings4(EthosBaseTest):
         self.screenshot("s4-03-plane-rows")
         if missing:
             self.fail("rows not found: " + ", ".join(missing))
+
+    @staticmethod
+    def number(text):
+        m = re.search(r"\d+(?:[.,]\d+)?", text or "")
+        return float(m.group(0).replace(",", ".")) if m else None
+
+    def prop_step(self):
+        """Propeller diameter and pitch step 0.5 in per wheel click (Gihad, 2026-12-22): +1, +1, -2, ENTER"""
+        problems = []
+        for label in ("Propeller diameter", "Propeller pitch"):
+            lab = self.find_row(label)
+            if not lab:
+                problems.append(label + ": row not found")
+                continue
+            self.read_screen()
+            val = self._value_element(lab)
+            v0 = self.number(val.text if val else None)
+            if val is None or v0 is None:
+                problems.append("%s: no value read (%s)" % (label, val.text if val else None))
+                continue
+            self.touch(*val.center)        # opens the number for editing
+            self.wait(1)
+            seen = [v0]
+            for n in (1, 1, -2):
+                self.turn_rotary_encoder(n)
+                self.wait(1.2)
+                seen.append(self.number(self.value_of(label, timeout=2)))
+            self.press("ENTER")
+            self.wait(1)
+            seen.append(self.number(self.value_of(label, timeout=2)))
+            print("QA OCR %s steps: %s" % (label, " -> ".join(str(v) for v in seen)))
+            self.screenshot("s4-03b-%s" % label.split()[-1])
+            want = [v0, v0 + 0.5, v0 + 1.0, v0, v0]
+            if any(v is None or abs(v - w) > 0.01 for v, w in zip(seen, want)):
+                problems.append("%s: read %s, want %s" % (label, seen, want))
+        if problems:
+            self.fail("half-inch steps: " + "; ".join(problems))
 
     def compare(self):
         """Compare planes -> back to the home screen: the Compare screen, then two more sides"""

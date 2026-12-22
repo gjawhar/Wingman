@@ -17,10 +17,11 @@ Wingman is a FrSky Ethos widget for gas planes. It speaks limits in flight and h
 
 ```
 python3 tools/build.py wingman          # lint, compile, load check (create < 3k)
-python3 harness/wm_smoke.py --dist      # behaviour + budgets (214 checks); without --dist: the 3.1.0 baseline
+python3 harness/wm_smoke.py --dist      # behaviour + budgets (234 checks); without --dist: the 3.1.0 baseline
 python3 harness/wm_run.py               # storage glitches, renames, clones, model switches
 python3 harness/wm_replay.py            # real flight replays (add --ref for 3.1.0)
 python3 qa/contract/run.py              # FlightCountData contract
+python3 qa/budget/wm_4f.py               # 4f budgets on worst-case data (every instruction counted)
 python3 harness/render.py --dist && python3 qa/render_extra.py --dist   # SVG renders in harness/out-dist
 ```
 

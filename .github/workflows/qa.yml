@@ -1,5 +1,10 @@
 # QA checks on every push to any branch except main (main is never touched by QA).
 # Owner: the QA role. Playbook: qa/README.md.
+# The quick checks run on every push. The firmware simulator runs only when it is needed
+# (Gihad, 2026-12-22): a change to settings, saved data or how flights are recorded; a
+# commit message with [sim] or [release]; a pull request labelled sim or release; or a
+# manual run (Actions > QA > Run workflow). Every release needs one full simulator run on
+# its final head: push it with [release] in the message, or label the PR release.
 name: QA
 
 on:
@@ -68,7 +73,27 @@ jobs:
             harness/out-fc/
             dist/
 
+  sim-gate:
+    name: Does this push need the firmware simulator?
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          MSG: ${{ github.event.head_commit.message }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 qa/sim/needs_sim.py
+
   simulator:
+    needs: sim-gate
+    if: needs.sim-gate.outputs.run == 'yes'
     name: Ethos firmware simulator (${{ matrix.radio }}${{ matrix.flight && ', whole flight' || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -129,6 +154,8 @@ jobs:
           path: qa-sim-out/
 
   simulator-flightcount:
+    needs: sim-gate
+    if: needs.sim-gate.outputs.run == 'yes'
     name: Wingman beside Flight Count 4.0.0 on the Ethos firmware simulator
     runs-on: ubuntu-latest
     timeout-minutes: 30

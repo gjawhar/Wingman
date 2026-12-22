@@ -490,6 +490,11 @@ if DIST_MODE then
   wm.judge(again)
   local _, n1 = FS["SCRIPTS:/FlightCountData/M1_wm.csv"]:gsub(",flight,", "")
   check("4.0: a second flight row with the same counted time is refused (QA sim ghost)", n1 == n0 and n0 >= 1, n0 .. " -> " .. n1)
+  -- the power-loss recovery path too: an orphan whose counted time already has its row
+  wm.S.orphans = { { slot = 1, counted = wm.S.lastSummary.ts } }
+  step(0.05, 40)
+  local _, n2 = FS["SCRIPTS:/FlightCountData/M1_wm.csv"]:gsub(",flight,", "")
+  check("4.0: a recovered power-loss flight never doubles an existing row", n2 == n0 and wm.S.orphans == nil, n0 .. " -> " .. n2)
 end
 local mk = wm.mark()
 do
@@ -1038,6 +1043,11 @@ do
   -- lite slide frames (2026-11-25): paints closer than 0.25 s are frames of a page slide and
   -- skip the chart text and the status line; 0.25 s after the last one wakeup asks for a full repaint
   do
+    -- let the tracker settle first (ground -> idle a few seconds after the engine stops), so
+    -- no state change lands inside the timed frames below (4f's smaller load slices moved it)
+    step(0.05, 100)
+    clock = clock + 1
+    paint()
     local function has0(t) for _, d in ipairs(drawn) do if d == t then return true end end return false end
     -- a full frame shows the chart title, or the last-flight panel's title with the assistant on
     local function has(t)

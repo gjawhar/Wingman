@@ -608,8 +608,8 @@ end
 -- Trace reading (4.0): a resumable job that reads numeric 2 KB chunks (BEST_PRACTICES 3a),
 -- so the Detail of an older flight fills over a few wakeups instead of one ~14k tick.
 -- wm.readTrace runs the same job to the end for the callers that need it at once.
-local TRACE_CHUNKS = 1              -- 2 KB chunks per wakeup (~3.5k each under the harness, 55-byte rows)
-local TRACE_CHUNK = 2048
+local TRACE_CHUNKS = 1              -- chunks per wakeup
+local TRACE_CHUNK = 1024             -- bytes: a short flight keeps every row (~300 instr each, 2 fields), so 2 KB was 11.7k (4f)
 
 local function traceClose(job)
   if job and job.f then pcall(function() job.f:close() end) job.f = nil end
@@ -835,7 +835,7 @@ end
 -- ~120k instructions at 400 lines): read 2 KB chunks keeping the last lines, parse a
 -- few lines a tick, fold the ranges up to the last flight a few rows a tick, then finish.
 -- Until it is done the Report says "Loading..." and the mark is blank, as at power-up.
-local READ_CHUNKS, PARSE_STEP, FOLD_STEP = 4, 6, 12   -- per wakeup: 8 KB, 6 lines (~500 instr each), 12 rows
+local READ_CHUNKS, PARSE_STEP, FOLD_STEP = 3, 5, 9    -- per wakeup: 6 KB, 5 lines (~500 instr each), 9 rows (4f, 1k headroom)
 
 local function closeLoad()
   local ld = S.ld
@@ -1107,9 +1107,26 @@ local function finishLoad(ld)
   end
 end
 
+-- One flight row per counted flight (spec: no double count). A second close, or a
+-- recovered power-loss flight, carrying a counted flight's time that already has its row
+-- is dropped with a diag line (the QA simulator's replay ran on past the kill and closed
+-- a 17 s ghost with the same time). Looks in the loaded rows only, never the file.
+local function hasFlightRow(ts)
+  local rows = H.rows()
+  for i = #rows, 1, -1 do
+    local r = rows[i]
+    if r.kind == "flight" and r.ts == ts then return true end
+  end
+  return false
+end
+
 -- A flight whose power was lost mid-air (a counted marker, no flight row): its trace is
 -- read in slices like the Detail's, then the incomplete row is written (once per boot).
 local function orphanWrite(o, tr)
+  if hasFlightRow(o.counted) then
+    core.diag("wm_dupe", tostring(o.counted) .. " incomplete")
+    return
+  end
   local sum = { ts = o.counted, complete = false, endReason = "incomplete", dur = 0, seen = {} }
   if tr and tr.n > 0 then
     sum.dur = math.floor((tr.t[tr.n] or 0) - (tr.t[1] or 0) + 0.5)
@@ -1479,18 +1496,6 @@ function wm.onFlightClosed(sum)
     return
   end
   wm.judge(sum)
-end
-
--- One flight row per counted flight (spec: no double count). A second close carrying a
--- counted flight's time that already has its row is dropped, with a diag line: the QA
--- simulator's replay ran on past the kill and closed a 17 s ghost with the same time.
-local function hasFlightRow(ts)
-  local rows = H.rows()
-  for i = #rows, 1, -1 do
-    local r = rows[i]
-    if r.kind == "flight" and r.ts == ts then return true end
-  end
-  return false
 end
 
 -- Evaluates a closed flight against the history and writes its row.

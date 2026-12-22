@@ -379,9 +379,13 @@ function H.advance(upTo, maxRows)
   local stop = upTo
   if maxRows and fold.at + maxRows < stop then stop = fold.at + maxRows end
   local rows = S.rows
+  local fed = stop > fold.at
   for i = fold.at + 1, stop do feed(fold.st, rows[i]) end
   fold.at = stop
   if stop < upTo then return false end
+  -- a sliced call that fed rows leaves the ranges to the next one (4f: the last rows plus
+  -- the ranges were 9.6k on one tick); an unsliced call (no maxRows) does it all now
+  if maxRows and fed and not (S.memo and S.memo[upTo]) then return false end
   memoise(upTo, fold)
   return true
 end
@@ -511,6 +515,10 @@ end
 -- The newest flight by timestamp, not by file position: a recovered incomplete row or a
 -- clock set back can append an older flight after a newer one (wakeup work; <= KEEP rows).
 function H.lastFlight()
+  -- kept until the rows change: the load's last step and the Report's first build both
+  -- ask, a tick apart (4f: ~3.6k a walk over 600 rows)
+  local c = S.lastFlightMemo
+  if c and c.ver == H.version and c.n == #S.rows then return c.last, c.shown end
   local last, shown = nil, false
   for i = 1, #S.rows do
     local r = S.rows[i]
@@ -522,6 +530,7 @@ function H.lastFlight()
       if r.kind == "shown" and r.ts == last.ts then shown = true break end
     end
   end
+  S.lastFlightMemo = { ver = H.version, n = #S.rows, last = last, shown = shown }
   return last, shown
 end
 

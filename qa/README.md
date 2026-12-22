@@ -77,9 +77,15 @@ artifacts directly.
 
 1. Read the PR's links: use cases approved by Gihad, mockup approved by Gihad, words signed off by copywriting.
    A missing gate blocks the PR; say which one.
-2. CI green on the last push, both jobs. The simulator job blocks like the checks job since 2026-12-21 (three
-   strict runs in a row green on X20RS and X20S: 99fa623, f94a484, fac87a7). A red run caused by GitHub or the
-   simulator download, not the app, is re-run once and explained on the PR.
+2. CI green on the last push. When the firmware simulator runs (Gihad, 2026-12-22):
+   - Small wording or layout changes: the quick checks only, then straight onto Gihad's radio to try.
+   - Changes to settings, saved data or how flights are recorded: the simulator runs before anything goes on
+     his radio. `qa/sim/needs_sim.py` decides this from the files changed (its DATA_PATHS list) and prints why.
+   - Every release: one full simulator run on the final head. Push it with `[release]` in the commit message,
+     label the PR `release`, or start the workflow by hand. QA's release sign-off links that run.
+   - Anyone can force a run with `[sim]` in the commit message or the `sim` label.
+   When the simulator runs, it blocks like the checks job. A red run caused by GitHub or the simulator download,
+   not the app, is re-run once and explained on the PR.
 3. Paste the numbers: instructions per callback from the smoke run (create, wakeup, paint, settings) and the worst
    dataset load. Budgets: create 3k, wakeup 10k, paint 12k (BEST_PRACTICES.md; build's tighter proposal not yet approved).
 4. Screens: any changed SVG needs design's sign-off and an updated snapshot set in the same PR

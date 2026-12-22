@@ -97,13 +97,19 @@ function set.plane(widget)
   nameField = form.addTextField(line("Engine name"), nil, function() return e.other end,
     function(v) e.other = v end)
   pcall(function() nameField:enable(e.engine == "Other") end)
+  -- props are sold in half inches (Gihad, 2026-12-22): the wheel steps 0.5 in (values are
+  -- tenths). A size saved in tenths shows as saved and stays until it is edited; the first
+  -- edit lands on the nearest half inch.
+  local function half(v) return math.floor((tonumber(v) or 0) / 5 + 0.5) * 5 end
   local f = form.addNumberField(line("Propeller diameter"), nil, 0, 500, function() return e.dia end,
-    function(v) e.dia = v end)
+    function(v) e.dia = half(v) end)
   pcall(function() f:decimals(1) end)
+  pcall(function() f:step(5) end)
   pcall(function() f:suffix(" in") end)
   f = form.addNumberField(line("Propeller pitch"), nil, 0, 400, function() return e.pitch end,
-    function(v) e.pitch = v end)
+    function(v) e.pitch = half(v) end)
   pcall(function() f:decimals(1) end)
+  pcall(function() f:step(5) end)
   pcall(function() f:suffix(" in") end)
   form.addTextField(line("Setup note (optional)"), nil, function() return e.note end, function(v) e.note = v end)
   line("Compare")                                           -- copy E10

@@ -136,7 +136,7 @@ system = {
 local formLines, formFields, formLast = 0, {}, nil
 local formTexts = {}
 local function field(kind)
-  local f = { kind = kind, line = formLast, value = function(self, v) self.v = v end, enable = function(self, b) self.enabled = b end, suffix = function() end, decimals = function() end, default = function() end, step = function() end }
+  local f = { kind = kind, line = formLast, value = function(self, v) self.v = v end, enable = function(self, b) self.enabled = b end, suffix = function() end, decimals = function() end, default = function() end, step = function(self, v) self.stepBy = v end }
   formFields[#formFields + 1] = f
   return f
 end
@@ -1364,6 +1364,9 @@ if DIST_MODE then
   check("setups: hint under Compare planes (Gihad 2026-12-22)", (function() for i = #formTexts, 1, -1 do if formTexts[i] == "Tap, then go back to see Compare." then return formTexts[i - 1] == "Compare this plane with another" end end end)())
   local gp76 = nil
   for _, c in ipairs(eng.choices) do if c[1] == "GP-76" then gp76 = c[2] end end
+  check("setups: propeller size and pitch step by half an inch (Gihad 2026-12-22)", dia.stepBy == 5 and pitch.stepBy == 5, tostring(dia.stepBy))
+  dia.set(243)
+  check("setups: an edit lands on the nearest half inch", dia.get() == 245, dia.get())
   eng.set(gp76); dia.set(240); pitch.set(100); note.set("New carb, rebuilt")
   check("setups: nothing written while settings are open", FS[SP] == nil)
   paint(); step(0.05, 2)
@@ -1379,6 +1382,21 @@ if DIST_MODE then
   paint(); step(0.05, 2)
   check("setups: a typed engine that matches the list is written as listed", (FS[SP] or ""):find("\n%d+,setup,2,GP%-76,24.5,10,New carb  rebuilt\n") ~= nil, FS[SP])
   check("setups: current setup is 2", wm.setup() and wm.setup().id == 2)
+  do  -- a size saved in tenths (before the half-inch step) shows as saved and makes no new setup
+    local keep = FS[SP]
+    FS[SP] = keep .. "1792999999,setup,3,GP-76,24.1,10.3,New carb  rebuilt\n"
+    wm.S.setupKey, wm.S.setup = nil, nil          -- read the setups file again, as a power-up does
+    step(0.05, 10)
+    form.clear(); registered.configure(widget)
+    local d3, p3 = lastField("Propeller diameter", "number"), lastField("Propeller pitch", "number")
+    check("setups: a size saved in tenths shows unchanged", d3 and d3.get() == 241 and p3.get() == 103, d3 and d3.get())
+    local before = FS[SP]
+    paint(); step(0.05, 4)
+    check("setups: opening and leaving it writes no new setup", FS[SP] == before and wm.setup().id == 3, wm.setup() and wm.setup().id)
+    FS[SP] = keep
+    wm.S.setupKey, wm.S.setup = nil, nil
+    step(0.05, 10)
+  end
   powerCycle()
   flight(281, 6700)
   local last, nextl = nil, nil

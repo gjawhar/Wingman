@@ -480,6 +480,17 @@ do
   check("a mislabelled trace is found by its engine-start time", tr2 ~= nil and tr2.n > 100, tr2 and tr2.n)
   FS["SCRIPTS:/FlightCountData/M1_t1.csv"] = FS["SCRIPTS:/FlightCountData/M1_t1.csv"]:gsub("#counted,1\n", "#counted," .. rowTs .. "\n")
 end
+if DIST_MODE then
+  -- one flight row per counted flight: a second close with the same counted time is dropped
+  local before = FS["SCRIPTS:/FlightCountData/M1_wm.csv"]
+  local _, n0 = before:gsub(",flight,", "")
+  local again = {}
+  for k, v in pairs(wm.S.lastSummary) do again[k] = v end
+  again.endReason, again.dur = "telemetry", 17
+  wm.judge(again)
+  local _, n1 = FS["SCRIPTS:/FlightCountData/M1_wm.csv"]:gsub(",flight,", "")
+  check("4.0: a second flight row with the same counted time is refused (QA sim ghost)", n1 == n0 and n0 >= 1, n0 .. " -> " .. n1)
+end
 local mk = wm.mark()
 do
   local rep = wm.report()

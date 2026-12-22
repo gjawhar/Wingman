@@ -1481,8 +1481,24 @@ function wm.onFlightClosed(sum)
   wm.judge(sum)
 end
 
+-- One flight row per counted flight (spec: no double count). A second close carrying a
+-- counted flight's time that already has its row is dropped, with a diag line: the QA
+-- simulator's replay ran on past the kill and closed a 17 s ghost with the same time.
+local function hasFlightRow(ts)
+  local rows = H.rows()
+  for i = #rows, 1, -1 do
+    local r = rows[i]
+    if r.kind == "flight" and r.ts == ts then return true end
+  end
+  return false
+end
+
 -- Evaluates a closed flight against the history and writes its row.
 function wm.judge(sum)
+  if sum.ts and hasFlightRow(sum.ts) then
+    core.diag("wm_dupe", tostring(sum.ts) .. " " .. tostring(sum.endReason) .. " " .. tostring(sum.dur))
+    return
+  end
   local res = H.evaluate(sum, { has = hasTable(), cylinders = wm.cylinders() })
   local line = H.flightLine(sum, res)
   wm.appendLog(line)

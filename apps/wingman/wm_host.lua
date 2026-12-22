@@ -1389,7 +1389,10 @@ function wm.wakeup(now)
       resetTracker()
       S.resetKey = k
     end
-    if S.ld then
+    if core.S.job then
+      -- the counter's log is loading: one slice of that per tick is enough (4f: the two
+      -- together were 14k on the boot tick). The history waits a tick or two.
+    elseif S.ld then
       loadSlice()
     else
       local t = os.time()

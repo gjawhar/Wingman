@@ -147,7 +147,9 @@ return function(M)
     wm.wakeup(os.clock())
     if M.wmset then M.wmset.refreshLive(widget, os.clock()) end   -- live values beside the sensor rows
     widget.curView = wms.view(widget)
-    wm.precompute(widget.curView, widget.detailKey)
+    -- the Detail's pixels, a tick after its plot was built (each is a few k; 4f)
+    local pixels = widget.curView == "detail" and wms.plotPixels and wms.plotPixels(widget)
+    if not pixels then wm.precompute(widget.curView, widget.detailKey) end
     if widget.curView == "compare" then                -- W-24: loaded the first time it opens (rule 4c)
       if not M.wmcmp then
         local ok, err = pcall(M.need, "wm_compare.lua")
@@ -282,6 +284,7 @@ return function(M)
     local t0 = os.clock()
     perf.markAt = t0
     local w, h = lcd.getWindowSize()
+    widget.winW, widget.winH = w, h                 -- wakeup prepares size-bound work (the Detail's pixels)
     widget.full = screen.layout(w, h) == "full"   -- only the full-page slot has the Wingman views
     local view = wms.view(widget)
     local asked = widget.wantPaint == true

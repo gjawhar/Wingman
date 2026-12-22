@@ -281,7 +281,7 @@ invalidates = 0
 local function counted(fn, kind)
   return function(...)
     local n = 0
-    debug.sethook(function() n = n + 100 end, "", 100)
+    debug.sethook(function() n = n + 1 end, "", 1)   -- every instruction (4f)
     local r = { fn(...) }
     debug.sethook()
     if kind == "paint" then
@@ -600,6 +600,17 @@ check("wheel in the detail with cold caches stays cheap", lastEvent < 3000 and w
 step(0.05, 2)
 check("the next wakeup rebuilt the caches", wm.S.reportCache ~= nil and wm.detail(widget.detailKey) ~= nil)
 check("detail paints after the rebuild without error", paint() == nil, errorsDrawn())
+if DIST_MODE then
+  -- 4.0 (4f): the timeline's pixels are worked out in a wakeup; the paint only draws them
+  step(0.05, 3)
+  local lines, realLine = 0, lcd.drawLine
+  lcd.drawLine = function() lines = lines + 1 end
+  paint()
+  lcd.drawLine = realLine
+  local pl = wm.detail(widget.detailKey).plot
+  check("4.0: the detail's timeline is drawn from pixels made in wakeup", pl and pl.X ~= nil and lines >= (pl.n - 1), lines)
+  check("4.0: detail paint under 10k instructions, every instruction counted", lastPaint < 10000, lastPaint)
+end
 check("Return goes back to the report", registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0) and wms.view(widget) == "report")
 paint()
 do

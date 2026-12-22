@@ -521,6 +521,13 @@ end
 -- The Detail (W-14, redrawn for 4.0, mockup section 8): this flight's timeline across
 -- the full width, then the last flights as bars of their real values against the usual
 -- range (green lines), this flight's bar in its status colour.
+-- The Detail's plot area: shared by paint and the wakeup that turns the plot into pixels.
+local function plotBox(w, h)
+  local full = h >= 400
+  local R = 92                                 -- right gutter for the range labels
+  return 18, full and 48 or 36, w - 36 - R, full and 150 or 82
+end
+
 local function paintDetail(widget, w, h, p)
   local full = h >= 400
   local yb = h - (full and 42 or 32)
@@ -554,8 +561,7 @@ local function paintDetail(widget, w, h, p)
     draw.textRight(w - 14, full and 14 or 10, "Change " .. d.changeIndex .. " of " .. d.changeCount, p.sub, "xs")
   end
   -- 1. timeline: everything was worked out in wakeup (scr.preparePlot); this only draws
-  local R = 92                                 -- right gutter for the range labels
-  local px, py, pw, ph = 18, full and 48 or 36, w - 36 - R, full and 150 or 82
+  local px, py, pw, ph = plotBox(w, h)
   local plot = d.plot
   if plot then
     if plot.band then
@@ -585,17 +591,21 @@ local function paintDetail(widget, w, h, p)
       showEnd = cx + lw[1] / 2 < px + pw - lw[3] - 8
     end
     draw.rect(px, py + ph, pw, 1, p.grid)
-    local fx, fy, out = plot.fx, plot.fy, plot.out
-    local warn, ink = colour(p, d.colour), p.text
-    local lx, ly = math.floor(px + fx[1] * pw), math.floor(py + ph - fy[1] * ph)
-    local hotNow = nil
-    for i = 2, plot.n do
-      local x, y = math.floor(px + fx[i] * pw), math.floor(py + ph - fy[i] * ph)
-      local hot = flagged and out[i]
-      if hot ~= hotNow then lcd.color(hot and warn or ink) hotNow = hot end
-      lcd.drawLine(lx, ly, x, y)
-      if hot then lcd.drawLine(lx, ly + 1, x, y + 1) end
-      lx, ly = x, y
+    -- pixels worked out in wakeup for this size (scr.plotPixels); until then the line waits a tick
+    if plot.pxW == w and plot.pxH == h then
+      local X, Y, out = plot.X, plot.Y, plot.out
+      local warn, ink = colour(p, d.colour), p.text
+      local drawLine, setColor = lcd.drawLine, lcd.color
+      local lx, ly = X[1], Y[1]
+      local hotNow = nil
+      for i = 2, plot.n do
+        local x, y = X[i], Y[i]
+        local hot = flagged and out[i]
+        if hot ~= hotNow then setColor(hot and warn or ink) hotNow = hot end
+        drawLine(lx, ly, x, y)
+        if hot then drawLine(lx, ly + 1, x, y + 1) end
+        lx, ly = x, y
+      end
     end
     if showStart then draw.text(px, py + ph + 6, "Engine start", p.sub, "xs") end
     if showEnd then draw.textRight(px + pw, py + ph + 6, "Ignition off", p.sub, "xs") end
@@ -781,6 +791,26 @@ function scr.preparePlot(d)
   d.plot = plot
 end
 wm.preparePlot = scr.preparePlot
+
+-- Wakeup: the open Detail's plot as screen pixels for the widget's size, so its paint is
+-- one drawLine loop over ready numbers (4f: the sums were ~2.5k of an 11k paint). True when
+-- it did the work this tick, so the caller leaves the rest of the tick's heavy work alone.
+function scr.plotPixels(widget)
+  local w, h = widget.winW, widget.winH
+  local cache = wm.S.detailCache
+  local d = w and widget.detailKey and cache and cache[widget.detailKey]
+  local plot = d and d.plot
+  if not plot or (plot.pxW == w and plot.pxH == h) then return false end
+  local px, py, pw, ph = plotBox(w, h)
+  local fx, fy, X, Y, floor = plot.fx, plot.fy, {}, {}, math.floor
+  for i = 1, plot.n do
+    X[i] = floor(px + fx[i] * pw)
+    Y[i] = floor(py + ph - fy[i] * ph)
+  end
+  plot.X, plot.Y, plot.pxW, plot.pxH = X, Y, w, h
+  lcd.invalidate()
+  return true
+end
 
 -- ---------------------------------------------------------------- smaller slots (W-21)
 

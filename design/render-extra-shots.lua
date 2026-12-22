@@ -176,6 +176,7 @@ local shots = {}
 local function shot(name, w, h, note)
   CW, CH = w, h
   ops = {}
+  W.winW, W.winH = w, h       -- the slot's size, known from earlier frames on the radio (4.0 Detail pixels)
   REG.wakeup(W)
   REG.paint(W)
   local bg = DARK and "#2c2c2c" or "#dcdcdc"   -- Ethos's own screen colour behind the widget

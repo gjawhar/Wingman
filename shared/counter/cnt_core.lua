@@ -500,7 +500,7 @@ end
 -- found LOG_SCAN entries a tick. A reload (the other app wrote) keeps the counts on
 -- screen until the new ones are complete; a first load shows dashes until then.
 -- S.job = { key, path, f, buf, pos, eof, bytes, last, st, L, scan }
-local LOG_LINES, LOG_SCAN = 40, 400
+local LOG_LINES, LOG_SCAN = 24, 400   -- 24 rows ~8k under the harness (4f: 40 were 13k counted every instruction)
 
 local function closeJob()
   local job = S.job

@@ -249,21 +249,49 @@ function H.rows() return S.rows end
 -- after row i stays valid, and a later call continues from it instead of starting over.
 -- A load advances it a few rows per wakeup (H.advance); ranges at an index are
 -- memoised when the fold stands exactly there (later adopt rows flip `excluded`).
+-- Memory (Gihad, 2026-12-22): a range reads only the last H.HISTORY counted values, so each
+-- metric keeps just the tail of entries that can still be read: an entry is dropped from
+-- the front once H.HISTORY counted entries follow it. Counted entries never become
+-- excluded again (adopt only flips excluded -> counted), so a dropped entry is never
+-- needed; `total` keeps the count every entry used to give. 3.1.0 kept them all (~100 KB
+-- at 150 flights).
 local function newFold()
   local st = {}
-  for _, k in ipairs(KEYS) do st[k] = { out = {}, consecutive = 0, pending = {} } end
+  for _, k in ipairs(KEYS) do st[k] = { out = {}, first = 1, last = 0, consecutive = 0, pending = {}, total = 0, ok = 0 } end
   return { st = st, at = 0 }
+end
+
+-- Drops counted-out entries from the front: out[first..last] are the kept ones. The front
+-- moves by index (no shifting per flight); the array is packed again only now and then.
+local TRIM_AT = 20          -- kept entries per metric before a trim (a trim keeps ~H.HISTORY)
+local function trimFront(m)
+  local out, hist, f = m.out, H.HISTORY, m.first
+  while f <= m.last and (m.ok - (out[f].excluded and 0 or 1)) >= hist do
+    if not out[f].excluded then m.ok = m.ok - 1 end
+    out[f] = nil
+    f = f + 1
+  end
+  if f > 64 then                                   -- pack: a few hundred moves once in a while
+    local n = m.last - f + 1
+    table.move(out, f, m.last, 1)
+    for i = n + 1, m.last do out[i] = nil end
+    m.last, f = n, 1
+  end
+  m.first = f
 end
 
 local function feed(st, r)
   if r.kind == "sensor" then
     local m = st[r.metric]
-    if m then m.out, m.consecutive, m.pending = {}, 0, {} end
+    if m then m.out, m.first, m.last, m.consecutive, m.pending, m.total, m.ok = {}, 1, 0, 0, {}, 0, 0 end
   elseif r.kind == "adopt" then
     for _, key in ipairs(r.metrics) do
       local m = st[key]
       if m then
-        for _, pnd in ipairs(m.pending) do pnd.excluded = false end
+        for _, pnd in ipairs(m.pending) do
+          if pnd.excluded then m.ok = m.ok + 1 end
+          pnd.excluded = false
+        end
         m.pending, m.consecutive = {}, 0
       end
     end
@@ -288,7 +316,11 @@ local function feed(st, r)
         else
           m.consecutive, m.pending, m.lastDir = 0, {}, nil
         end
-        m.out[#m.out + 1] = entry
+        m.last = m.last + 1
+        m.out[m.last] = entry
+        m.total = m.total + 1
+        if not entry.excluded then m.ok = m.ok + 1 end
+        if m.last - m.first >= TRIM_AT then trimFront(m) end   -- in batches: cheaper per flight (4f)
       end
     end
   end
@@ -299,16 +331,17 @@ end
 local function rangesOf(st)
   local ranges, totals = {}, {}
   for _, k in ipairs(KEYS) do
-    local entries = st[k].out
+    local m = st[k]
+    local entries = m.out
     local counted = {}
-    for i = #entries, 1, -1 do
+    for i = m.last, m.first, -1 do
       local e = entries[i]
       if not e.excluded then
         counted[#counted + 1] = e.value
         if #counted >= H.HISTORY then break end
       end
     end
-    totals[k] = #entries
+    totals[k] = st[k].total
     if #counted > 0 then
       local lo, hi = counted[1], counted[1]
       for _, v in ipairs(counted) do

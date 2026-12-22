@@ -10,6 +10,14 @@ root). **QA and build sign against the "Limit" column below**: create 3k, wakeup
 steady and 10k for any tick, paint 10k, event 3k, settings page 8k. The older figures
 (wakeup 10k, paint 12k) no longer apply.
 
+## Memory limits (BEST_PRACTICES 4f, Gihad 2026-12-22)
+
+| App | Held after power-up | Peak during a flight | Data | Check |
+| --- | --- | --- | --- | --- |
+| Wingman | 650 KB | 1,450 KB | history shaped like the pilot's | `qa/budget/wm_4f.py` (Wingman repo) |
+| Wingman | 750 KB | 1,700 KB | 1,000-flight log | same |
+| Flight Count | to be proposed | to be proposed | | |
+
 ## Instruction limits per callback
 
 Ethos aborts a callback past an instruction budget ("Max instructions count reached").

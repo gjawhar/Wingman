@@ -1,0 +1,92 @@
+"""Wingman 4.x against BEST_PRACTICES 4f on worst-case data (QA, 2026-12-22).
+
+The smoke test measures on its own small history. This runs the built widget on the
+generated datasets the way a pilot's radio does: stored settings, power-up, 400 boot
+ticks, idle, a whole flight with Live on, then the Report and a detail page at full
+screen (800x480) and the standard slot (784x294). Every Lua instruction is counted;
+lcd draw calls are C functions (one instruction each), as on the radio.
+Driver: qa/budget/weigh_body.lua (from build's weigh kit, 2026-12-22).
+
+    python3 qa/datasets/gen.py && python3 tools/build.py wingman && python3 qa/budget/wm_4f.py
+
+Fails above 4f: create 3k; any wakeup 10k (boot, flight, idle); idle wakeups 5k on
+average (steady); paint 10k. Memory (KB) is printed for the record; no limit yet.
+"""
+import json
+import os
+import sys
+
+import lupa.lua54 as lupa   # the radio runs Lua 5.4
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DIST = os.path.join(ROOT, "dist", "Wingman")
+OUT = os.path.join(ROOT, "qa", "datasets", "out")
+for need, how in ((DIST, "python3 tools/build.py wingman"), (OUT, "python3 qa/datasets/gen.py")):
+    if not os.path.isdir(need):
+        sys.exit("run %s first" % how)
+
+src = open(os.path.join(ROOT, "harness", "wm_smoke.lua"), encoding="utf-8").read()
+PRELUDE = src[:src.index("-- ---------------------------------------------------------------- load the widget")]
+BODY = open(os.path.join(ROOT, "qa", "budget", "weigh_body.lua"), encoding="utf-8").read()
+
+
+def dataset(name):
+    d = os.path.join(OUT, name, "scripts", "FlightCountData")
+    return {f: open(os.path.join(d, f), encoding="utf-8").read() for f in os.listdir(d)}
+
+
+def big():
+    """big_log's 1,000-flight counter log plus a 599-row Wingman history (4.0 trims at 600)."""
+    files = dataset("big_log")
+    base = dataset("shaped_like_gihad")["M1_wm.csv"].strip().split("\n")
+    base = [l for l in base if l.split(",")[1:2] == ["flight"]]
+    rows, t0 = [], 1735000000
+    for i in range(599):
+        r = base[i % len(base)].split(",")
+        r[0] = str(t0 + i * 43200)
+        rows.append(",".join(r))
+    files["M1_wm.csv"] = "\n".join(rows) + "\n"
+    return files
+
+
+def run(data):
+    os.chdir(DIST)
+    lua = lupa.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute("DIST_MODE = true WEIGH_DATA = {} WEIGH_ON = true")
+    g = lua.globals()
+    for k, v in data.items():
+        g.WEIGH_DATA[k] = v
+    return json.loads(lua.execute(PRELUDE + "\n" + BODY))
+
+
+LIMITS = [  # (result key, limit, what)
+    ("create", 3000, "create"),
+    ("boot_heavy", 10000, "heaviest wakeup in the first 20 s after power-up"),
+    ("idle_max", 10000, "heaviest idle wakeup"),
+    ("idle_avg", 5000, "idle wakeup on average (steady)"),
+    ("flight_max", 10000, "heaviest wakeup in flight"),
+    ("paint_boot_fs", 10000, "first full-screen paint"),
+    ("paint_boot_std", 10000, "first standard-slot paint"),
+    ("paint_live_fs", 10000, "Live screen paint in flight"),
+    ("paint_report_fs", 10000, "Report paint, full screen"),
+    ("paint_report_std", 10000, "Report paint, standard slot"),
+    ("paint_detail_fs", 10000, "detail page paint, full screen"),
+]
+SETS = {"shaped_like_gihad": dataset("shaped_like_gihad"), "report_worst": dataset("report_worst"),
+        "big (1,000 flights, 599-row history)": big()}
+fails = 0
+for name, data in SETS.items():
+    r = run(data)
+    print("== %s" % name)
+    for key, limit, what in LIMITS:
+        v = int(r.get(key, 0))
+        ok = v <= limit
+        fails += 0 if ok else 1
+        print("%s %-52s %7d  (limit %d)" % ("OK  " if ok else "FAIL", what, v, limit))
+    ok = r.get("view_after") == "report" and r.get("view_detail") == "detail"
+    fails += 0 if ok else 1
+    print("%s %-52s %s / %s" % ("OK  " if ok else "FAIL", "the flight reached the Report, then the detail page", r.get("view_after"), r.get("view_detail")))
+    print("     memory KB: registered %.0f, held after boot %.0f, after flight %.0f, peak boot %.0f, peak flight %.0f"
+          % tuple(r.get(k, 0) for k in ("reg_kb", "held_kb", "after_kb", "boot_peak_kb", "flight_peak_kb")))
+print("\n%d failed" % fails)
+sys.exit(1 if fails else 0)

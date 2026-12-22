@@ -86,8 +86,11 @@ artifacts directly.
    - Anyone can force a run with `[sim]` in the commit message or the `sim` label.
    When the simulator runs, it blocks like the checks job. A red run caused by GitHub or the simulator download,
    not the app, is re-run once and explained on the PR.
-3. Paste the numbers: instructions per callback from the smoke run (create, wakeup, paint, settings) and the worst
-   dataset load. Budgets: create 3k, wakeup 10k, paint 12k (BEST_PRACTICES.md; build's tighter proposal not yet approved).
+3. Paste the numbers from `qa/budget/wm_4f.py` (worst-case datasets) and the smoke run: create, heaviest boot,
+   idle and flight wakeup, every paint, settings. Limits are BEST_PRACTICES 4f: create 3k, wakeup 5k steady and
+   10k any tick, paint 10k, event 3k, settings 8k. QA checks each number against 4f itself; a green CI is not
+   enough (2026-12-22: the smoke test still carried pre-4f limits and its own small history, so a 14k boot
+   wakeup and a 10.6k detail paint passed).
 4. Screens: any changed SVG needs design's sign-off and an updated snapshot set in the same PR
    (`python3 qa/snapshot_check.py --update`, commit qa/snapshots/).
 5. Tick the touched acceptance criteria in `qa/traceability.csv` with the test that proves each.

@@ -10,7 +10,8 @@ Driver: qa/budget/weigh_body.lua (from build's weigh kit, 2026-12-22).
     python3 qa/datasets/gen.py && python3 tools/build.py wingman && python3 qa/budget/wm_4f.py
 
 Fails above 4f: create 3k; any wakeup 10k (boot, flight, idle); idle wakeups 5k on
-average (steady); paint 10k. Memory (KB) is printed for the record; no limit yet.
+average (steady); paint 10k. Memory (Gihad approved 2026-12-22, measured on Wingman):
+held after power-up and peak in a flight, KB, per dataset (MEM_LIMITS below).
 """
 import json
 import os
@@ -72,6 +73,10 @@ LIMITS = [  # (result key, limit, what)
     ("paint_report_std", 10000, "Report paint, standard slot"),
     ("paint_detail_fs", 10000, "detail page paint, full screen"),
 ]
+# Wingman memory limits, KB (Gihad 2026-12-22: about 10% above 4.0.0's 580/1,304 and 676/1,561).
+# (held after boot, peak in a flight). report_worst has a small history; it is held to the Gihad-shaped figures.
+MEM_LIMITS = {"shaped_like_gihad": (650, 1450), "report_worst": (650, 1450),
+              "big (1,000 flights, 599-row history)": (750, 1700)}
 SETS = {"shaped_like_gihad": dataset("shaped_like_gihad"), "report_worst": dataset("report_worst"),
         "big (1,000 flights, 599-row history)": big()}
 fails = 0
@@ -86,6 +91,13 @@ for name, data in SETS.items():
     ok = r.get("view_after") == "report" and r.get("view_detail") == "detail"
     fails += 0 if ok else 1
     print("%s %-52s %s / %s" % ("OK  " if ok else "FAIL", "the flight reached the Report, then the detail page", r.get("view_after"), r.get("view_detail")))
+    held_lim, peak_lim = MEM_LIMITS[name]
+    for key, lim, what in (("held_kb", held_lim, "memory held after power-up (KB)"),
+                           ("flight_peak_kb", peak_lim, "memory peak in a flight (KB)")):
+        v = int(r.get(key, 0))
+        ok = v <= lim
+        fails += 0 if ok else 1
+        print("%s %-52s %7d  (limit %d)" % ("OK  " if ok else "FAIL", what, v, lim))
     print("     memory KB: registered %.0f, held after boot %.0f, after flight %.0f, peak boot %.0f, peak flight %.0f"
           % tuple(r.get(k, 0) for k in ("reg_kb", "held_kb", "after_kb", "boot_peak_kb", "flight_peak_kb")))
 print("\n%d failed" % fails)

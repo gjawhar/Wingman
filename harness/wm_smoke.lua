@@ -1457,7 +1457,7 @@ if DIST_MODE then
     (function()
       for _ = 1, 6 do
         local R = widget.cmp and widget.cmp.R
-        if R and R.line == "GP-123, prop not set" then return R.whens and R.whens[1] == "No flights" end
+        if R and R.line == "GP-123, prop not set" then return R.whens and R.whens[1] == "No flights yet" end
         registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
         for _ = 1, 100 do step(0.05, 1) if widget.cmp.built then break end end
       end

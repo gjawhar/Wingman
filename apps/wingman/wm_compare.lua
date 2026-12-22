@@ -354,11 +354,11 @@ prepare = function(st, w, h)
     if not s then return nil end
     -- inside the box everything stays clear of its right edge and of the arrows
     -- (Gihad's X20RS, 1.6.6: the name ran into the left arrow, the dates past the box)
-    -- "Tap to change" sits at the right of the third line (Gihad chose it over arrows,
-    -- 2026-12-21), so the name and setup line get the box's full width
+    -- no arrows in the box (the hint sits under "right vs left"), so every line gets
+    -- the box's full width
     local nw = box and (c3 - c2 - 22) or colW - 8
     local room = box and (c3 - c2 - 22) or colW - 10
-    local room3 = box and (c3 - c2 - 22 - draw.measure("xs", TAP_HINT) - 10) or colW - 10
+    local room3 = room
     local t = { nameFont = full and "b" or "sb" }
     if full then
       for _, fn in ipairs({ "lb", "b", "sb" }) do
@@ -377,17 +377,13 @@ prepare = function(st, w, h)
       if s.whens then
         t.when = s.whens[#s.whens]
         for _, x in ipairs(s.whens) do if draw.measure("xs", x) <= room3 then t.when = x break end end
-        if box and draw.measure("xs", t.when) > room3 then
-          -- the count is never cut: the hint gives way instead (design)
-          t.hint = draw.fit(TAP_HINT, room - draw.measure("xs", t.when) - 10, "xs")
-        else
-          t.when = draw.fit(t.when, room3, "xs")
-        end
+        t.when = draw.fit(t.when, room3, "xs")
       end
     end
     return t
   end
   local P = { key = w .. "x" .. h, version = st.version, L = sideText(st.L, false), R = sideText(st.R, true), rows = {} }
+  P.hint = draw.measure("xs", TAP_HINT) <= w - c3 - 12     -- else it drops before the dates do (PM)
   -- one name size for both sides, the largest at which both fit, so the pair reads as a
   -- pair (design, after the radio photo)
   if full and P.L then
@@ -426,8 +422,6 @@ function C.paint(widget, w, h, p)
     if box then
       local b = headerBox(w, full)
       draw.round(b.x, b.y, b.w, b.h, 6, p.tile)
-      -- the hint on line 3, 8 px inside the box's right edge (copy; Gihad chose it over arrows)
-      draw.textRight(b.x + b.w - 8, full and 54 or 40, t.hint or TAP_HINT, p.sub, "xs")
     end
     draw.text(x, full and 8 or 4, t.name, p.text, t.nameFont)
     draw.text(x, full and 36 or 24, t.line, p.sub, t.lineFont or fsub)
@@ -438,6 +432,9 @@ function C.paint(widget, w, h, p)
   else draw.text(c2, full and 8 or 4, "No other setup yet", p.sub, full and "b" or "sb") end   -- copy E15
   draw.text(c3, full and 8 or 4, "Difference", p.text, full and "b" or "sb")
   draw.text(c3, full and 36 or 24, "right vs left", p.sub, fsub)
+  -- "Tap to change" on line 3 of the Difference column, beside the box it refers to
+  -- (Gihad chose it over arrows; design put it here so both boxes keep count and dates)
+  if P.R and P.hint then draw.text(c3, full and 54 or 40, TAP_HINT, p.sub, "xs") end
   local top = full and 92 or 66
   draw.rect(12, top - 6, w - 24, 1, p.grid)
   local rows = st.rows

@@ -163,7 +163,7 @@ elif [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
   cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
   ( cd "$ET/simulation" && timeout 900 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr" wingman_settings4 ) > "$OUT/ocr.txt" 2>&1
   OCR_EXIT=$?; [ $OCR_EXIT -eq 0 ] || FAILS="$FAILS ocr-test"
-  note "ocr 4.x exit $OCR_EXIT: $(grep -E 'QA OCR (row|settings reached|after settings|compare|report)|FAIL|PASS' "$OUT/ocr.txt" | tr '\n' ' ' | head -c 2600)"
+  note "ocr 4.x exit $OCR_EXIT: $(grep -E 'QA OCR (row|settings reached|Propeller|after settings|compare|report)|FAIL|PASS' "$OUT/ocr.txt" | tr '\n' ' ' | head -c 2600)"
   find "$OUT/ocr" -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
 elif [ -d "$ET/simulation/tests" ]; then
   cp qa/sim/tests/test_*.py "$ET/simulation/tests/"

@@ -56,6 +56,33 @@ local function synth(seed, n)
   end
 end
 for s = 1, 60 do check(synth(s, 40 + s * 5), "synth" .. s, s) end
+-- build review: long out-of-range runs (longer than HISTORY + TRIM_AT), alternating and
+-- same-direction, each followed by an adopt of every metric, then normal flights again
+local function runs(dirFn, len)
+  return function()
+    local rows, ts = {}, 0
+    local function flight(flagged, i)
+      ts = ts + 1
+      local r = { kind = "flight", ts = ts, complete = true, v = {}, flags = {} }
+      for _, k in ipairs(KEYS) do
+        r.v[k] = 100 + (ts % 17)
+        if flagged then r.flags[k] = { dir = dirFn(i) } end
+      end
+      rows[#rows + 1] = r
+    end
+    for i = 1, 15 do flight(false, i) end
+    for round = 1, 3 do
+      for i = 1, len do flight(true, i) end
+      ts = ts + 1
+      rows[#rows + 1] = { kind = "adopt", metrics = KEYS, ts = ts }
+      for i = 1, 5 do flight(false, i) end
+    end
+    return rows
+  end
+end
+check(runs(function(i) return (i % 2 == 0) and "up" or "down" end, 45), "alternating run", 3)
+check(runs(function() return "up" end, 45), "same-direction run", 4)
+check(runs(function(i) return (i % 3 == 0) and "up" or "down" end, 70), "mixed run", 5)
 -- real-shaped datasets through the parser
 for _, c in ipairs({ select(3, ...) }) do              -- dataset contents (the .py reads the files)
   local f = "dataset"

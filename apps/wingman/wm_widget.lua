@@ -146,7 +146,11 @@ return function(M)
   local function assistantTick(widget)
     wm.wakeup(os.clock())
     if M.wmset then M.wmset.refreshLive(widget, os.clock()) end   -- live values beside the sensor rows
+    local wasView = widget.curView
     widget.curView = wms.view(widget)
+    -- leaving the Detail forgets the flight's timeline (Gihad, 2026-12-22: ~20 KB held, ~40 KB
+    -- at peak); the Detail's plot stays cached, and an uncached one reads the file again in slices
+    if wasView == "detail" and widget.curView ~= "detail" then wm.dropTrace() end
     -- the Detail's pixels, a tick after its plot was built (each is a few k; 4f)
     local pixels = widget.curView == "detail" and wms.plotPixels and wms.plotPixels(widget)
     if not pixels then wm.precompute(widget.curView, widget.detailKey) end

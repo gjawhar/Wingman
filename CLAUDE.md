@@ -36,4 +36,6 @@ Use `lupa.lua54` (plain `lupa` is Lua 5.5). The harness file and source mocks ar
 - **Full-throttle RPM drops the first second of every in-air run** (Gihad, 2026-12-21). A one-time marker row makes that reading relearn once at upgrade. The RPM glitch filter and other RPM rule changes stay on hold.
 - **Compare opens from settings.** The button marks the widget, and the screen shows when settings close. This was probed on an X20RS on 1.6.6: `system.exit` doesn't close settings, and a pop-up is too small. Each side is a setup, and its figure is the median of the setup's last 10 complete flights, whenever they were flown.
 - **Wingman trims its history file** at 600 lines, back to 300 (spec section 7). Each flight takes two lines since spec 1.1 (the flight row plus its fsetup row).
+- **Tightest budget: the first full-screen paint** (the Report at 800x480, layout measured) is 9.1k of paint's 10k under the harness. Anything added to that frame has to be paid for there. Boot and in-flight wakeups keep at least 1.4k headroom (qa/budget/wm_4f.py).
+- **The usual-range fold keeps only what a range can read** (Gihad, 2026-12-22, memory): `harness/wm_range_equiv.py` proves it equals the keep-everything fold frozen in `harness/fixtures/`.
 - **Erase keeps the setups file** (PM, W-20): a setup describes the plane's hardware, not its flights.

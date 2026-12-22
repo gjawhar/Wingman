@@ -78,6 +78,15 @@ builds `Wingman-v3.1.0.zip` from the tag with the same installer rules.
 QA runs CI, the simulator and the checklist on the exact commit the ZIP came from, and
 signs off on the PR. A change after sign-off means a new build and a new sign-off.
 
+**Simulator rule (Gihad, 2026-12-22).** Every release gets one full simulator run on the
+final head: the release commit's message carries `[release]` (or the PR has the
+`release` label), which makes CI's `sim-gate` job (`qa/sim/needs_sim.py`) run it, and
+QA's sign-off links that run. Between releases the simulator runs only when settings,
+saved data or flight recording change (`DATA_PATHS` in `needs_sim.py`), on `[sim]` or a
+`sim` label, or by hand; small wording or layout changes get the quick checks, then the
+radio. A new file that reads or writes storage or settings is added to `DATA_PATHS` in
+the same PR.
+
 ### 5. Merge
 
 Gihad squash-merges the PR to main. The ZIP is then rebuilt from the merge commit

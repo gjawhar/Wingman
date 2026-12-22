@@ -13,8 +13,11 @@ steady and 10k for any tick, paint 10k, event 3k, settings page 8k. The older fi
 ## Instruction limits per callback
 
 Ethos aborts a callback past an instruction budget ("Max instructions count reached").
-Measured limits differ: 20k (Rotorflight), about 26k (an X20 on 1.6), 33-40k (paint,
-26.1.2 simulator). Our limits keep a wide margin under the tightest.
+Measured limits differ: 20k (Rotorflight), about 26k (paint, another pilot's X20 on 1.6),
+33-40k (paint, 26.1.2 simulator). Our own probe P6 on Gihad's X20RS, Ethos 1.6.6
+(2026-12-21): **paint stops between 20k and 25k; wakeup ran 200k without a stop**; an
+aborted paint does not kill the script. Our paint limit (10k) keeps half the 1.6.6 cap
+in reserve; the wakeup limits are our own margin and the guard against 26.2's caps.
 
 | Callback | 3.1.0 today (smoke, lupa, 2026-12-21) | Old limit (before 4f) | Limit (BEST_PRACTICES 4f) | Where measured |
 | --- | --- | --- | --- | --- |

@@ -21,7 +21,7 @@ DATA_PATHS = [
     r"^src/(fc_widget)\.lua$",
     r"^template/main\.lua\.in$",
     r"^FLIGHTCOUNTDATA_SPEC\.md$",
-    r"^qa/sim/",
+    r"^qa/sim/(?!model/)",   # the simulator kit (model round trip has its own workflow)
     r"^qa/fixtures/",
     r"^\.github/workflows/qa\.yml$",
 ]

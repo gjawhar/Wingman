@@ -79,6 +79,22 @@ with tempfile.TemporaryDirectory() as tmp:
     probs = build.load_check(dest, a, files)
     check("a lazy module loaded at create is caught", any("lazy module" in p for p in probs), probs)
 
+    # an app may load a lazy module in its first wakeup (Wingman's assistant): accepted
+    a, files, dest = fresh(tmp)
+    edit(os.path.join(dest, "x_app.lua"),
+         lambda s: s.replace("wakeup = function(widget) end", 'wakeup = function(widget) M.need("x_later.lua") end'))
+    probs = build.load_check(dest, a, files)
+    check("a lazy module loaded in the first wakeup is accepted", not probs, probs)
+
+    # ...but loading it in create as well still goes red
+    a, files, dest = fresh(tmp)
+    edit(os.path.join(dest, "x_app.lua"),
+         lambda s: s.replace("wakeup = function(widget) end", 'wakeup = function(widget) M.need("x_later.lua") end')
+                    .replace("M.x = X", 'M.x = X\n  M.need("x_later.lua")'))
+    probs = build.load_check(dest, a, files)
+    check("a lazy module loaded at create is caught even if wakeup loads it too",
+          any("lazy module" in p for p in probs), probs)
+
     # a callback that cannot take a nil widget is caught
     a, files, dest = fresh(tmp)
     edit(os.path.join(dest, "main.lua"), lambda s: s.replace("local function paint(widget)\n  if widget == nil then return end", "local function paint(widget)\n  local _ = widget.x"))

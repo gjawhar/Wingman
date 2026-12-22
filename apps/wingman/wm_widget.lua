@@ -1,0 +1,394 @@
+-- wm_widget.lua: Wingman's widget callbacks (the template main.lua calls them).
+--
+-- Wingman 4.0.0 is Wingman 3.1.0 lifted onto the family template: the counter, its
+-- screens and its settings are this repo's counter modules (cnt_core, ui_draw,
+-- cnt_screen, cnt_config); the assistant is the 3.1.0 wm_* modules, loaded lazily under
+-- pcall so a fault in one of them leaves the plain counter running with the reason on
+-- the status line. This file holds what 3.1.0's main.lua did: the two ticks, the
+-- repaint rules (lite slide frames, repaint only on a change, the perf row in diag.csv)
+-- and the key, wheel and touch handling.
+return function(M)
+  local core, draw, screen, config = M.core, M.draw, M.screen, M.config
+  local wm, wms                      -- the assistant, loaded by loadAssistant()
+  local lastError, loggedError, lastErrorAt = nil, nil, nil
+
+  -- The assistant's modules failed to load (a bad copy, a firmware without an API):
+  -- stand-ins keep the counter page running and say why on the status line.
+  local function nullAssistant(reason)
+    local noop = function() end
+    local cfg = { on = false, sensors = {} }
+    local a = setmetatable({ S = {}, cfg = function() return cfg end, report = function() return nil end,
+                             mark = function() return nil end, liveOn = function() return false end,
+                             state = function() return "off" end, reportState = function() return "none" end,
+                             status = function() return "bad", "Wingman failed to load: " .. string.sub(reason, 1, 50), "Wingman failed" end },
+                           { __index = function() return noop end })
+    local as = { view = function() return "home" end, event = function() return false end,
+                 paint = noop, drawReportButton = function() return nil end }
+    return a, as
+  end
+
+  local perfMark                     -- defined below; hooked into screen at load
+
+  -- What the assistant adds to the counter's screens and settings (N3: M.hooks, see
+  -- cnt_screen / cnt_config). The stand-in assistant adds its status line only.
+  local function setHooks(a, as, real)
+    M.hooks = {
+      status = a.status,
+      mark = a.mark,
+      headerButton = as.drawReportButton,
+      -- the last flight takes the chart's place with Wingman on (Gihad, 2026-11-28)
+      panel = function(widget, x, y, w, h, p, lite)
+        local c = a.cfg()
+        if c and c.on then return as.drawLastFlight(x, y, w, h, p, lite) end
+        return nil
+      end,
+      settings = real and function(widget)
+        if not M.need("wm_settings.lua") then error("wm_settings.lua did not load") end
+        return M.wmset.section(widget)
+      end or nil,
+      erase = real and function() M.wm.erase() end or nil,
+    }
+  end
+
+  local function loadAssistant()
+    if wm then return end
+    local okA, errA = pcall(function()
+      for _, f in ipairs({ "wm_flight.lua", "wm_history.lua", "wm_host.lua", "wm_screens.lua" }) do
+        if not M.need(f) then error(f .. " did not load") end
+      end
+      M.wm.init()
+    end)
+    if okA then
+      wm, wms = M.wm, M.wms
+    else
+      wm, wms = nullAssistant(tostring(errA))
+      lastError = "assistant load: " .. tostring(errA)
+      pcall(core.diag, "wm_loaderr", tostring(errA))   -- the counter keeps running without it
+    end
+    setHooks(wm, wms, okA)
+    wms.screen = screen                      -- the Report's count tile shares the counter's status words
+    screen.mark = perfMark
+  end
+  M.loadAssistant = loadAssistant
+
+  local ERROR_SHOW_SEC = 300           -- a red error line stays this long, then clears
+
+  -- Timing probe (2026-11-25): the X20RS still stuttered while this page slid in after
+  -- the paint was slimmed, so the radio now measures itself. os.clock() has 1 ms
+  -- resolution on Ethos. Paint only adds to the counters; the "perf" diag row is
+  -- written from wakeup once a minute, and only when something was painted.
+  local perf = { pn = 0, ps = 0, pm = 0, wn = 0, ws = 0, wm = 0, sec = nil, secN = 0, secMax = 0, at = nil,
+                 sect = {}, markAt = nil, ln = 0, ls = 0, rows = 0,
+                 lwN = 0, lwMax = 0, lwAsks = 0, lastWake = nil, gapMax = 0 }
+  -- lwN/lwMax/lwAsks: lite episodes, the longest wait from the last lite frame to the full
+  -- repaint and the requests that took; gapMax: the longest pause between two wakeups
+  -- (a history read at power-up stalls wakeup, and with it the follow-up repaint)
+  local PERF_FIRST_SEC, PERF_SEC = 60, 600   -- first row a minute after power-up, then every ten minutes:
+                                             -- diag.csv keeps 300 rows and the trouble rows must survive a day
+  local SECTIONS = { "hdr", "tiles", "status", "chart", "cnt", "asst", "inv" }   -- paint parts, then wakeup parts
+
+  -- screen.paintFull calls screen.mark("name") at each section's end; the time since the
+  -- previous mark is credited to that section
+  perfMark = function(name)
+    local t = os.clock()
+    if perf.markAt and t >= perf.markAt and not perf.liteFrame then perf.sect[name] = (perf.sect[name] or 0) + (t - perf.markAt) end
+    perf.markAt = t
+  end
+
+  local function perfPaint(t0, lite)
+    local dt = os.clock() - t0
+    if dt < 0 or dt > 5 then return end            -- a clock step, not a paint
+    perf.pn, perf.ps = perf.pn + 1, perf.ps + dt
+    if lite then perf.ln, perf.ls = perf.ln + 1, perf.ls + dt end
+    if dt > perf.pm then perf.pm = dt end
+    local s = os.time()
+    if s ~= perf.sec then perf.sec, perf.secN = s, 0 end
+    perf.secN = perf.secN + 1
+    if perf.secN > perf.secMax then perf.secMax = perf.secN end
+  end
+
+  local function perfWakeup(t0, now)
+    local dt = os.clock() - t0
+    if dt >= 0 and dt < 5 then
+      perf.wn, perf.ws = perf.wn + 1, perf.ws + dt
+      if dt > perf.wm then perf.wm = dt end
+    end
+    if perf.at == nil or now < perf.at then perf.at = now return end
+    if now - perf.at < (perf.rows == 0 and PERF_FIRST_SEC or PERF_SEC) then return end
+    perf.at = now
+    if perf.pn > 0 then
+      perf.rows = perf.rows + 1
+      local parts = {}
+      for _, k in ipairs(SECTIONS) do
+        -- paint sections are averaged over the full frames only (lite ones skip status and chart)
+        local n = (k == "cnt" or k == "asst" or k == "inv") and perf.wn or (perf.pn - perf.ln)
+        if n > 0 then parts[#parts + 1] = string.format("%s=%.1f", k, (perf.sect[k] or 0) * 1000 / n) end
+      end
+      pcall(core.diag, "perf", string.format("paint n=%d avg=%.1fms max=%.1fms peak/s=%d lite n=%d avg=%.1fms litewait n=%d max=%.2fs asks=%d gap=%.2fs wake n=%d avg=%.2fms max=%.1fms %s",
+        perf.pn, perf.ps * 1000 / perf.pn, perf.pm * 1000, perf.secMax,
+        perf.ln, perf.ln > 0 and perf.ls * 1000 / perf.ln or 0,
+        perf.lwN, perf.lwMax, perf.lwAsks, perf.gapMax,
+        perf.wn, perf.wn > 0 and perf.ws * 1000 / perf.wn or 0, perf.wm * 1000, table.concat(parts, " ")))
+    end
+    perf.pn, perf.ps, perf.pm, perf.secMax, perf.wn, perf.ws, perf.wm, perf.ln, perf.ls = 0, 0, 0, 0, 0, 0, 0, 0, 0
+    perf.lwN, perf.lwMax, perf.lwAsks, perf.gapMax = 0, 0, 0, 0
+    perf.sect = {}
+  end
+
+  local function counterTick()
+    core.init()
+    core.service()
+    core.checkModel()
+    core.poll()
+    core.view(os.time())             -- the counter's view is built here, never in paint
+  end
+
+  local function assistantTick(widget)
+    wm.wakeup(os.clock())
+    if M.wmset then M.wmset.refreshLive(widget, os.clock()) end   -- live values beside the sensor rows
+    local wasView = widget.curView
+    widget.curView = wms.view(widget)
+    -- leaving the Detail forgets the flight's timeline (Gihad, 2026-12-22: ~20 KB held, ~40 KB
+    -- at peak); the Detail's plot stays cached, and an uncached one reads the file again in slices
+    if wasView == "detail" and widget.curView ~= "detail" then wm.dropTrace() end
+    -- the Detail's pixels, a tick after its plot was built (each is a few k; 4f)
+    local pixels = widget.curView == "detail" and wms.plotPixels and wms.plotPixels(widget)
+    if not pixels then wm.precompute(widget.curView, widget.detailKey) end
+    if widget.curView == "compare" then                -- W-24: loaded the first time it opens (rule 4c)
+      if not M.wmcmp then
+        local ok, err = pcall(M.need, "wm_compare.lua")
+        if not ok or not M.wmcmp then pcall(core.diag, "wm_loaderr", tostring(err)) widget.view = "home" end
+      elseif M.wmcmp then
+        local ok, err = pcall(M.wmcmp.wakeup, widget)
+        if not ok then pcall(core.diag, "wm_cmperr", tostring(err)) widget.view, widget.cmp = "home", nil end
+      end
+    end
+    if widget.curView == "home" and wm.cfg().on then wms.preparePanel() end   -- the last-flight panel's strings
+    -- the pop-up's Show details button sends every widget to the Report
+    if wm.S.wantId and wm.S.wantId ~= widget.wantSeen then
+      widget.wantSeen = wm.S.wantId
+      widget.view, widget.sel = "report", 1
+    end
+  end
+
+  -- Lite slide frames (2026-11-25). While a page slides in or out Ethos repaints the
+  -- widget on every frame, and a full home page costs ~83 ms on the X20RS (16 header,
+  -- 29 tiles, 4 status, 34 chart; each drawText 1-3 ms). Paints closer together than
+  -- LITE_GAP can only be frames of a slide (the idle page repaints at most once a
+  -- second), so those frames skip the chart's text and the status line. A quarter of a
+  -- second after the last frame, wakeup asks for one full repaint.
+  -- A frame this widget asked for itself (a state change, a key, the pop-up, this very
+  -- request) is never lite, however close to the last one: those are the pairs that
+  -- happen at rest (a countdown starting just before a second boundary, Live -> home).
+  -- The slide frames are the only paints nobody asked for. widget.wantPaint marks ours.
+  local LITE_GAP = 0.25
+  local LITE_RETRIES = 4     -- full-repaint requests after a slide before giving up (a page
+                             -- hidden mid-slide is repainted by Ethos when it next slides in)
+  local LITE_RUN = 8         -- consecutive lite frames before one full frame is forced anyway: should a
+                             -- neighbouring widget keep every frame coming fast, the text still shows
+  local LITE_BOOT_GRACE = 15 -- seconds after power-up with no lite frames: Ethos is slow to honour the
+                             -- follow-up repaint right after boot (measured 2026-11-25: a bare page for
+                             -- 1.08 s on the first slide, 0.25 s on every later one)
+
+  local function liteTick(widget)
+    if not widget.liteShown then return end
+    local t = os.clock()
+    if not widget.lastPaintAt or t < widget.lastPaintAt or t - widget.lastPaintAt < LITE_GAP then return end
+    if widget.liteAskedAt and t >= widget.liteAskedAt and t - widget.liteAskedAt < LITE_GAP then return end
+    if (widget.liteAsked or 0) >= LITE_RETRIES then widget.liteShown = false return end
+    widget.liteAsked, widget.liteAskedAt = (widget.liteAsked or 0) + 1, t
+    widget.wantPaint = true
+    lcd.invalidate()
+  end
+
+  -- Repaint at once on a state change; twice a second on the Live view; once a second
+  -- on the home view only while something there moves (the countdown, a pill). An idle
+  -- home page (10k instructions, 250 lcd calls) is otherwise left alone.
+  local function invalidateTick(widget, now)
+    local view = widget.curView or wms.view(widget)
+    local v = core.cachedView(now)
+    local day = core.today(now)
+    local cs, ver, ready, ws = core.counter().state, core.S.version, core.ready(), wm.state()
+    local changed = cs ~= widget.lastCs or ver ~= widget.lastVer or ready ~= widget.lastReady or view ~= widget.lastView
+      or widget.sel ~= widget.lastSel or widget.detailSel ~= widget.lastDetailSel or ws ~= widget.lastWs
+      or v.just ~= widget.lastJust or v.note ~= widget.lastNote or day ~= widget.lastDay or v.error ~= widget.lastErr
+      or wm.S.reportCache ~= widget.lastRep or wm.S.detailCache ~= widget.lastDet or widget.detailKey ~= widget.lastDetailKey
+    local half = view == "live" and math.floor(os.clock() * 2) or 0
+    local homeMoving = cs == "counting" or v.just ~= nil or v.note ~= nil
+    local homeLike = view == "home" or (view == "report" and widget.homeReport == true)
+    local periodic = (view == "live" and (now ~= widget.lastInvalidate or half ~= widget.lastHalf))
+      or (homeLike and homeMoving and now ~= widget.lastInvalidate)
+    if changed or periodic then
+      widget.lastCs, widget.lastVer, widget.lastReady, widget.lastView = cs, ver, ready, view
+      widget.lastSel, widget.lastDetailSel, widget.lastWs = widget.sel, widget.detailSel, ws
+      widget.lastJust, widget.lastNote, widget.lastDay, widget.lastErr = v.just, v.note, day, v.error
+      widget.lastRep, widget.lastDet, widget.lastDetailKey = wm.S.reportCache, wm.S.detailCache, widget.detailKey
+      widget.lastInvalidate, widget.lastHalf = now, half
+      widget.wantPaint = true
+      lcd.invalidate()
+    end
+  end
+
+  M.widget = {}
+  local W = M.widget
+
+  -- No core.init here: it binds the model and reads its whole log, ~97k instructions on
+  -- a 1,000-flight log (QA, 26.2.1 simulator: 3.1.0 hit the create limit there). The
+  -- first wakeup does it (counterTick); until then paint shows "Loading...".
+  -- The assistant's modules load on the first wakeup (or paint, settings) instead, so
+  -- create stays a module load (rule 4b) and a fault there never stops the counter.
+  function W.create(widget)
+    widget.pending, widget.lastInvalidate, widget.lastState = {}, 0, nil
+    widget.view, widget.sel, widget.wantSeen, widget.createdAt = "home", 1, 0, os.clock()
+    return widget
+  end
+
+  function W.wakeup(widget)
+    if core.S.bootAt == nil then
+      -- power-up: the counter finds its model this tick and the assistant starts on the
+      -- next, so the two never share a tick (rule 4e)
+      local ok, err = pcall(counterTick)
+      if not ok then lastError = "wakeup: " .. tostring(err) end
+      return
+    end
+    loadAssistant()
+    local t0 = os.clock()
+    perf.markAt, perf.liteFrame = t0, false
+    if perf.lastWake and t0 >= perf.lastWake and t0 - perf.lastWake > perf.gapMax then perf.gapMax = t0 - perf.lastWake end
+    perf.lastWake = t0
+    -- the counter and the assistant are wrapped separately: a fault in one half
+    -- must not stop the other from running every tick
+    local ok, err = pcall(counterTick)
+    if not ok then lastError = "wakeup: " .. tostring(err) end
+    if ok and widget.applyLater and core.ready() then
+      widget.applyLater = nil
+      ok, err = pcall(config.apply, widget)
+      if not ok then lastError = "settings: " .. tostring(err) end
+      pcall(core.view, os.time())        -- paint reads the cached view: rebuild it now
+    end
+    perfMark("cnt")
+    ok, err = pcall(assistantTick, widget)
+    if not ok then lastError = "assistant: " .. tostring(err) end
+    perfMark("asst")
+    local now = os.time()
+    if lastError and lastError ~= loggedError then
+      loggedError, lastErrorAt = lastError, now
+      pcall(core.diag, "wm_error", lastError)
+    elseif lastError and lastErrorAt and now - lastErrorAt > ERROR_SHOW_SEC then
+      lastError = nil                  -- shown long enough; the diag row keeps it
+    end
+    pcall(invalidateTick, widget, now)
+    pcall(liteTick, widget)
+    perfMark("inv")
+    pcall(perfWakeup, t0, now)
+  end
+
+  function W.paint(widget)
+    loadAssistant()
+    local t0 = os.clock()
+    perf.markAt = t0
+    local w, h = lcd.getWindowSize()
+    widget.winW, widget.winH = w, h                 -- wakeup prepares size-bound work (the Detail's pixels)
+    widget.full = screen.layout(w, h) == "full"   -- only the full-page slot has the Wingman views
+    local view = wms.view(widget)
+    local asked = widget.wantPaint == true
+    widget.wantPaint = nil
+    -- the page that shows when the model screen slides in: the counter, the counts page, or
+    -- the Report when it is Wingman's home (3.1)
+    local homeLike = view == "home" or (view == "report" and widget.homeReport == true)
+    widget.lite = not asked and homeLike and widget.full and widget.lastPaintView == view
+      and widget.lastPaintAt ~= nil and t0 >= widget.lastPaintAt and t0 - widget.lastPaintAt < LITE_GAP
+      and (widget.liteRun or 0) < LITE_RUN
+      and (widget.createdAt == nil or t0 < widget.createdAt or t0 - widget.createdAt >= LITE_BOOT_GRACE)
+    if widget.lite then
+      widget.liteAt = t0
+    elseif widget.liteShown and widget.liteAt and t0 >= widget.liteAt then
+      local wait = t0 - widget.liteAt                 -- a lite episode ends: how long the bare page stayed up
+      perf.lwN = perf.lwN + 1
+      if wait > perf.lwMax then perf.lwMax, perf.lwAsks = wait, widget.liteAsked or 0 end
+    end
+    widget.lastPaintAt, widget.lastPaintView, widget.liteShown = t0, view, widget.lite
+    widget.liteRun = widget.lite and (widget.liteRun or 0) + 1 or 0
+    perf.liteFrame = widget.lite        -- section times are collected from full frames only
+    if not widget.lite then widget.liteAsked, widget.liteAskedAt = nil, nil end
+    wm.S.inPaint = true              -- nothing heavy is built while this is set
+    local ok, err
+    if widget.full then
+      ok, err = pcall(wms.paint, widget, w, h, view)
+    elseif wms.paintSmall then
+      ok, err = pcall(wms.paintSmall, widget, w, h)     -- 4.0: result + mini counter (W-21)
+    else
+      ok, err = pcall(screen.paint, w, h, core.counter(), core.cfg(), nil, widget)   -- the stand-in assistant
+    end
+    wm.S.inPaint = false
+    pcall(wm.painted)
+    widget.liveFields = nil        -- the form is closed once we paint; stop refreshing its fields
+    if not ok then lastError = "paint: " .. tostring(err) end
+    if lastError then
+      lcd.color(lcd.RGB(255, 93, 93))
+      pcall(lcd.font, FONT_XS)
+      lcd.drawText(4, h - 16, string.sub("Wingman error " .. lastError, 1, 120))
+    end
+    pcall(perfPaint, t0, widget.lite)
+  end
+
+  -- Key, wheel and touch handling. Ethos 1.6 gives an event handler the same small
+  -- instruction budget as a paint (seen on the X20RS 2026-11-23: a wheel turn that
+  -- rebuilt the history ranges hit "Max instructions count reached"), so the
+  -- handler only ever reads what wakeup has cached; anything missing is built by
+  -- the next wakeup's precompute.
+  function W.event(widget, category, value, x, y)
+    if not wm then return false end
+    wm.S.inPaint = true
+    local ok, handled = pcall(wms.event, widget, category, value, x, y)
+    wm.S.inPaint = false
+    if not ok then lastError = "event: " .. tostring(handled) return false end
+    if handled then widget.wantPaint = true lcd.invalidate() end
+    return handled == true
+  end
+
+  function W.configure(widget)
+    loadAssistant()
+    pcall(wm.formOpened)
+    local ok, err = pcall(config.build, widget)
+    if not ok then lastError = "configure: " .. tostring(err) end
+  end
+
+  -- Settings are the model's, shared by every widget on it (core.cfg, wm.cfg).
+  -- Each widget still saves a copy through Ethos; the newest copy found at
+  -- power-up wins. Ethos calls write() on every change and at shutdown, so it
+  -- also flushes any Wingman rows that could not be written yet.
+  function W.read(widget)
+    loadAssistant()
+    -- storage.read is positional (BEST_PRACTICES 2): one statement per read, in exactly
+    -- W.write's order, never inside a table constructor (its order is not guaranteed)
+    local sw = storage.read("switch")
+    local delay = storage.read("delay")
+    local one = storage.read("onePerCycle")
+    local border = storage.read("border")
+    local at = storage.read("cfgAt")
+    pcall(core.adoptCfg, { switch = sw, delay = delay, onePerCycle = one, border = border, at = at })
+    pcall(wm.adoptStored)
+  end
+
+  function W.write(widget)
+    loadAssistant()
+    local cfg = core.stampCfg()
+    storage.write("switch", cfg.switch)
+    storage.write("delay", cfg.delay)
+    storage.write("onePerCycle", cfg.onePerCycle)
+    storage.write("border", cfg.border)
+    storage.write("cfgAt", cfg.at)
+    pcall(wm.store, cfg.at)
+    pcall(wm.commitSensorChanges)
+    -- undo, erase and flights before act on the log: before the first wakeup has read
+    -- it they wait for one that has (W.wakeup), so nothing picked is dropped
+    if core.ready() then
+      local ok, err = pcall(config.apply, widget)
+      if not ok then lastError = "settings: " .. tostring(err) end
+    else
+      widget.applyLater = true
+    end
+    pcall(wm.flush)
+  end
+end

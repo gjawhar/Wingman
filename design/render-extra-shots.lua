@@ -90,6 +90,9 @@ lcd = {
       curPen == DOTTED and ' stroke-dasharray="2 3"' or '')
   end,
   pen = function(v) curPen = v end,
+  drawFilledTriangle = function(x1, y1, x2, y2, x3, y3)
+    ops[#ops + 1] = string.format('<polygon points="%d,%d %d,%d %d,%d" fill="%s"/>', x1, y1, x2, y2, x3, y3, curCol)
+  end,
   drawFilledCircle = function(x, y, r)
     -- Ethos fills a (2r+1) px disc; r + 0.5 reproduces that footprint
     ops[#ops + 1] = string.format('<circle cx="%.1f" cy="%.1f" r="%.1f" fill="%s"/>', x + 0.5, y + 0.5, r + 0.5, curCol)
@@ -148,20 +151,32 @@ local function monthsOfFlying(counts, today)
   return rows
 end
 
-local W, CORE   -- current widget instance, its core
+local W, CORE, WM   -- current widget instance, its core, Wingman's host (4.0)
 
 local function freshBoot()
   local m = assert(loadfile("main.lua"))()
   m.init()
-  CORE = m.core
+  CORE = m.core or (m.M and m.M.core)
+  WM = m.M   -- the app table; its .wm appears once Wingman loads
   W = REG.create()
   REG.read(W)
+  -- 4.0 loads the counter log and the flight history in slices across wakeups (rule 4e):
+  -- tick until both are in, as the radio does in its first fraction of a second
+  if m.M then
+    for _ = 1, 400 do
+      REG.wakeup(W)
+      local wmod = m.M.wm
+      if not CORE.S.job and wmod and wmod.S and not (wmod.S.ld or wmod.S.find)
+         and (wmod.S.loadedKey ~= nil or wmod.S.loadError ~= nil) then break end
+    end
+  end
 end
 
 local shots = {}
 local function shot(name, w, h, note)
   CW, CH = w, h
   ops = {}
+  W.winW, W.winH = w, h       -- the slot's size, known from earlier frames on the radio (4.0 Detail pixels)
   REG.wakeup(W)
   REG.paint(W)
   local bg = DARK and "#2c2c2c" or "#dcdcdc"   -- Ethos's own screen colour behind the widget
@@ -169,6 +184,7 @@ local function shot(name, w, h, note)
   f:write(string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" font-family="Roboto,Helvetica,Arial,sans-serif"><rect width="%d" height="%d" fill="%s"/>\n',
     w, h, w, h, w, h, bg))
   f:write(table.concat(ops, "\n")); f:write("\n</svg>\n"); f:close()
+  for i = #shots, 1, -1 do if shots[i].name == name then table.remove(shots, i) end end   -- a re-shot replaces
   shots[#shots + 1] = { name = name, w = w, h = h, note = note or "" }
 end
 
@@ -341,6 +357,92 @@ do
   shot("fs_detail_runup", 800, 480, "x")
   W.view, W.detailKey, W.detailSel = "detail", "t2max", nil
   shot("std_detail_t2", 784, 294, "x")
+  if WM and WM.wm then
+    local APP_M = WM
+    local WM = WM.wm
+    -- 4.0 detail redraw with a timeline: a made-up 12-minute trace for the last flight
+    local rep = WM.report()
+    local tr = { n = 0, t = {}, rpm = {}, t1 = {}, t2 = {}, volt = {}, vfr24 = {}, vfr9 = {}, rssi24 = {}, rssi9 = {}, eng = {} }
+    for i = 1, 300 do
+      local s = i * 2.4
+      local warm = math.min(1, s / 300)
+      tr.n = i
+      tr.t[i] = s
+      tr.rpm[i] = (i % 25 < 8) and 6650 or 3100
+      tr.t1[i] = 150 + 72 * warm + (i % 7)
+      tr.t2[i] = 150 + 140 * warm + (i % 9) + ((i > 200 and i < 240) and 8 or 0)
+      tr.volt[i], tr.eng[i] = 7.9, 1
+      tr.vfr24[i], tr.vfr9[i], tr.rssi24[i], tr.rssi9[i] = false, false, false, false
+    end
+    WM.S.traceCache, WM.S.detailCache = { ts = rep.ts, trace = tr, counted = 150 }, nil
+    for _ = 1, 4 do REG.wakeup(W) end
+    shot("std_detail_t2_trace", 784, 294, "4.0 detail with a timeline (made-up trace)")
+    W.detailSel = nil
+    shot("fs_detail_t2_trace", 800, 480, "4.0 detail at full screen (made-up trace)")
+    W.view, W.detailKey, W.detailSel = "detail", "t1max", nil
+    for _ = 1, 4 do REG.wakeup(W) end
+    shot("std_detail_t1_trace", 784, 294, "4.0 detail, a normal reading")
+    -- 4.0: full-throttle RPM right after the upgrade marker: one line where the bars go
+    if APP_M and APP_M.wmh then
+      local Hh = APP_M.wmh
+      Hh.addRow(Hh.sensorLine(os.time() - 86400 * 30, "ftRpm", "4.0 full-throttle rule"))   -- before every flight shown: as on the radio after the upgrade
+      WM.S.detailCache, WM.S.reportCache = nil, nil
+      W.view, W.detailKey, W.detailSel = "detail", "ftRpm", nil
+      for _ = 1, 4 do REG.wakeup(W) end
+      shot("std_detail_ft_relearn", 784, 294, "4.0 detail, full-throttle RPM relearning (no bars yet)")
+      W.detailSel = nil
+      for _ = 1, 2 do REG.wakeup(W) end
+      shot("fs_detail_ft_relearn", 800, 480, "4.0 detail, full-throttle RPM relearning at full screen")
+    end
+    -- 4.0 Compare (W-24): the last 4 flights on setup 1 (new carb, 24x10), the rest
+    -- before any setup; a second plane with its own flights
+    local last4 = {}
+    for i = #ts - 3, #ts do last4[tostring(ts[i])] = true end
+    local out = {}
+    for line in FS[DATA .. "M1_wm.csv"]:gmatch("[^\n]+") do
+      out[#out + 1] = line
+      local t = line:match("^(%d+),flight,")
+      if t and last4[t] then out[#out + 1] = t .. ",fsetup,1" end
+    end
+    FS[DATA .. "M1_wm.csv"] = table.concat(out, "\n") .. "\n"
+    FS[DATA .. "M1_setups.csv"] = ts[#ts - 3] .. ",setup,1,GP-76,24,10,New carb\n"
+    local carf = {}
+    for i = 1, 8 do
+      carf[#carf + 1] = wmRow(ts[i], { dur = 400, t1 = 278 + i % 5, t2 = 304 + i % 4, ru = 7120 + i * 5, ft = 7380 + i * 7,
+        sag = 0.26, vfr24 = 82, vfr9 = 83, r24 = 41, r9 = 46 }, words())
+    end
+    FS[DATA .. "M2_wm.csv"] = table.concat(carf)
+    local idx = CORE.S.index
+    idx[#idx + 1] = { key = "M2", file = "carf.bin", rxid = "", name = "CARF EXTRA 330", created = "", v1 = "" }
+    WM.S.loadedKey, WM.S.setupKey, WM.S.loadTriedAt = nil, nil, nil
+    for _ = 1, 400 do REG.wakeup(W) if WM.S.loadedKey and WM.S.setupKey == CORE.S.key and not WM.S.sj then break end end
+    W.view, W.cmp = "compare", nil
+    for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
+    shot("std_compare_self", 784, 294, "4.0 Compare: this plane's setup vs its flights before any setup")   -- first: the size reaches wakeup
+    shot("std_compare_self", 784, 294, "4.0 Compare: this plane's setup vs its flights before any setup")
+    shot("fs_compare_self", 800, 480, "4.0 Compare at full screen")   -- first: the size reaches wakeup
+    shot("fs_compare_self", 800, 480, "4.0 Compare at full screen")
+    M_EVENT = true
+    REG.event(W, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
+    for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
+    shot("std_compare_other", 784, 294, "4.0 Compare: against another plane")   -- first: the size reaches wakeup
+    shot("std_compare_other", 784, 294, "4.0 Compare: against another plane")
+    shot("fs_compare_other", 800, 480, "4.0 Compare: another plane at full screen")   -- first: the size reaches wakeup
+    shot("fs_compare_other", 800, 480, "4.0 Compare: another plane at full screen")
+    W.view, W.cmp = "home", nil
+    table.remove(idx)
+    FS[DATA .. "M2_wm.csv"], FS[DATA .. "M1_setups.csv"] = nil, nil
+    -- nothing else to compare with: no setups and no other plane with a flight (copy E15)
+    WM.S.loadedKey, WM.S.setupKey, WM.S.setup, WM.S.loadTriedAt = nil, nil, nil, nil
+    for _ = 1, 400 do REG.wakeup(W) if WM.S.loadedKey and WM.S.setupKey == CORE.S.key and not WM.S.sj then break end end
+    W.view, W.cmp = "compare", nil
+    for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
+    for _, sz in ipairs({ { "std", 784, 294 }, { "fs", 800, 480 } }) do
+      shot(sz[1] .. "_compare_empty", sz[2], sz[3], "4.0 Compare: nothing to compare with yet")   -- first: the size reaches wakeup
+      shot(sz[1] .. "_compare_empty", sz[2], sz[3], "4.0 Compare: nothing to compare with yet")
+    end
+    W.view, W.cmp = "home", nil
+  end
   W.view = "home"
   local LV = { ["LEFT TEMP"] = 221, ["RIGHT TEMP"] = 268, ["ENGINE RPM"] = 6290, ["RxBatt"] = 7.9 }
   for k, n in pairs({ rpm = "ENGINE RPM", t1 = "LEFT TEMP", t2 = "RIGHT TEMP", volt = "RxBatt" }) do

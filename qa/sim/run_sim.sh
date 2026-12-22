@@ -151,7 +151,21 @@ PY
 $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1
 $RUN wait 4000 --port $PORT > /dev/null 2>&1
 dismiss
-if [ -d "$ET/simulation/tests" ]; then
+ALWAYS_ON=""; grep -q 'return { on = true, kill = nil' "$APP/wm_host.lua" 2>/dev/null && ALWAYS_ON=1
+if [ -n "${WM_SKIP_OCR:-}" ]; then
+  note "screen tests skipped in this job (WM_SKIP_OCR): the whole-flight job"
+elif [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
+  # 4.x: plane health always on (W-01). Seed made-up setups (spec 1.1) for Compare, then the
+  # settings form, the Plane rows and the Compare screen through the real UI.
+  python3 qa/sim/seed_setups.py "$ST/scripts/FlightCountData" | tr '\n' ' ' | sed 's/^/setups seeded: /' >> "$OUT/summary.txt"; echo >> "$OUT/summary.txt"
+  $RUN reload all --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1; dismiss
+  $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1; $RUN wait 5000 --port $PORT > /dev/null 2>&1
+  cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
+  ( cd "$ET/simulation" && timeout 900 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr" wingman_settings4 ) > "$OUT/ocr.txt" 2>&1
+  OCR_EXIT=$?; [ $OCR_EXIT -eq 0 ] || FAILS="$FAILS ocr-test"
+  note "ocr 4.x exit $OCR_EXIT: $(grep -E 'QA OCR (row|settings reached|Propeller|after settings|compare|report)|FAIL|PASS' "$OUT/ocr.txt" | tr '\n' ' ' | head -c 2600)"
+  find "$OUT/ocr" -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
+elif [ -d "$ET/simulation/tests" ]; then
   cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
   ( cd "$ET/simulation" && timeout 600 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr" wingman_assistant ) > "$OUT/ocr.txt" 2>&1
   OCR_EXIT=$?; [ $OCR_EXIT -eq 0 ] || FAILS="$FAILS ocr-test"
@@ -166,7 +180,7 @@ step "fixture build: assistant on by default (QA only, never shipped)"
 # A fresh widget has nothing stored (no "wmAt"), so it runs on defaultCfg(): the fixture
 # starts that with the assistant on. Everything else is the app under test, byte for byte
 # (the diff is printed below).
-if [ "$APP" = "Wingman" ] && grep -q 'return { on = false, kill = nil' "$ST/scripts/Wingman/wm_host.lua"; then
+if [ "$(basename "$APP")" = "Wingman" ] && grep -q 'local st = storage.read("wmAt")' "$ST/scripts/Wingman/wm_host.lua"; then
   if [ -d "$FIX_SEED/scripts/FlightCountData" ]; then seed_data "$FIX_SEED"; note "fixture data: $FIX_SEED"; fi
   sed -i 's/return { on = false, kill = nil/return { on = true, kill = nil/' "$ST/scripts/Wingman/wm_host.lua"
   # a stored copy from an earlier widget would override the defaults: the fixture ignores it
@@ -206,6 +220,47 @@ PY
     $RUN wait 6000 --port $PORT > /dev/null 2>&1
     shot "13-live-$LAYOUT"
   done
+  # In-flight run (WM_FLIGHT=1): a whole made-up flight through the replay, every sampling
+  # tick and the Live screen's paint on real firmware, then the flight closes and the Report
+  # is written. Fails on an instruction-limit line or a Lua error; reads the new flight row.
+  if [ -n "${WM_FLIGHT:-}" ]; then
+    FSECS="${WM_FLIGHT_SECS:-360}"
+    # The model goes on first, with no replay file; then one reload starts the replay in a
+    # single app state. (Reload, then apply, restarted the app 3 s into the flight: the first
+    # state's counted flight was written as an incomplete row, like a power loss mid-air, and
+    # the second state flew it again, so one replay gave two rows. QA, 2026-12-22.)
+    $RUN applyModelJson "$OUT/model-fx-full_screen_borderless.json" --port $PORT > /dev/null 2>&1
+    $RUN wait 2000 --port $PORT > /dev/null 2>&1
+    python3 qa/sim/make_flight_replay.py "$ST/scripts/Wingman/replay.csv" "$FSECS" > /dev/null
+    $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-before.json" 2>&1
+    $RUN reload all --port $PORT > /dev/null 2>&1
+    $RUN wait 3000 --port $PORT > /dev/null 2>&1
+    dismiss
+    T0=$(date +%s); HALF=$((FSECS / 2)); SHOT_MID=""
+    while [ $(( $(date +%s) - T0 )) -lt $((FSECS + 40)) ]; do
+      $RUN wait 15000 --port $PORT > /dev/null 2>&1
+      if [ -z "$SHOT_MID" ] && [ $(( $(date +%s) - T0 )) -ge $HALF ]; then shot "14-in-flight"; SHOT_MID=1; fi
+    done
+    shot "15-after-flight"
+    $RUN getLog --port $PORT > "$OUT/log-flight.json" 2>&1
+    $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-after.json" 2>&1
+    FB=$(grep -o ',flight,' "$OUT/wm-before.json" | wc -l); FA=$(grep -o ',flight,' "$OUT/wm-after.json" | wc -l)
+    note "in-flight run: ${FSECS} s replay, M1_wm.csv flight rows $FB -> $FA"
+    note "in-flight new rows: $(python3 -c 'import json,sys
+def rows(p):
+    t = open(p).read()
+    try: t = json.loads(t)
+    except Exception: pass
+    t = t if isinstance(t, str) else json.dumps(t)
+    return [l for l in t.replace("\\n", "\n").splitlines() if ",flight," in l or ",fsetup," in l or ",shown" in l]
+b, a = rows(sys.argv[1]), rows(sys.argv[2])
+print(" || ".join(a[len(b) - len(a):] if len(a) > len(b) else a[-3:]))' "$OUT/wm-before.json" "$OUT/wm-after.json" 2>&1 | head -c 1500)"
+    note "in-flight instruction-limit lines: $(grep -oE '[^"]{0,80}Max instructions[^"]{0,40}' "$OUT/log-flight.json" | head -3 | tr '\n' ' ')"
+    grep -q "Max instructions" "$OUT/log-flight.json" && FAILS="$FAILS in-flight-instruction-limit"
+    grep -qE '(attempt to|stack traceback|\.lua:[0-9]+:|Wingman failed to load)' "$OUT/log-flight.json" && FAILS="$FAILS in-flight-lua-error"
+    [ "$FA" -gt "$FB" ] || FAILS="$FAILS in-flight-no-flight-row"
+    [ "$FA" -le $((FB + 1)) ] || FAILS="$FAILS in-flight-more-than-one-flight-row"
+  fi
   rm -f "$ST/scripts/Wingman/replay.csv"
   $RUN getLog --port $PORT > "$OUT/log-fx.json" 2>&1
   # a Lua error, not the firmware's own file log (f_unlink of a missing trace slot is normal)

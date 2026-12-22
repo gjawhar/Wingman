@@ -12,8 +12,12 @@ except ImportError:
     import lupa
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-os.chdir(os.path.join(ROOT, "Wingman"))
+# --dist runs the same checks against the built 4.x app (python3 tools/build.py wingman)
+DIST = "--dist" in sys.argv
+os.chdir(os.path.join(ROOT, "dist", "Wingman") if DIST else os.path.join(ROOT, "Wingman"))
 lua = lupa.LuaRuntime(unpack_returned_tuples=True)
+if DIST:
+    lua.execute("DIST_MODE = true")
 test = open(os.path.join(ROOT, "harness", "wm_smoke.lua"), encoding="utf-8").read()
 try:
     lua.execute(test)

@@ -17,18 +17,28 @@ except ImportError:
     import lupa
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "Wingman")
+# Wingman 4's modules (apps/wingman, family module shape) by default; --ref runs the same
+# scenarios on 3.1.0 as released (Wingman/), which returned its table directly.
+REF = "--ref" in sys.argv
+if REF:
+    sys.argv.remove("--ref")
+SRC = os.path.join(ROOT, "Wingman") if REF else os.path.join(ROOT, "apps", "wingman")
 DT = 0.27
 lua = lupa.LuaRuntime(unpack_returned_tuples=True)
+MODS = lua.table()
 
 
-def load(name):
+def load(name, key):
     with open(os.path.join(SRC, name), encoding="utf-8") as fh:
-        return lua.execute(fh.read())
+        r = lua.execute(fh.read())
+    if REF:
+        return r
+    r(MODS)
+    return MODS[key]
 
 
-F = load("wm_flight.lua")
-H = load("wm_history.lua")
+F = load("wm_flight.lua", "wmf")
+H = load("wm_history.lua", "wmh")
 T = lua.table_from
 
 fails = []
@@ -85,7 +95,8 @@ def inp(now, **kw):
 
 # ---------------------------------------------------------------- synthetic scenarios
 
-def scenario_full_flight(host, base=0.0, t2peak=280.0, ft_rpm=6700.0, kill_at=400.0, runup=True, ft_total=None):
+def scenario_full_flight(host, base=0.0, t2peak=280.0, ft_rpm=6700.0, kill_at=400.0, runup=True, ft_total=None,
+                         ft_low_first=0.0):
     """Ground start, optional 4 s run-up, count at 60 s, flight, kill. Returns the summary."""
     F.reset(T(dict(cylinders=host.cylinders)))
     t = base
@@ -105,6 +116,8 @@ def scenario_full_flight(host, base=0.0, t2peak=280.0, ft_rpm=6700.0, kill_at=40
                 thr = 1000  # only ft_total seconds of full throttle in the whole flight
         elif rel >= 60 and (rel % 60) < 20:
             thr = 1000  # 20 s of full throttle every minute in flight
+            if (rel % 60) < 1.0:
+                rpm = ft_rpm - ft_low_first  # the engine clearing in the first second of a run
         warm = min(1.0, max(0.0, (rel - 60) / 120))
         t1 = 150 + 70 * warm
         t2 = 150 + (t2peak - 150) * warm
@@ -483,9 +496,29 @@ def replay_logs(logdir):
         print("every compared value matches analysis/flights3.json within tolerance")
 
 
+def test_ft_settle():
+    """4.0 (Gihad, 2026-12-21): the first second of each in-air full-throttle run is dropped,
+    and it does not count toward the 10 s either."""
+    if REF:
+        return
+    print("full-throttle first second")
+    H.reset()
+    host = Host()
+    sm = scenario_full_flight(host, ft_low_first=900.0)
+    check(sm is not None and sm["ftRpm"] is not None and abs(sm["ftRpm"] - 6700) < 20,
+          "first second of each run dropped: ftRpm %s" % (sm and sm["ftRpm"]))
+    # 20 s runs from 60 s to the kill at 400 s: about 6 runs, each 1 s shorter
+    check(sm is not None and 100 <= sm["ftSec"] <= 116, "dropped seconds do not count: ftSec %s" % (sm and sm["ftSec"]))
+    H.reset()
+    host = Host()
+    sm = scenario_full_flight(host, ft_total=10.6)
+    check(sm is not None and sm.get("ftRpm") is None, "10.6 s at full throttle is under 10 s once the first is dropped: %s" % (sm and sm.get("ftRpm")))
+
+
 if __name__ == "__main__":
     test_synthetic()
     test_auto_adopt()
+    test_ft_settle()
     if len(sys.argv) > 1:
         replay_logs(sys.argv[1])
     sys.exit(1 if fails else 0)

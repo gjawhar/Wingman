@@ -1,0 +1,19 @@
+{
+  "id": "wingman",
+  "name": "Wingman",
+  "key": "flcnt20",
+  "folder": "Wingman",
+  "zipName": "Wingman",
+  "prefix": "wm_",
+  "version": "4.0.0",
+  "tagPrefix": "wingman-v",
+  "releasesUrl": "https://github.com/gjawhar/Wingman/releases",
+  "introduction": "Plane health for gas models: spoken limits, a live pre-flight screen, a flight report against the plane's usual range, plane and setup comparison, and a built-in flight counter. Shares its counts with Flight Count.",
+  "releasable": true,
+  "modules": {
+    "core": ["shared/counter/cnt_core.lua", "shared/ui/ui_draw.lua", "shared/counter/cnt_screen.lua",
+             "shared/counter/cnt_config.lua", "apps/wingman/wm_widget.lua"],
+    "lazy": ["apps/wingman/wm_flight.lua", "apps/wingman/wm_history.lua", "apps/wingman/wm_host.lua",
+             "apps/wingman/wm_screens.lua", "apps/wingman/wm_settings.lua", "apps/wingman/wm_compare.lua"]
+  }
+}

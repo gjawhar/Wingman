@@ -24,14 +24,34 @@ end)
 -- The real 3.1.0 counter core on real firmware storage: finds or creates
 -- FlightCountData, binds the loaded model, reads its log in 2 KB chunks.
 try("core", function()
-  local chunk, err = loadfile("/scripts/Wingman/core.lua")
-  if not chunk then error("loadfile: " .. tostring(err)) end
-  local core = chunk()
+  local core
+  local chunk, err = loadfile("/scripts/Wingman/core.lua")      -- 3.1.0 layout
+  if chunk then core = chunk()
+  else                                                          -- 4.x template layout
+    chunk, err = loadfile("/scripts/Wingman/cnt_core.lua")
+    if not chunk then error("loadfile: " .. tostring(err)) end
+    local M = { app = { id = "wingman", name = "Wingman", version = "4.x" } }
+    chunk()(M); core = M.core; core.APP = "wingman"
+  end
   core.init()
-  for _ = 1, 3 do core.service() end
+  for _ = 1, 400 do core.service(); if not core.ready or core.ready() then break end end
   local v = core.view(os.time())
   return string.format("app=%s v=%s key=%s ready=%s lifetime=%s error=%s dir=%s", tostring(core.APP),
     tostring(core.VERSION), tostring(core.S.key), tostring(v.ready), tostring(v.lifetime), tostring(v.error), tostring(core.S.dir))
+end)
+-- Wingman 4.x Compare needs: the triangle call for its arrows, the middle dot in its fonts
+try("lcdapi", function()
+  local out = { "drawFilledTriangle=" .. type(lcd.drawFilledTriangle), "drawTriangle=" .. type(lcd.drawTriangle) }
+  for _, n in ipairs({ "FONT_S", "FONT_STD" }) do
+    if _G[n] then
+      lcd.font(_G[n])
+      local wd = lcd.getTextSize("\194\183")      -- U+00B7 middle dot, UTF-8
+      local wp = lcd.getTextSize(".")
+      local wq = lcd.getTextSize("?")
+      out[#out + 1] = string.format("%s middot=%s dot=%s q=%s", n, tostring(wd), tostring(wp), tostring(wq))
+    end
+  end
+  return table.concat(out, " ")
 end)
 try("datafiles", function()
   local f = io.open("/scripts/FlightCountData/models.csv", "r")

@@ -73,7 +73,7 @@ Changing any of these starts a new setup. Every flight records the setup it flew
 
 ## Compare planes
 
-In the widget settings, **Compare planes** opens a full screen with two setups side by side. Each side can be any plane, or an earlier setup of the same plane, such as the old prop against the new one, even long after the swap. Each reading shows the median of up to that setup's last 10 flights, and the **Difference** column shows right vs left. If a plane's current setup hasn't flown yet, its most recent flights stand in, marked "Earlier: 10 flights". A side with no flights shows "No flights yet". Full-throttle RPM from before 4.0.0 is left out, because the new rule reads about 85 RPM higher, so that row shows dashes until a plane has flights under the new rule. Each side shows its engine and prop ("DA-120, 26x10"), its note, and its flights and dates ("7 flights, Sep 3 to 9"). Turn the wheel, or tap the left or right half of the right-hand setup box, to step to the previous or next setup. Return, Enter, Exit, or a tap anywhere else goes back. As everywhere on Ethos, the wheel reaches the widget only after you've touched it once.
+In the widget settings, tap **Compare planes**, then go back out of the settings, and the compare screen opens full screen with two setups side by side. The line under the button says "Tap, then go back to see Compare." Each side can be any plane, or an earlier setup of the same plane, such as the old prop against the new one, even long after the swap. Each reading shows the median of up to that setup's last 10 flights, and the **Difference** column shows right vs left. If a plane's current setup hasn't flown yet, its most recent flights stand in, marked "Earlier: 10 flights". A side with no flights shows "No flights yet". Full-throttle RPM from before 4.0.0 is left out, because the new rule reads about 85 RPM higher, so that row shows dashes until a plane has flights under the new rule. Each side shows its engine and prop ("DA-120, 26x10"), its note, and its flights and dates ("7 flights, Sep 3 to 9"). Turn the wheel, or tap the left or right half of the right-hand setup box, to step to the previous or next setup. Return, Enter, Exit, or a tap anywhere else goes back. As everywhere on Ethos, the wheel reaches the widget only after you've touched it once.
 
 ## How a flight is counted
 
@@ -101,7 +101,7 @@ Open the screen setup, tap the Wingman widget, then its settings. All settings b
 | Voltage limit | Receiver voltage limit |
 | Sensors | Pick each sensor, or press **Find sensors**. Rows left "Not set" are filled in by name automatically. Changing a sensor restarts that metric's history |
 | Engine, Engine name, Propeller diameter, Propeller pitch, Setup note (optional) | Under **Plane**, see above. Engine name is greyed unless Engine is "Other" |
-| Compare this plane with another | The **Compare planes** button opens the compare screen |
+| Compare this plane with another | Tap **Compare planes**, then go back out of the settings to see the compare screen |
 
 Undo and Erase happen when you leave Settings. Neither deletes anything from the log: both are recorded as correction lines.
 

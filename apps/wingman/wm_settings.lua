@@ -114,6 +114,7 @@ function set.plane(widget)
     widget.cmp = nil
     return true
   end)
+  line("Tap, then go back to see Compare.")                 -- Gihad 2026-12-22: Compare shows when settings close
 end
 
 -- Called from wakeup while the form is open: the live value next to each sensor.

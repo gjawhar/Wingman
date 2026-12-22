@@ -134,6 +134,7 @@ system = {
   getVersion = function() return { version = "1.6.6" } end,
 }
 local formLines, formFields, formLast = 0, {}, nil
+local formTexts = {}
 local function field(kind)
   local f = { kind = kind, line = formLast, value = function(self, v) self.v = v end, enable = function(self, b) self.enabled = b end, suffix = function() end, decimals = function() end, default = function() end, step = function() end }
   formFields[#formFields + 1] = f
@@ -145,7 +146,7 @@ local function formField(lineText, kind)
 end
 form = {
   clear = function() formLines, formFields, formLast = 0, {}, nil end,
-  addLine = function(text) formLines = formLines + 1 formLast = text return { text = text } end,
+  addLine = function(text) formLines = formLines + 1 formLast = text formTexts[#formTexts + 1] = text return { text = text } end,
   addSwitchField = function() return field("switch") end,
   addSourceField = function() return field("source") end,
   addSensorField = function() return field("sensor") end,
@@ -1324,6 +1325,7 @@ if DIST_MODE then
   check("setups: Plane rows on the settings page", eng and name and dia and pitch and note and #eng.choices == 28)
   check("setups: Engine name is off until Other is picked", name and name.enabled == false)
   check("setups: Compare planes button", lastField("Compare this plane with another", "button") ~= nil)
+  check("setups: hint under Compare planes (Gihad 2026-12-22)", (function() for i = #formTexts, 1, -1 do if formTexts[i] == "Tap, then go back to see Compare." then return formTexts[i - 1] == "Compare this plane with another" end end end)())
   local gp76 = nil
   for _, c in ipairs(eng.choices) do if c[1] == "GP-76" then gp76 = c[2] end end
   eng.set(gp76); dia.set(240); pitch.set(100); note.set("New carb, rebuilt")

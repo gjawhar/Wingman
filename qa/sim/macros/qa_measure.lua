@@ -38,6 +38,15 @@ if ok and type(checks) == "table" then
 else
   row("copy", "", "", "", "", "", "", "", "firmware_checks.lua: " .. tostring(checks))
 end
+-- QA extras: Compare's empty right side (copy E15, Gihad 2026-12-22), 186 px room at full screen
+for _, c in ipairs({ { "FONT_S_BOLD", "Nothing to compare yet" }, { "FONT_S", "Fly another plane" },
+                     { "FONT_S", "with Wingman" }, { "FONT_XS", "Fly another plane" } }) do
+  local f = _G[c[1]]
+  if f then
+    lcd.font(f); local w = lcd.getTextSize(c[2])
+    row("copy", "E15", c[1], '"' .. c[2] .. '"', tostring(w), "", "186", "", (w <= 186) and "fits" or "over")
+  end
+end
 local f = io.open("/documents/qa_measure.csv", "w")
 if f then f:write(table.concat(out, "\n") .. "\n"); f:close() end
 print("QA measure rows=" .. #out .. " written=" .. tostring(f ~= nil))

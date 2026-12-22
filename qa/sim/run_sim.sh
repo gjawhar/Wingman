@@ -225,12 +225,17 @@ PY
   # is written. Fails on an instruction-limit line or a Lua error; reads the new flight row.
   if [ -n "${WM_FLIGHT:-}" ]; then
     FSECS="${WM_FLIGHT_SECS:-360}"
+    # The model goes on first, with no replay file; then one reload starts the replay in a
+    # single app state. (Reload, then apply, restarted the app 3 s into the flight: the first
+    # state's counted flight was written as an incomplete row, like a power loss mid-air, and
+    # the second state flew it again, so one replay gave two rows. QA, 2026-12-22.)
+    $RUN applyModelJson "$OUT/model-fx-full_screen_borderless.json" --port $PORT > /dev/null 2>&1
+    $RUN wait 2000 --port $PORT > /dev/null 2>&1
     python3 qa/sim/make_flight_replay.py "$ST/scripts/Wingman/replay.csv" "$FSECS" > /dev/null
     $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-before.json" 2>&1
     $RUN reload all --port $PORT > /dev/null 2>&1
     $RUN wait 3000 --port $PORT > /dev/null 2>&1
     dismiss
-    $RUN applyModelJson "$OUT/model-fx-full_screen_borderless.json" --port $PORT > /dev/null 2>&1
     T0=$(date +%s); HALF=$((FSECS / 2)); SHOT_MID=""
     while [ $(( $(date +%s) - T0 )) -lt $((FSECS + 40)) ]; do
       $RUN wait 15000 --port $PORT > /dev/null 2>&1
@@ -254,6 +259,7 @@ print(" || ".join(a[len(b) - len(a):] if len(a) > len(b) else a[-3:]))' "$OUT/wm
     grep -q "Max instructions" "$OUT/log-flight.json" && FAILS="$FAILS in-flight-instruction-limit"
     grep -qE '(attempt to|stack traceback|\.lua:[0-9]+:|Wingman failed to load)' "$OUT/log-flight.json" && FAILS="$FAILS in-flight-lua-error"
     [ "$FA" -gt "$FB" ] || FAILS="$FAILS in-flight-no-flight-row"
+    [ "$FA" -le $((FB + 1)) ] || FAILS="$FAILS in-flight-more-than-one-flight-row"
   fi
   rm -f "$ST/scripts/Wingman/replay.csv"
   $RUN getLog --port $PORT > "$OUT/log-fx.json" 2>&1

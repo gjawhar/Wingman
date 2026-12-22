@@ -276,6 +276,10 @@ end
 
 -- Instruction counting: Ethos 1.6 gives a paint AND an event handler a small
 -- budget (about 20k VM instructions on the X20RS). Every call here is counted.
+-- Limits: 4.x is held to BEST_PRACTICES 4f (every instruction counted): paint 10k, any
+-- wakeup 10k, settings 8k. The 3.1.0 baseline keeps the figures it was released with.
+LIM = DIST_MODE and { paint = 10000, paintK = "10k", detail = 10000, detailK = "10k", allPaint = 10000, allPaintK = "4f's paint limit (10k)", wakeup = 10000, wakeupK = "10k" }
+  or { paint = 12000, paintK = "12k", detail = 15000, detailK = "15k", allPaint = 18000, allPaintK = "the 1.6 radio's budget (18k)", wakeup = 300000, wakeupK = "300k" }
 local maxPaint, maxEvent, lastEvent, lastPaint, maxWakeup, lastWakeup = 0, 0, 0, 0, 0, 0
 invalidates = 0
 local function counted(fn, kind)
@@ -327,7 +331,7 @@ if DIST_MODE then
   debug.sethook()
   check("every metric row is on the page", formField("RSSI 900M", "sensor") ~= nil and formField("Cylinder 1 temp", "sensor") ~= nil)
   check("building the page searches no sensors (X20 Pro, Ethos 26, 2026-12-09)", (ENUM_CALLS or 0) == 0, ENUM_CALLS)
-  check("the settings page builds under 6k instructions (" .. nOn .. ")", nOn < 6000, nOn)
+  check("the settings page builds under 8k instructions (" .. nOn .. ")", nOn < 8000, nOn)
   step(0.05, 1); settle()            -- the page asked; the next wakeups search
   check("sensor search stops a dozen past the last real sensor, '---' slots included", (ENUM_CALLS or 0) <= #ENUM + 12, ENUM_CALLS)
 else
@@ -556,7 +560,7 @@ do
   check("full screen uses the band arrangement", L and L.band == true and L.tableX < 40, L and L.tableX)
   check("full screen: the table font is a size up from the standard layout", L and (L.font == "l" or L.font == "std"), L and L.font)
   check("full screen: the count tile sits in the band at the top right", L and L.tile.y < L.bandH and L.tile.x > 500, L and L.tile.x)
-  check("full-screen Report paint under 12k instructions", lastPaint < 12000, lastPaint)
+  check("full-screen Report paint under " .. LIM.paintK .. " instructions", lastPaint < LIM.paint, lastPaint)
   print("     full-screen Report paint: " .. lastPaint .. " VM instr")
   local t = L and L.tile
   if DIST_MODE then
@@ -825,7 +829,7 @@ do
   local d = wm.detail("t2max")
   check("long flight: detail plot capped", d and d.plot and d.plot.n <= 151 and d.pointCount >= 150, d and d.plot and d.plot.n)
   check("long flight: detail paints without error", paint() == nil, errorsDrawn())
-  check("long flight: flagged detail paint under 15k instructions", lastPaint < 15000, lastPaint)
+  check("long flight: flagged detail paint under " .. LIM.detailK .. " instructions", lastPaint < LIM.detail, lastPaint)
   local sawNoTimeline = false
   for _, t in ipairs(drawn) do if t:find("No timeline", 1, true) then sawNoTimeline = true end end
   check("long flight: timeline drawn", not sawNoTimeline)
@@ -971,7 +975,7 @@ do
     local function cyl2() return has("Cylinder 2 max temp") or has("Cyl 2 max temp") end
     check("assistant on: home is the Report, not the bars", cyl2() and (has("Full-throttle RPM") or has("Full-thr RPM")) and not has("FLIGHTS PER MONTH"))
     check("the Report carries its column heads", has("This flight") and has("Usual") and has("Status"))
-    check("first paint of the Report (layout measured) stays under 12k instructions", coldPanel < 12000, coldPanel)
+    check("first paint of the Report (layout measured) stays under " .. LIM.paintK .. " instructions", coldPanel < LIM.paint, coldPanel)
     print("     home (Report) paint, cold layout: " .. coldPanel .. " VM instr")
     check("Report layout known for touch", widget.repL ~= nil and widget.repL.tile ~= nil)
     -- a slide frame of the Report-as-home draws shapes only, the next full frame the text
@@ -1209,10 +1213,10 @@ if DIST_MODE then
 end
 
 print(string.format("     heaviest paint %d VM instructions, heaviest event %d", maxPaint, maxEvent))
-check("every paint stays under the 1.6 radio's budget (18k)", maxPaint < 18000, maxPaint)
+check("every paint stays under " .. LIM.allPaintK, maxPaint < LIM.allPaint, maxPaint)
 check("every event stays cheap (under 3k)", maxEvent < 3000, maxEvent)
 print(string.format("     heaviest wakeup %d VM instructions", maxWakeup))
-check("no single wakeup over 300k instructions (history load, trace reads included)", maxWakeup < 300000, maxWakeup)
+check("no single wakeup over " .. LIM.wakeupK .. " instructions (history load, trace reads included)", maxWakeup < LIM.wakeup, maxWakeup)
 -- the radio's own timing probe (2026-11-25): a "perf" diag row once a minute, written from wakeup, never from paint
 do
   local d = FS["SCRIPTS:/FlightCountData/diag.csv"] or ""

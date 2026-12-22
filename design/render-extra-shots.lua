@@ -432,6 +432,16 @@ do
     W.view, W.cmp = "home", nil
     table.remove(idx)
     FS[DATA .. "M2_wm.csv"], FS[DATA .. "M1_setups.csv"] = nil, nil
+    -- nothing else to compare with: no setups and no other plane with a flight (copy E15)
+    WM.S.loadedKey, WM.S.setupKey, WM.S.setup, WM.S.loadTriedAt = nil, nil, nil, nil
+    for _ = 1, 400 do REG.wakeup(W) if WM.S.loadedKey and WM.S.setupKey == CORE.S.key and not WM.S.sj then break end end
+    W.view, W.cmp = "compare", nil
+    for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
+    for _, sz in ipairs({ { "std", 784, 294 }, { "fs", 800, 480 } }) do
+      shot(sz[1] .. "_compare_empty", sz[2], sz[3], "4.0 Compare: nothing to compare with yet")   -- first: the size reaches wakeup
+      shot(sz[1] .. "_compare_empty", sz[2], sz[3], "4.0 Compare: nothing to compare with yet")
+    end
+    W.view, W.cmp = "home", nil
   end
   W.view = "home"
   local LV = { ["LEFT TEMP"] = 221, ["RIGHT TEMP"] = 268, ["ENGINE RPM"] = 6290, ["RxBatt"] = 7.9 }

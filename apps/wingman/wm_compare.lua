@@ -334,6 +334,7 @@ function C.wakeup(widget)
   end
 end
 
+local EMPTY = { "Nothing to compare yet", "Fly another plane", "with Wingman" }   -- copy E15 (Gihad 2026-12-22)
 local TAP_HINT = "Tap to change"     -- copy draft (Gihad 2026-12-21: instead of the arrows)
 
 local function headerBox(w, full)
@@ -384,6 +385,24 @@ prepare = function(st, w, h)
     return t
   end
   local P = { key = w .. "x" .. h, version = st.version, L = sideText(st.L, false), R = sideText(st.R, true), rows = {} }
+  if not P.R then
+    -- no other plane or setup with a complete flight: say why, and what to do (copy E15,
+    -- Gihad 2026-12-22). The second sentence goes over two lines; the heading takes the
+    -- largest font that fits. No box is drawn, so the text may run to the gap before
+    -- the Difference column.
+    local room = c3 - c2 - 12
+    local fonts = full and { "b", "sb", "s" } or { "sb", "s", "xs" }
+    local e = { font = fonts[#fonts] }
+    for _, fn in ipairs(fonts) do
+      if draw.measure(fn, EMPTY[1]) <= room then e.font = fn break end
+    end
+    e[1] = draw.fit(EMPTY[1], room, e.font)
+    local wide = math.max(draw.measure(fsub, EMPTY[2]), draw.measure(fsub, EMPTY[3]))
+    e.subFont = (fsub ~= "xs" and wide > room) and "xs" or fsub
+    e[2] = draw.fit(EMPTY[2], room, e.subFont)
+    e[3] = draw.fit(EMPTY[3], room, e.subFont)
+    P.empty = e
+  end
   P.hint = draw.measure("xs", TAP_HINT) <= w - c3 - 12     -- else it drops before the dates do (PM)
   -- one name size for both sides, the largest at which both fit, so the pair reads as a
   -- pair (design, after the radio photo)
@@ -430,7 +449,12 @@ function C.paint(widget, w, h, p)
   end
   head(P.L, c1, false)
   if P.R then head(P.R, c2, true)
-  else draw.text(c2, full and 8 or 4, "No other setup yet", p.sub, full and "b" or "sb") end   -- copy E15
+  else
+    local e = P.empty
+    draw.text(c2, full and 8 or 4, e[1], p.sub, e.font)              -- copy E15
+    draw.text(c2, full and 36 or 24, e[2], p.sub, e.subFont)
+    draw.text(c2, full and 54 or 40, e[3], p.sub, e.subFont)
+  end
   draw.text(c3, full and 8 or 4, "Difference", p.text, full and "b" or "sb")
   draw.text(c3, full and 36 or 24, "right vs left", p.sub, fsub)
   -- "Tap to change" on line 3 of the Difference column, beside the box it refers to

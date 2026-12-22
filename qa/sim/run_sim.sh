@@ -241,6 +241,15 @@ PY
     $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-after.json" 2>&1
     FB=$(grep -o ',flight,' "$OUT/wm-before.json" | wc -l); FA=$(grep -o ',flight,' "$OUT/wm-after.json" | wc -l)
     note "in-flight run: ${FSECS} s replay, M1_wm.csv flight rows $FB -> $FA"
+    note "in-flight new rows: $(python3 -c 'import json,sys
+def rows(p):
+    t = open(p).read()
+    try: t = json.loads(t)
+    except Exception: pass
+    t = t if isinstance(t, str) else json.dumps(t)
+    return [l for l in t.replace("\\n", "\n").splitlines() if ",flight," in l or ",fsetup," in l or ",shown" in l]
+b, a = rows(sys.argv[1]), rows(sys.argv[2])
+print(" || ".join(a[len(b) - len(a):] if len(a) > len(b) else a[-3:]))' "$OUT/wm-before.json" "$OUT/wm-after.json" 2>&1 | head -c 1500)"
     note "in-flight instruction-limit lines: $(grep -oE '[^"]{0,80}Max instructions[^"]{0,40}' "$OUT/log-flight.json" | head -3 | tr '\n' ' ')"
     grep -q "Max instructions" "$OUT/log-flight.json" && FAILS="$FAILS in-flight-instruction-limit"
     grep -qE '(attempt to|stack traceback|\.lua:[0-9]+:|Wingman failed to load)' "$OUT/log-flight.json" && FAILS="$FAILS in-flight-lua-error"

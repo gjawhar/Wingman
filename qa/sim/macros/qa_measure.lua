@@ -39,7 +39,7 @@ else
   row("copy", "", "", "", "", "", "", "", "firmware_checks.lua: " .. tostring(checks))
 end
 -- QA extras: Compare's empty right side (copy E15, Gihad 2026-12-22), 186 px room at full screen
-for _, c in ipairs({ { "FONT_S_BOLD", "Nothing to compare yet" }, { "FONT_S", "Fly another plane" },
+for _, c in ipairs({ { "FONT_BOLD", "Nothing to compare yet" }, { "FONT_S_BOLD", "Nothing to compare yet" }, { "FONT_S", "Fly another plane" },
                      { "FONT_S", "with Wingman" }, { "FONT_XS", "Fly another plane" } }) do
   local f = _G[c[1]]
   if f then

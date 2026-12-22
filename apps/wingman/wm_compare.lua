@@ -391,7 +391,7 @@ prepare = function(st, w, h)
     -- largest font that fits. No box is drawn, so the text may run to the gap before
     -- the Difference column.
     local room = c3 - c2 - 12
-    local fonts = full and { "b", "sb", "s" } or { "sb", "s", "xs" }
+    local fonts = full and { "b", "sb", "xs" } or { "sb", "xs" }   -- S regular runs wider than S bold (copy)
     local e = { font = fonts[#fonts] }
     for _, fn in ipairs(fonts) do
       if draw.measure(fn, EMPTY[1]) <= room then e.font = fn break end

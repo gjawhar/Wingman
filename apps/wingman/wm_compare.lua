@@ -212,9 +212,10 @@ local function side(k, id)
       if os.date("%b%Y", a) == os.date("%b%Y", b) then span = day(a) .. " to " .. (string.gsub(os.date("%d", b), "^0", ""))
       else span = day(a) .. " to " .. day(b) end
     end
-    -- the third line: "{n} flights, {dates}", or "{n} flights" when that is too wide
+    -- the third line: "{n} flights, {dates}", "{n} flights, last {date}", "{n} flights"
     local cnt = s.n .. (s.n == 1 and " flight" or " flights")
-    s.whens = { cnt .. ", " .. span, cnt }
+    -- then the newest flight's date, so a date always shows (PM W-24.5; copy)
+    s.whens = { cnt .. ", " .. span, cnt .. ", last " .. day(b or a), cnt }
   end
   return s
 end

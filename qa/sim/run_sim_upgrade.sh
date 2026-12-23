@@ -131,13 +131,27 @@ if [ -n "$BENCH" ]; then
   probe() { $RUN startMacro /macros/qa_bench.lua 20000 --port $PORT > "$OUT/bench-$1.json" 2>&1
             note "bench $1: $(grep -oE 'QA BENCH[^"]*' "$OUT/bench-$1.json" | tail -1)"; }
   sw() { $RUN setSwitch $1 $2 --port $PORT > /dev/null 2>&1; $RUN wait ${3:-3000} --port $PORT > /dev/null 2>&1; }
+  # how this simulator takes a switch position: try values until SA reads above 0 (on), then below
+  HI=""; LO=""
+  for v in 2 1024 1 100; do
+    $RUN setSwitch 0 $v --port $PORT > /dev/null 2>&1; $RUN wait 1500 --port $PORT > /dev/null 2>&1; probe "sa-$v"
+    grep -oE 'S0=[-0-9.]+' "$OUT/bench-sa-$v.json" | tail -1 | grep -qE 'S0=[1-9]' && { HI=$v; break; }
+  done
+  for v in 0 -1024 -1 -100; do
+    $RUN setSwitch 0 $v --port $PORT > /dev/null 2>&1; $RUN wait 1500 --port $PORT > /dev/null 2>&1; probe "sa-$v"
+    grep -oE 'S0=[-0-9.]+' "$OUT/bench-sa-$v.json" | tail -1 | grep -qE 'S0=-[1-9]' && { LO=$v; break; }
+  done
+  note "bench: setSwitch on=${HI:-none} off=${LO:-none}"
+  [ -n "$HI" ] || FAILS="$FAILS bench-setSwitch-moves-nothing"
+  HI=${HI:-1024}; LO=${LO:--1024}
+  for i in 0 1 2 3; do $RUN setSwitch $i $LO --port $PORT > /dev/null 2>&1; done; $RUN wait 2000 --port $PORT > /dev/null 2>&1
   probe "0-all-off"
-  sw 2 -1024; sw 2 1024 4000; probe "1-low-idle-on"; shot "b1-low-idle-on"
-  sw 0 1024 5000; probe "2-timer-running"; shot "b2-timer-running"
-  sw 0 -1024 2500; sw 1 1024 2500; sw 1 -1024 4000; probe "3-timer-reset"; shot "b3-timer-reset"
-  sw 0 1024 5000; probe "4-timer-again"
-  sw 3 1024 4000; probe "5-ignition-off"; shot "b5-ignition-off"
-  sw 0 -1024 1000; sw 2 -1024 1000; sw 3 -1024 1000
+  sw 2 $LO; sw 2 $HI 4000; probe "1-low-idle-on"; shot "b1-low-idle-on"
+  sw 0 $HI 5000; probe "2-timer-running"; shot "b2-timer-running"
+  sw 0 $LO 2500; sw 1 $HI 2500; sw 1 $LO 4000; probe "3-timer-reset"; shot "b3-timer-reset"
+  sw 0 $HI 5000; probe "4-timer-again"
+  sw 3 $HI 4000; probe "5-ignition-off"; shot "b5-ignition-off"
+  sw 0 $LO 1000; sw 2 $LO 1000; sw 3 $LO 1000
   $RUN readFile /scripts/FlightCountData/diag.csv --port $PORT > "$OUT/diag-bench.json" 2>&1
   PH=$(python3 -c 'import sys,re; t=open(sys.argv[1]).read().replace("\\n","\n"); print(" | ".join(re.findall(r"phase,[^,\n]*", t)[-8:]))' "$OUT/diag-bench.json")
   note "bench phases: $PH"

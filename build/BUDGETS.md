@@ -19,6 +19,11 @@ steady and 10k for any tick, paint 10k, event 3k, settings page 8k. The older fi
 | Flight Count | 225 KB | 325 KB (power-up, log read, other app's row, paints) | 220-flight made-up log | `qa/fc_mem.py` (Gihad 2026-12-23) |
 | Flight Count | 350 KB | 620 KB | 1,000-flight made-up log | same |
 
+Wingman 4.1.1 measured 625/1,395 (pilot-shaped) and 721/1,690 (1,000 flights), held and
+peak after a settings and Compare visit (the check opens both before it measures). 10 KB of
+peak headroom at 1,000 flights: the next feature that holds more finds its own room or asks
+for a higher limit.
+
 Flight Count 4.0.1 measured 203/272 and 312/551. A run that also counts a flight peaks at
 343 KB (220) and 642 KB (1,000), mostly garbage from the append and re-read: reported by
 `qa/fc_mem.py`, not gated until a limit for it is approved.

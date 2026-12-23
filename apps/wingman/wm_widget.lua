@@ -145,6 +145,8 @@ return function(M)
 
   -- A lazy file is let go (4.1.1): its table and its loaded mark are dropped, so the next
   -- M.need reads it again. Not while another widget used it within the last second.
+  -- RULE (build): nothing is let go or loaded again in flight. Only views used on the
+  -- ground (Settings, Compare, the Detail) use these files; keep it that way.
   local busyAt = {}
   local function dropLazy(file, slot, nowc)
     if not M[slot] then return end

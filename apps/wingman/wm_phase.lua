@@ -609,7 +609,14 @@ local function paintStart(widget, w, h, p, top, d)
   local tall = h >= 400
   local gap = 12
   local nameH = tall and 40 or 28
-  draw.text(14, top, draw.fit(P.name or "", w - 28, tall and "l" or "std"), p.text, tall and "l" or "std")
+  -- standard size: the batteries go on the name's row (right), so the status line under
+  -- the switches has the whole width (QA: "Set switches in widget settings" and the
+  -- battery text shared one row and could overlap)
+  draw.text(14, top, draw.fit(P.name or "", tall and w - 28 or math.floor(w * 0.5), tall and "l" or "std"), p.text, tall and "l" or "std")
+  if not tall then
+    local txt = (d.rxLow and "Plane low " or "Plane ") .. volts(d.rxv) .. ", radio " .. volts(d.txv)   -- copy
+    draw.textRight(w - 14, top + 4, txt, d.rxLow and p.warn or p.sub, "s")
+  end
   top = top + nameH
   local bh = tall and 64 or 0
   local avail = h - top - 8 - (tall and bh + gap or 0)
@@ -642,9 +649,6 @@ local function paintStart(widget, w, h, p, top, d)
     local by, tw = h - bh - 8, math.floor((w - 24 - gap) / 2)
     small(12, by, tw, bh, "Plane battery", volts(d.rxv), nil, tall, p, d.rxLow)
     small(12 + tw + gap, by, tw, bh, "Radio battery", volts(d.txv), nil, tall, p, false)
-  else
-    local txt = (d.rxLow and "Plane low " or "Plane ") .. volts(d.rxv) .. ", radio " .. volts(d.txv)   -- copy
-    draw.textRight(w - 14, top + 2 * sh + gap + 8, txt, d.rxLow and p.warn or p.sub, "s")
   end
 end
 

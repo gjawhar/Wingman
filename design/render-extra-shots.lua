@@ -452,7 +452,7 @@ do
   freshBoot()
   for _ = 1, 20 do REG.wakeup(W) end
   -- 4.1 (W-25 to W-29): the phase screens, each forced on and prepared by wakeups
-  do
+  if WM and WM.wmph and WM.wm then   -- 4.x builds only (the 3.1.0 baseline run has no WM)
     local PH, c = WM.wmph, WM.wm.cfg()
     local OFF = { state = function() return false end, name = function() return "SA" end }
     local ON = { state = function() return true end, name = function() return "SB" end }

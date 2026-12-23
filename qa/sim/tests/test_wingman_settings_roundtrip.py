@@ -18,13 +18,18 @@ class WingmanSettingsRoundtrip(WingmanSettings4):
         """Every settings row, scrolling down, with no error text"""
         w, h = self.display[0] or 800, self.display[1] or 480
         seen = []
-        for i in range(12):
+        want = ("Ignition", "Engine", "Propeller diameter")
+        # 4.1 adds about a dozen rows (switches, flight screen, timer, fuel, tuning modes): swipe until
+        # the plane rows are seen, up to 30 pages
+        for i in range(30):
             texts = self.said("settings page %d" % i, strict=True)
             seen += [t for t in texts if t not in seen]
+            if all(any(l.lower() in t.lower() for t in seen) for l in want):
+                break
             self.swipe(w // 2, h * 75 // 100, w // 2, h * 45 // 100)
             self.wait(1)
         print("QA OCR rows seen: %s" % " | ".join(seen)[:1500])
-        for label in ("Ignition", "Engine", "Propeller diameter"):
+        for label in want:
             if not any(label.lower() in t.lower() for t in seen):
                 self.fail("row missing after the upgrade: " + label)
 

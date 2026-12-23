@@ -242,12 +242,11 @@ local function reportLayout(rep, w, h)
     L.headY = 4
     L.top = L.headY + headH + 6
     L.tile = { x = PANEL_X - 4, y = h - TILE_H - 6, w = PANEL_W + 4, h = TILE_H }
-    -- 4.1: under the phase strip the panel is 34 px shorter; the two limits share one line
-    -- (no "Limits" heading) so they stay clear of the count tile
+    -- 4.1: under the phase strip the panel is 34 px shorter; the limits go on one XS line
+    -- ("Limits 375°F, 7.2 V", copy) so they stay clear of the count tile
     if L.tile.y < 192 then
       local deg = rep.tempC and "°C" or "°F"
-      L.compactTl = string.format("%d%s", math.floor(rep.tempLimit + 0.5), deg) .. ","
-      L.compactVX = PANEL_X + draw.measure("s", L.compactTl .. " ")
+      L.compactLim = "Limits " .. string.format("%d%s", math.floor(rep.tempLimit + 0.5), deg) .. ", " .. string.format("%.1f V", rep.voltLimit)
     end
   end
   local avail = h - L.top - 2
@@ -377,9 +376,9 @@ local function paintReport(widget, w, h, p)
     if l1 == "" then l1, l2, c1 = l2, "", p.sub end   -- no landed line yet: the next one moves up
     draw.text(PANEL_X, 88, l1, c1, "s", PANEL_W)
     draw.text(PANEL_X, 107, l2, p.sub, "s", PANEL_W)
-    if L.compactTl then
-      draw.text(PANEL_X, 130, L.compactTl, rep.limitTemp and p.bad or p.text, "s")
-      draw.text(L.compactVX, 130, string.format("%.1f V", rep.voltLimit), rep.limitVolt and p.bad or p.text, "s")
+    if L.compactLim then
+      -- copy: one XS line, the approved "Limits" kept; red when either limit was reached
+      draw.text(PANEL_X, 132, L.compactLim, (rep.limitTemp or rep.limitVolt) and p.bad or p.text, "xs", PANEL_W)
     else
       draw.text(PANEL_X, 134, "Limits", p.sub, "xs")
       draw.text(PANEL_X, 150, tl, rep.limitTemp and p.bad or p.text, "s", PANEL_W)

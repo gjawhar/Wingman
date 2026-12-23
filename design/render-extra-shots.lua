@@ -456,16 +456,33 @@ do
     local PH, c = WM.wmph, WM.wm.cfg()
     local OFF = { state = function() return false end, name = function() return "SA" end }
     local ON = { state = function() return true end, name = function() return "SB" end }
+    -- the tracker samples five times a second by os.clock: a clock that steps with each wakeup
+    local realClock, ck = os.clock, 1000
+    os.clock = function() return ck end
+    -- a model picture (lcd.drawBitmap drawn as a placeholder: sky, ground, a plane shape)
+    local realBitmap, realLoad, realDraw = model.bitmap, lcd.loadBitmap, lcd.drawBitmap
+    model.bitmap = function() return "skywing.png" end
+    lcd.loadBitmap = function(f)
+      if f ~= "/bitmaps/models/skywing.png" then return { width = function() return 0 end, height = function() return 0 end } end
+      return { width = function() return 300 end, height = function() return 280 end }
+    end
+    lcd.drawBitmap = function(x, y, bmp, w, h)
+      lcd.color(lcd.RGB(142, 197, 234)) lcd.drawFilledRectangle(x, y, w, h)
+      lcd.color(lcd.RGB(59, 107, 58)) lcd.drawFilledRectangle(x, y + h - math.floor(h * 0.16), w, math.floor(h * 0.16))
+      local cx, cy, s2 = x + w // 2, y + math.floor(h * 0.45), math.min(w, h) / 220
+      lcd.color(lcd.RGB(217, 84, 43))
+      lcd.drawFilledRectangle(math.floor(cx - 80 * s2), math.floor(cy - 8 * s2), math.floor(160 * s2), math.floor(16 * s2))
+      lcd.drawFilledRectangle(math.floor(cx + 4 * s2), math.floor(cy - 80 * s2), math.floor(16 * s2), math.floor(160 * s2))
+    end
+    PH.P.pic, PH.P.picTried = nil, nil
+    local realTick = PH.tick
+    PH.tick = function() end          -- the phase is set by each shot, not by the (idle) tracker
     local function phaseShots(name, phase, note)
-      -- the phase machine follows the (idle) tracker, so Warm-up and Flight are shown as a
-      -- tap on the strip shows them (W-25.6)
-      if phase == "start" or phase == "report" then PH.P.phase, W.peek = phase, nil
-      else PH.P.phase, W.peek = "start", { phase = phase, at = os.clock() } end
+      PH.P.phase, W.peek = phase, nil
       W.view = "home"
       for _, sz in ipairs({ { "std", 784, 294 }, { "fs", 800, 480 } }) do
         shot(sz[1] .. "_" .. name, sz[2], sz[3], note)     -- first: the size reaches wakeup
-        for _ = 1, 12 do REG.wakeup(W) end
-        if W.peek then W.peek.at = os.clock() end
+        for _ = 1, 30 do ck = ck + 0.1 REG.wakeup(W) end
         shot(sz[1] .. "_" .. name, sz[2], sz[3], note)
       end
     end
@@ -482,7 +499,7 @@ do
     c.power, c.kill = ON, OFF
     LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 1910, 214, 222
     phaseShots("phase_warm", "warm", "4.1 Warm-up")
-    LV["LEFT TEMP"], LV["RIGHT TEMP"] = 142, 138
+    LV["LEFT TEMP"], LV["RIGHT TEMP"] = 120, 135
     phaseShots("phase_warm_cold", "warm", "4.1 Warm-up, cold")
     LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 5210, 228, 271
     phaseShots("phase_flight_notimer", "flight", "4.1 Flight, no timer chosen")
@@ -517,6 +534,8 @@ do
     PH.P.phase = "report"
     phaseShots("phase_report", "report", "4.1 Report under the phase strip")
     c.power, c.kill = nil, nil
+    os.clock, model.bitmap, lcd.loadBitmap, lcd.drawBitmap = realClock, realBitmap, realLoad, realDraw
+    PH.tick = realTick
   end
   SW.on = false
   freshBoot()

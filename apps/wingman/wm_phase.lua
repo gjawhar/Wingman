@@ -156,6 +156,7 @@ local function palette()
   end
   c.warnInk = lcd.RGB(27, 31, 38)
   c.badInk = lcd.RGB(255, 255, 255)
+  c.badBlock = lcd.RGB(198, 40, 40)   -- the big red block in both themes (design: white on it reads at night)
   PAL[base] = c
   return c
 end
@@ -215,7 +216,10 @@ local function digits(x, y, h, str)
     local ch = string.sub(str, i, i)
     if ch == ":" or ch == "," then
       local r = math.max(3, math.floor(h * 0.06))
-      if ch == "," then rect(x, y + h - 2 * r, 2 * r, 2 * r + 4)
+      if ch == "," then
+        -- a thousands comma, not a decimal point (design): a round dot sitting below the
+        -- digits' baseline
+        circ(x + r, y + h + math.floor(r / 2), r)
       else circ(x + r, y + math.floor(h * 0.3), r) circ(x + r, y + math.floor(h * 0.7), r) end
       x = x + 2 * r + gap
     else
@@ -603,15 +607,18 @@ local function paintStart(widget, w, h, p, top, d)
   local sh = math.floor((avail - msgH - gap) / 2)
   switchTile(rx, top, rw, sh, "Plane power", d.pw, "ON", tall, p)
   switchTile(rx, top + sh + gap, rw, sh, "Ignition", d.ig, "LIVE", tall, p)
-  local ready = d.pw ~= false and d.ig ~= false
-  local msg = ready and "Ready to start" or (d.pw == false and "Power off" or "Ignition off")
+  -- a switch not set never blocks "Ready to start" (W-26.5), but with neither set nothing
+  -- says the plane is ready (design: unsafe); the line points to the settings instead
+  local none = d.pw == nil and d.ig == nil
+  local ready = not none and d.pw ~= false and d.ig ~= false
+  local msg = none and "Set switches in settings" or ready and "Ready to start" or (d.pw == false and "Power off" or "Ignition off")
   draw.text(rx + 4, top + 2 * sh + gap + (tall and 8 or 4), msg, ready and p.acc or p.sub, tall and "l" or "std")
   if tall then
     local by, tw = h - bh - 8, math.floor((w - 24 - gap) / 2)
     small(12, by, tw, bh, "Plane battery", volts(d.rxv), nil, tall, p, d.rxLow)
     small(12 + tw + gap, by, tw, bh, "Radio battery", volts(d.txv), nil, tall, p, false)
   else
-    local txt = "Plane " .. volts(d.rxv) .. ", radio " .. volts(d.txv)
+    local txt = (d.rxLow and "Plane low " or "Plane ") .. volts(d.rxv) .. ", radio " .. volts(d.txv)   -- copy
     draw.textRight(w - 14, top + 2 * sh + gap + 8, txt, d.rxLow and p.warn or p.sub, "s")
   end
 end
@@ -653,7 +660,7 @@ local function paintFlight(widget, w, h, p, top, d)
   local tall = h >= 400
   local gap = 12
   local st = d.state or "none"
-  local fill = st == "red" and p.bad or st == "yellow" and p.warn or st == "green" and p.acc or nil
+  local fill = st == "red" and p.badBlock or st == "yellow" and p.warn or st == "green" and p.acc or nil
   local ink = st == "red" and p.badInk or st == "yellow" and p.warnInk or st == "green" and p.accInk or p.text
   local mh = h - top - 8 - (tall and 86 + gap or 0)
   local mw = tall and w - 24 or math.floor((w - 24) * 0.66)

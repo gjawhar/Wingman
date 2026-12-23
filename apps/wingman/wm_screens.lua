@@ -20,8 +20,7 @@ local function colour(p, name)
 end
 
 local function square(x, y, c)
-  lcd.color(c)
-  lcd.drawFilledRectangle(math.floor(x), math.floor(y), 11, 11)
+  draw.rect(x, y, 11, 11, c)        -- through draw: the Report is drawn under the phase strip (4.1)
 end
 
 local function button(b, text, p, selected)
@@ -107,100 +106,11 @@ local function shortWord(w)
   return w
 end
 
-local prep, layout = nil, nil
-
--- Wakeup: the panel's strings for the current report. Returns them, or nil (no flight).
-function scr.preparePanel()
-  local rep = wm.report()
-  if not rep then prep = nil return nil end
-  local today = os.date("%Y-%m-%d", os.time())
-  if prep and prep.rep == rep and prep.today == today then return prep end
-  local ts = rep.ts and math.floor(rep.ts) or nil
-  local when = ""
-  if ts then
-    local d = os.date("%Y-%m-%d", ts)
-    if d == today then when = "Today "
-    else when = tonumber(string.sub(d, 6, 7)) .. "/" .. tonumber(string.sub(d, 9, 10)) .. " " end
-    when = when .. clockText(ts)
-  end
-  if rep.dur and rep.dur > 0 then when = when .. " - " .. minutes(rep.dur) end
-  if not rep.complete then when = when .. " - incomplete" end
-  local rows = {}
-  for i, r in ipairs(rep.rows) do
-    rows[i] = { label = shortLabel(r.label), value = r.value, usual = r.usual, word = shortWord(r.word), colour = r.colour }
-  end
-  prep = { rep = rep, today = today, title = "LAST FLIGHT" .. (rep.number and (" " .. tostring(rep.number)) or ""),
-           when = when, rows = rows }
-  return prep
-end
-
--- Paint: column positions and row pitch for these strings in a w x h slot.
-local function buildLayout(pr, w, h)
-  local L = { prep = pr, w = w, h = h, rows = {} }
-  local _, xsH = draw.measure("xs", "0")
-  local _, sH = draw.measure("s", "0")
-  L.headH = xsH
-  L.top = xsH * 2 + 7
-  local n = #pr.rows
-  local avail = h - L.top
-  -- the Report's font when every row fits, else the small one
-  L.font = (n == 0 or n * (sH + 1) <= avail) and "s" or "xs"
-  local fh = (L.font == "s") and sH or xsH
-  L.rowH = (n > 0) and math.max(fh + 1, math.min(fh + 6, math.floor(avail / n))) or fh + 6
-  L.sqOff = math.floor((fh - 11) / 2)
-  local lw, vw, uw = 0, draw.measure("xs", "Flight"), draw.measure("xs", "Usual")
-  for _, r in ipairs(pr.rows) do
-    lw = math.max(lw, draw.measure(L.font, r.label))
-    vw = math.max(vw, draw.measure(L.font, r.value))
-    uw = math.max(uw, draw.measure("xs", r.usual))         -- the usual range is the quieter column
-  end
-  lw = math.min(lw, math.floor(w * 0.34))
-  L.colValue = lw + 10
-  L.colUsual = L.colValue + vw + 12
-  L.colStatus = L.colUsual + uw + 12
-  local wordW = math.max(10, w - L.colStatus - 17)
-  -- rows come out at the font's own height; the usual range (smaller font) sits on the same baseline
-  L.usualOff = math.max(0, fh - xsH - 1)
-  for i, r in ipairs(pr.rows) do
-    -- draw.fit returns the string itself when it fits (one cached measure); cut only on a squeeze
-    L.rows[i] = { y = L.top + (i - 1) * L.rowH, label = draw.fit(r.label, lw, L.font), word = draw.fit(r.word, wordW, L.font) }
-  end
-  return L
-end
-
--- Draws the panel in x, y, w, h; returns its rect (a tap opens the Report), or nil
--- when there is no Wingman flight to show (the caller then draws the bars).
--- lite: a frame of a page slide (main.lua): the status squares only, no text.
-function scr.drawLastFlight(x, y, w, h, p, lite)
-  local pr = prep
-  if not pr or pr.rep ~= wm.report() then return nil end   -- not prepared yet: the bars, for one frame
-  local L = layout
-  if not L or L.prep ~= pr or L.w ~= w or L.h ~= h then
-    if lite then return { x = x, y = y, w = w, h = h } end   -- a slide frame never measures
-    L = buildLayout(pr, w, h)
-    layout = L
-  end
-  local rows = pr.rows
-  for i, r in ipairs(rows) do square(x + L.colStatus, y + L.rows[i].y + L.sqOff, colour(p, r.colour)) end
-  if lite then return { x = x, y = y, w = w, h = h } end
-  draw.text(x, y, pr.title, p.sub, "xs")
-  draw.textRight(x + w, y, pr.when, p.sub, "xs")
-  local hy = y + L.headH + 3
-  draw.text(x + L.colValue, hy, "Flight", p.sub)
-  draw.text(x + L.colUsual, hy, "Usual", p.sub)
-  draw.text(x + L.colStatus, hy, "Status", p.sub)
-  for i, r in ipairs(rows) do draw.text(x + L.colUsual, y + L.rows[i].y + L.usualOff, r.usual, p.sub) end
-  draw.rect(x, y + L.top - 4, w, 1, p.grid)
-  -- the rows' font once, then column by column
-  draw.font(L.font)
-  for i in ipairs(rows) do draw.text(x, y + L.rows[i].y, L.rows[i].label, p.text) end
-  for i, r in ipairs(rows) do
-    local col = (r.colour == "yellow" and p.warn) or (r.colour == "red" and p.bad) or (r.colour == "grey" and p.sub) or p.text
-    draw.text(x + L.colValue, y + L.rows[i].y, r.value, col)
-  end
-  for i, r in ipairs(rows) do draw.text(x + L.colStatus + 17, y + L.rows[i].y, L.rows[i].word, r.colour == "grey" and p.sub or p.text) end
-  return { x = x, y = y, w = w, h = h }
-end
+-- 4.1 (memory, 4f): the counter page's last-flight panel (3.1) is gone. Since 4.0 the
+-- full page never shows the counter page (the Report is home, W-10) and the small slots
+-- have their own layout (W-21), so nothing drew it; its code was ~10 KB held.
+function scr.preparePanel() return nil end
+function scr.drawLastFlight() return nil end
 
 -- ---------------------------------------------------------------- report
 
@@ -332,6 +242,13 @@ local function reportLayout(rep, w, h)
     L.headY = 4
     L.top = L.headY + headH + 6
     L.tile = { x = PANEL_X - 4, y = h - TILE_H - 6, w = PANEL_W + 4, h = TILE_H }
+    -- 4.1: under the phase strip the panel is 34 px shorter; the two limits share one line
+    -- (no "Limits" heading) so they stay clear of the count tile
+    if L.tile.y < 192 then
+      local deg = rep.tempC and "°C" or "°F"
+      L.compactTl = string.format("%d%s", math.floor(rep.tempLimit + 0.5), deg) .. ","
+      L.compactVX = PANEL_X + draw.measure("s", L.compactTl .. " ")
+    end
   end
   local avail = h - L.top - 2
   L.pitch = n > 0 and math.floor(avail / n) or 26
@@ -398,6 +315,17 @@ local function countTile(b, p, selected, lite, wide)
   draw.text(x, b.y + b.h - 22, line, col, "xs", b.w - 24)
 end
 
+-- 4.1 (4f): the Report's layout is measured in wakeup, under the phase strip, so the
+-- first paint after a flight only draws (the strip took the room the measuring had).
+function scr.prepareReport(widget)
+  local w, h = widget.winW, widget.winH
+  if not (w and h and M.wmph) then return end
+  local rep = wm.S.reportCache and wm.report()
+  if not rep then return end
+  local top = M.wmph.stripLayout(w, h >= 400).h + 8
+  reportLayout(rep, w, h - top)
+end
+
 local function paintReport(widget, w, h, p)
   local rep = wm.report()
   if not rep then
@@ -449,9 +377,14 @@ local function paintReport(widget, w, h, p)
     if l1 == "" then l1, l2, c1 = l2, "", p.sub end   -- no landed line yet: the next one moves up
     draw.text(PANEL_X, 88, l1, c1, "s", PANEL_W)
     draw.text(PANEL_X, 107, l2, p.sub, "s", PANEL_W)
-    draw.text(PANEL_X, 134, "Limits", p.sub, "xs")
-    draw.text(PANEL_X, 150, tl, rep.limitTemp and p.bad or p.text, "s", PANEL_W)
-    draw.text(PANEL_X, 170, vl, rep.limitVolt and p.bad or p.text, "s", PANEL_W)
+    if L.compactTl then
+      draw.text(PANEL_X, 130, L.compactTl, rep.limitTemp and p.bad or p.text, "s")
+      draw.text(L.compactVX, 130, string.format("%.1f V", rep.voltLimit), rep.limitVolt and p.bad or p.text, "s")
+    else
+      draw.text(PANEL_X, 134, "Limits", p.sub, "xs")
+      draw.text(PANEL_X, 150, tl, rep.limitTemp and p.bad or p.text, "s", PANEL_W)
+      draw.text(PANEL_X, 170, vl, rep.limitVolt and p.bad or p.text, "s", PANEL_W)
+    end
   end
   -- table
   if n == 0 then
@@ -685,58 +618,7 @@ local function paintDetail(widget, w, h, p)
   button(widget.dBack, "Back", p, widget.detailSel == 2)
 end
 
--- ---------------------------------------------------------------- live
-
-local function liveTile(x, y, w, h, label, value, sub, p, valueColour)
-  draw.round(x, y, w, h, 8, p.tile)
-  draw.label(x + 16, y + 12, label, p)
-  if value == nil then
-    draw.text(x + 16, y + 38, "--", p.sub, "xxl")
-  else
-    draw.number(x + 16, y + 38, value, { "xxl", "xl" }, w - 32, valueColour or p.text, true)
-  end
-  if sub then draw.text(x + 16, y + 100, sub, p.sub, "s", w - 32) end
-end
-
-local function paintLive(widget, w, h, p)
-  local lv = wm.live() or {}
-  local cyl = wm.cylinders()
-  local has = wm.has()
-  local tC = wm.tempIsCelsius()
-  local deg = tC and "°C" or "°"
-  local tl = string.format("Alarm limit %d%s", math.floor(wm.tempLimit() + 0.5), deg)
-  local function tval(v) return v and string.format("%d%s", math.floor(v + 0.5), deg) or nil end
-  local tw = 369
-  -- 4.0 (Gihad 2026-12-21, card): a cylinder over its alarm limit reads red, as
-  -- the voltage tile already does (3.1.0 left it white)
-  local lim = wm.tempLimit()
-  local function tcol(v) return (v and v > lim) and p.bad or nil end   -- the alarm's own test
-  liveTile(18, 12, tw, 130, cyl == 1 and "Cylinder" or "Cylinder 1", has.t1 and tval(lv.t1) or nil, tl, p, has.t1 and tcol(lv.t1))
-  if cyl == 2 then liveTile(397, 12, tw, 130, "Cylinder 2", has.t2 and tval(lv.t2) or nil, tl, p, has.t2 and tcol(lv.t2)) end
-  -- RPM tile with the usual full-throttle value beside it
-  draw.round(18, 152, tw, 130, 8, p.tile)
-  draw.label(34, 164, "RPM", p)
-  local rpm = has.rpm and lv.rpm or nil
-  if rpm == nil then draw.text(34, 190, "--", p.sub, "xxl")
-  else draw.number(34, 190, wm.fmtValue("ftRpm", rpm), { "xxl", "xl" }, 170, p.text, true) end
-  -- A ground screen: only the run-up baseline belongs here (Gihad, 2026-11-17).
-  local runRng, runWord = wm.usual("runup")
-  draw.text(214, 196, "Usual run-up", p.sub, "s")
-  if runRng then
-    draw.text(214, 218, wm.fmtRange("runup", runRng), p.text, "std")
-  elseif runWord and string.sub(runWord, 1, 8) == "Learning" then
-    draw.text(214, 218, runWord, p.sub, "std")
-  else
-    draw.text(214, 218, "Learning", p.sub, "std")
-  end
-  local v = has.volt and lv.volt or nil
-  local vc = p.text
-  if v then
-    if v >= 7.6 then vc = p.acc elseif v >= 7.4 then vc = p.warn else vc = p.bad end
-  end
-  liveTile(397, 152, tw, 130, "Voltage", v and string.format("%.1f V", v) or nil,
-    string.format("Alarm limit %.1f V", wm.voltLimit()), p, vc)
-end
+-- 4.1: the live screen (W-03) is replaced by the phase screens (wm_phase.lua).
 
 -- ---------------------------------------------------------------- the detail's plot, prepared in wakeup
 
@@ -940,33 +822,53 @@ end
 
 function scr.view(widget)
   if widget.full == false then widget.homeReport = false return "home" end   -- smaller slots: scr.paintSmall
-  if widget.view == "compare" then return "compare" end   -- W-24, opened from settings; over the live switch too
-  -- The live switch (W-23, Gihad 2026-12-21): before a flight it shows the live screen;
-  -- after the flight, until the next engine start, the report table. A tap that hits no
-  -- button flips between the two, both ways (widget.liveFlip).
-  if wm.liveOn() then
-    local after = wm.afterFlight()
-    if widget.liveFlipAfter ~= after then widget.liveFlip, widget.liveFlipAfter = false, after end
-    local showLive = not after
-    if widget.liveFlip then showLive = not showLive end
-    if showLive then return "live" end
-  else
-    widget.liveFlip, widget.liveFlipAfter = false, nil
-  end
-  local v = widget.view or "home"
-  -- 4.0: the Report is always home (W-10), before the first flight too; the counter
-  -- page it used to open is gone (W-13: the mini counter opens nothing)
+  if widget.view == "compare" then return "compare" end   -- W-24, opened from settings
+  -- 4.1 (W-25, Gihad 2026-12-23): the full page follows the flight by phase. The live
+  -- screen and its switch are gone (W-03, W-23); Start, Warm-up and Flight are
+  -- wm_phase's screens, and the Report phase is the 4.0 Report under the phase strip
+  -- (W-30), with its detail pages as before.
   widget.homeReport = true
+  local v = widget.view or "home"
+  if v == "detail" then return v end
+  local ph = M.wmph
+  local shown = ph and ph.shown(widget) or "report"
+  if shown ~= "report" then
+    if v ~= "home" then widget.view = "home" end
+    return shown
+  end
   if v == "home" or v == "counts" then return "report" end
   return v
 end
+
+local PHASE_VIEW = { start = true, warm = true, flight = true }
+scr.PHASE_VIEW = PHASE_VIEW
 
 -- Called from main's paint for the non-home views.
 function scr.paint(widget, w, h, view)
   draw.begin()
   local p = draw.palette()
+  if PHASE_VIEW[view] then
+    M.wmph.paint(widget, w, h, view)
+    if core.cfg().border then lcd.color(p.grid) lcd.drawRectangle(0, 0, w, h) end
+    return
+  end
   draw.rect(0, 0, w, h, p.bg)
-  if view == "live" then paintLive(widget, w, h, p)
+  if view == "report" and M.wmph then
+    -- W-30: the Report under the phase strip; the Report's own coordinates start below it
+    local L = M.wmph.stripLayout(w, h >= 400)
+    local top = L.h + 8
+    widget.repTop = top
+    -- a frame that measures the Report's layout (a new size, before wakeup could) leaves
+    -- the strip to the repaint that follows at once: measuring and the strip together
+    -- pass paint's 10k (4f)
+    local rep = wm.S.reportCache and wm.report()
+    local measuring = rep and not (RL and RL.rep == rep and RL.w == w and RL.h == h - top)
+    draw.originY(top)
+    local ok, err = pcall(paintReport, widget, w, h - top, p)
+    draw.originY(0)
+    if not ok then error(err, 0) end
+    if measuring then widget.stripOwed = true widget.stripH, widget.stripX, widget.stripW = top, L.x, L.cw
+    else M.wmph.strip(widget, w, h >= 400, p, "report", widget.lite == true) end
   elseif view == "detail" then paintDetail(widget, w, h, p)
   elseif view == "compare" then
     if M.wmcmp then M.wmcmp.paint(widget, w, h, p) else draw.text(18, 10, "Loading...", p.sub, "s") end
@@ -1005,21 +907,13 @@ function scr.event(widget, category, value, x, y)
     if back or isTouch then widget.view = "home" return true end
     return false
   end
-  if view == "live" then
-    if enter or back or isTouch then
-      widget.liveFlip = not widget.liveFlip       -- to the report (and a tap there comes back)
-      widget.view = "home"
-      return true
-    end
-    return false
+  -- 4.1: a tap on the phase strip shows that phase for 10 s (W-25.6); on a phase screen a
+  -- tap elsewhere does nothing (those screens have no buttons)
+  if PHASE_VIEW[view] or view == "report" then
+    if isTouch and M.wmph and M.wmph.stripTap(widget, x, y) then return true end
   end
-  -- with the live switch on, a tap that hits no button goes to the live screen (W-23)
-  local liveSide = wm.liveOn()
-  local function toLive()
-    widget.liveFlip = not widget.liveFlip
-    widget.view = "home"
-    return true
-  end
+  if PHASE_VIEW[view] then return isTouch end
+  if view == "report" and isTouch and y and widget.repTop then y = y - widget.repTop end   -- the Report's own coordinates
   if view == "home" then
     if not wm.cfg().on or not wm.report() then return false end
     local b = widget.reportBtn
@@ -1036,7 +930,6 @@ function scr.event(widget, category, value, x, y)
     local n = widget.rows and #widget.rows or 0
     local L = widget.repL
     if not L then return isTouch end              -- still loading
-    if isTouch and liveSide then return toLive() end   -- rows don't open on a tap then (wheel + Enter do)
     -- the Report is the home page: Return is Ethos's (it leaves the widget)
     if back then widget.view, widget.sel = "home", 1 return false end
     -- the wheel moves through the rows only and wraps (W-13: the mini counter is not a stop);
@@ -1074,7 +967,6 @@ function scr.event(widget, category, value, x, y)
     if isTouch then
       if widget.dBack and inside(widget.dBack, x, y) then widget.view = "report" return true end
       if widget.dNext and inside(widget.dNext, x, y) then nextChange(widget) return true end
-      if liveSide then return toLive() end
       return true
     end
   end

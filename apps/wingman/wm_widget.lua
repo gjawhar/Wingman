@@ -53,7 +53,7 @@ return function(M)
   local function loadAssistant()
     if wm then return end
     local okA, errA = pcall(function()
-      for _, f in ipairs({ "wm_flight.lua", "wm_history.lua", "wm_host.lua", "wm_screens.lua" }) do
+      for _, f in ipairs({ "wm_flight.lua", "wm_history.lua", "wm_host.lua", "wm_screens.lua", "wm_phase.lua" }) do
         if not M.need(f) then error(f .. " did not load") end
       end
       M.wm.init()
@@ -144,7 +144,13 @@ return function(M)
   end
 
   local function assistantTick(widget)
-    wm.wakeup(os.clock())
+    local nowc = os.clock()
+    wm.wakeup(nowc)
+    -- 4.1: the phase moves on once per tick, whichever widget ticks first (W-25)
+    if M.wmph and M.wmph.P.tickAt ~= nowc then
+      M.wmph.P.tickAt = nowc
+      M.wmph.tick(os.time())
+    end
     if M.wmset then M.wmset.refreshLive(widget, os.clock()) end   -- live values beside the sensor rows
     local wasView = widget.curView
     widget.curView = wms.view(widget)
@@ -153,7 +159,18 @@ return function(M)
     if wasView == "detail" and widget.curView ~= "detail" then wm.dropTrace() end
     -- the Detail's pixels, a tick after its plot was built (each is a few k; 4f)
     local pixels = widget.curView == "detail" and wms.plotPixels and wms.plotPixels(widget)
-    if not pixels then wm.precompute(widget.curView, widget.detailKey) end
+    -- a phase screen keeps the Report ready behind it, as the live screen did (a tap on the
+    -- strip shows it at once)
+    if widget.stripOwed then                         -- the strip a measuring frame left out
+      widget.stripOwed = nil
+      widget.wantPaint = true
+      lcd.invalidate()
+    end
+    local repBefore = wm.S.reportCache
+    if not pixels then wm.precompute((wms.PHASE_VIEW and wms.PHASE_VIEW[widget.curView]) and "home" or widget.curView, widget.detailKey) end
+    -- the Report's layout, a tick after its rows were built (each is a few k; 4f)
+    if widget.curView == "report" and wms.prepareReport and wm.S.reportCache == repBefore
+       and wm.S.lastTick ~= nowc and not wm.S.ld and not wm.S.justClosed then pcall(wms.prepareReport, widget) end
     if widget.curView == "compare" then                -- W-24: loaded the first time it opens (rule 4c)
       if not M.wmcmp then
         local ok, err = pcall(M.need, "wm_compare.lua")
@@ -164,6 +181,12 @@ return function(M)
       end
     end
     if widget.curView == "home" and wm.cfg().on then wms.preparePanel() end   -- the last-flight panel's strings
+    if M.wmph and widget.curView == "report" and widget.winW then M.wmph.stripLayout(widget.winW, (widget.winH or 0) >= 400) end
+    -- the phase screen's readings, on a tick the tracker did not sample and no history
+    -- slice ran (each is a few k; 4f)
+    if M.wmph and wms.PHASE_VIEW and wms.PHASE_VIEW[widget.curView] and wm.S.lastTick ~= nowc and not wm.S.ld then
+      M.wmph.prepare(widget, os.clock())
+    end
     -- the pop-up's Show details button sends every widget to the Report
     if wm.S.wantId and wm.S.wantId ~= widget.wantSeen then
       widget.wantSeen = wm.S.wantId
@@ -213,11 +236,14 @@ return function(M)
       or widget.sel ~= widget.lastSel or widget.detailSel ~= widget.lastDetailSel or ws ~= widget.lastWs
       or v.just ~= widget.lastJust or v.note ~= widget.lastNote or day ~= widget.lastDay or v.error ~= widget.lastErr
       or wm.S.reportCache ~= widget.lastRep or wm.S.detailCache ~= widget.lastDet or widget.detailKey ~= widget.lastDetailKey
-    local half = view == "live" and math.floor(os.clock() * 2) or 0
+    -- 4.1: a phase screen repaints when its readings change (prepared five times a second)
+    local phaseView = wms.PHASE_VIEW and wms.PHASE_VIEW[view]
+    local pv = (phaseView and M.wmph) and M.wmph.version() or 0
+    if pv ~= widget.lastPv then changed = true widget.lastPv = pv end
+    local half = 0
     local homeMoving = cs == "counting" or v.just ~= nil or v.note ~= nil
     local homeLike = view == "home" or (view == "report" and widget.homeReport == true)
-    local periodic = (view == "live" and (now ~= widget.lastInvalidate or half ~= widget.lastHalf))
-      or (homeLike and homeMoving and now ~= widget.lastInvalidate)
+    local periodic = homeLike and homeMoving and now ~= widget.lastInvalidate
     if changed or periodic then
       widget.lastCs, widget.lastVer, widget.lastReady, widget.lastView = cs, ver, ready, view
       widget.lastSel, widget.lastDetailSel, widget.lastWs = widget.sel, widget.detailSel, ws

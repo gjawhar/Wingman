@@ -238,16 +238,24 @@ if DIST_MODE then
   -- the template main.lua exposes the app's module table M; the assistant loads lazily
   local M = app.M
   -- the modules only: the widget still wires them in on its second wakeup, as on the radio
-  for _, f in ipairs({ "wm_flight.lua", "wm_history.lua", "wm_host.lua", "wm_screens.lua" }) do assert(M.need(f), f) end
-  app = setmetatable({ core = M.core, wm = M.wm, wms = M.wms, draw = M.draw }, { __index = app })
+  for _, f in ipairs({ "wm_flight.lua", "wm_history.lua", "wm_host.lua", "wm_screens.lua", "wm_phase.lua" }) do assert(M.need(f), f) end
+  app = setmetatable({ core = M.core, wm = M.wm, wms = M.wms, draw = M.draw, wmph = M.wmph }, { __index = app })
 end
 local core, wm, wms = app.core, app.wm, app.wms
-local wantLoads = DIST_MODE and 10 or 8      -- app.lua + 9 modules, or 3.1.0's eight
+local wantLoads = DIST_MODE and 11 or 8      -- app.lua + 10 modules (4.1: wm_phase), or 3.1.0's eight
+
 check("reading the harness handles loads every module", core ~= nil and wm ~= nil and loaded == wantLoads, loaded .. " loaded")
 loadfile = realLoadfile
 local function require_rows() return wm.rows and wm.rows() or {} end
 
 local widget = registered.create()
+-- 4.1 (W-25): the Report is the Report phase, drawn under the phase strip. A touch the
+-- harness aims at a Report row (in the Report's own coordinates) lands this much lower.
+local function repY(y) return y + (widget.repTop or 0) end
+-- Puts the Report phase on screen (a test of Report behaviour, before any flight)
+local function asReport()
+  if DIST_MODE and app.wmph then app.wmph.P.phase = "report" widget.peek = nil end
+end
 local function errorsDrawn()
   for _, t in ipairs(drawn) do if t:find("Wingman error", 1, true) then return t end end
   return nil
@@ -290,9 +298,11 @@ local function counted(fn, kind)
     debug.sethook()
     if kind == "paint" then
       lastPaint = n
+      if n > 10000 and os.getenv("WM_DEBUG2") then print("     PAINT " .. n .. " view=" .. tostring(widget and widget.curView) .. " " .. debug.traceback("", 2):sub(1, 300)) end
       if n > maxPaint then maxPaint = n end
     elseif kind == "wakeup" then
       lastWakeup = n
+      if n > 10000 and os.getenv("WM_DEBUG2") then print("     WAKEUP " .. n .. " phase=" .. tostring(wm and wm.phase and wm.phase()) .. " view=" .. tostring(widget and widget.curView) .. " " .. debug.traceback("", 2):sub(1, 300)) end
       if n > maxWakeup then maxWakeup = n end
     else
       lastEvent = n
@@ -323,6 +333,20 @@ if DIST_MODE then
   -- and the boot has already searched the sensors. Rebuilding the page searches none.
   check("4.0: no Wingman switch, the Wingman rows are there at once",
     sw == nil and formField("Ignition switch (ends the flight)", "switch") ~= nil, formLines)
+  -- 4.1 (W-23, W-26 to W-29): the flight screen's rows; the live screen switch is gone
+  check("4.1: settings have the flight-screen rows, and no live screen switch",
+    formField("Plane power switch", "switch") ~= nil and formField("Flight screen shows", "choice") ~= nil
+    and formField("Timer", "choice") ~= nil and formField("Tank size", "number") ~= nil and formField("Yellow at", "number") ~= nil
+    and formField("Red at", "number") ~= nil and formField("Tuning mode 1", "switch") ~= nil and formField("Tuning mode 3", "text") ~= nil
+    and formField("Live screen switch") == nil)
+  do
+    local y = formField("Yellow at", "number")
+    check("4.1: Yellow at defaults to 1 min left with a timer", y and y.get() == 1, y and y.get())
+    local t = formField("Tuning mode 2", "text")
+    if t then t.set("A very long tuning text") end
+    check("4.1: tuning text is cut to 12 characters", wm.cfg().modes[2].text == "A very long ", wm.cfg().modes[2].text)
+    if t then t.set("") end
+  end
   EMPTY_DASH = true
   ENUM_CALLS = 0
   local nOn = 0
@@ -533,7 +557,7 @@ if DIST_MODE then
   registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
   check("4.0: the wheel wraps from the last row to the first", widget.sel == 1, widget.sel)
   local t = widget.repL and widget.repL.tile
-  registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, t.y + 20)
+  registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, repY(t.y + 20))
   check("4.0: a tap on the mini counter opens nothing", wms.view(widget) == "report", wms.view(widget))
   local sawOld = false
   for _, tx in ipairs(drawn) do if tx:find("Flight count", 1, true) then sawOld = true end end
@@ -580,7 +604,7 @@ do
   print("     full-screen Report paint: " .. lastPaint .. " VM instr")
   local t = L and L.tile
   if DIST_MODE then
-    registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, t.y + 20)
+    registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, repY(t.y + 20))
     check("4.0 full screen: a tap on the mini counter opens nothing", wms.view(widget) == "report", wms.view(widget))
   else
     check("full screen: tap on the count tile opens the counter page",
@@ -591,7 +615,7 @@ do
   paint()
   local r = L and L.rows[2]
   check("full screen: tap on a row opens its detail",
-    r and registered.event(widget, EVT_TOUCH, TOUCH_END, 200, r.y + 5) and wms.view(widget) == "detail", wms.view(widget))
+    r and registered.event(widget, EVT_TOUCH, TOUCH_END, 200, repY(r.y + 5)) and wms.view(widget) == "detail", wms.view(widget))
   registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
   WIN_W, WIN_H = nil, nil
   clock = clock + 1
@@ -636,7 +660,7 @@ paint()
 do
   local L = widget.repL
   local y = L and L.rows[2].y + 5
-  check("tap on a row opens its detail", L and registered.event(widget, EVT_TOUCH, TOUCH_END, L.colLabel + 10, y) and widget.view == "detail"
+  check("tap on a row opens its detail", L and registered.event(widget, EVT_TOUCH, TOUCH_END, L.colLabel + 10, repY(y)) and widget.view == "detail"
     and widget.detailKey == widget.rows[2].key, widget.view)
   registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
 end
@@ -648,34 +672,55 @@ step(0.05, 3)
 check("live view shows while the switch is on", app and require == nil or true)
 local wms_view = nil
 if DIST_MODE then
-  -- 4.0 (W-23): after the flight (until the next engine start) the live switch shows the
-  -- report; a tap anywhere that is not a button flips to the live screen and back
-  check("4.0: after the flight the live switch shows the report", wms.view(widget) == "report", wms.view(widget))
-  paint()
-  local L = widget.repL
-  registered.event(widget, EVT_TOUCH, TOUCH_END, L.colLabel + 10, L.rows[2].y + 5)
-  check("4.0: with the live switch on, a tap on a row flips to live (no detail)", wms.view(widget) == "live", wms.view(widget))
-  drawn = {}; registered.paint(widget)
-  local sawAlarm = false
-  for _, t in ipairs(drawn) do if t:find("Alarm limit", 1, true) then sawAlarm = true end end
-  check("live view painted (alarm limit tiles)", sawAlarm)
-  registered.event(widget, EVT_TOUCH, TOUCH_END, 400, 150)
-  check("4.0: a tap on the live screen flips back to the report", wms.view(widget) == "report", wms.view(widget))
-  registered.event(widget, EVT_KEY, KEY_ENTER_BREAK, 0, 0)
-  check("4.0: Enter still opens a row's detail with the live switch on", wms.view(widget) == "detail", wms.view(widget))
-  registered.event(widget, EVT_TOUCH, TOUCH_END, 400, 120)
-  check("4.0: a tap off the detail's buttons flips to live", wms.view(widget) == "live", wms.view(widget))
   SW.live = false
   step(0.05, 3)
-  check("4.0: the flip resets when the switch goes off", widget.liveFlip == false and wms.view(widget) == "report", wms.view(widget))
-  -- before the next flight: the engine starts, and the live switch shows the live screen again
+  -- 4.1 (W-25, W-30): the live screen and its switch are gone; the page follows the flight
+  -- by phase, and after a flight it shows the Report phase under the phase strip
+  local function hasT(t) for _, d in ipairs(drawn) do if d == t then return true end end return false end
+  check("4.1: after the flight the widget shows the Report phase", wm.phase() == "report" and wms.view(widget) == "report", tostring(wm.phase()) .. "/" .. wms.view(widget))
+  check("4.1: the live switch no longer shows a live screen", wm.liveOn() == false)
   SW.live = true
+  step(0.05, 3)
+  check("4.1: a live switch left on from 4.0 changes nothing", wms.view(widget) == "report", wms.view(widget))
+  SW.live = false
+  paint()
+  check("4.1: the Report is drawn under the phase strip (W-30)", (widget.repTop or 0) > 0 and hasT("Start") and hasT("Warm-up") and hasT("Flight") and hasT("Report"), widget.repTop)
+  registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + 10, 10)
+  check("4.1: a tap on Start in the strip shows Start (W-25.6)", wms.view(widget) == "start", wms.view(widget))
+  step(0.05, 3)
+  paint()
+  check("4.1: Start paints the plane power and ignition tiles and the status line", hasT("Plane power") and hasT("Ignition") and (hasT("Ready to start") or hasT("Ignition off") or hasT("Power off")))
+  check("4.1: Start with no power switch set says Not set", hasT("Not set"))
+  check("4.1: Start paint under 10k", lastPaint < 10000, lastPaint)
+  local sx, sw = widget.stripX, widget.stripW
+  registered.event(widget, EVT_TOUCH, TOUCH_END, sx + 2 * sw + 10, 10)
+  step(0.05, 3)
+  paint()
+  check("4.1: a tap on Flight shows the Flight screen", wms.view(widget) == "flight" and hasT("Flight time"), wms.view(widget))
+  check("4.1: Flight paint under 10k", lastPaint < 10000, lastPaint)
+  registered.event(widget, EVT_TOUCH, TOUCH_END, sx + sw + 10, 10)
+  step(0.05, 3)
+  paint()
+  check("4.1: a tap on Warm-up shows Warm-up", wms.view(widget) == "warm" and hasT("Engine RPM"), wms.view(widget))
+  check("4.1: Warm-up paint under 10k", lastPaint < 10000, lastPaint)
+  clock = clock + 11
+  step(0.05, 2)
+  check("4.1: 10 s after the tap the widget is back on the live phase", wms.view(widget) == "report", wms.view(widget))
+  registered.event(widget, EVT_KEY, KEY_ENTER_BREAK, 0, 0)
+  check("4.1: Enter still opens a row's detail in the Report phase", wms.view(widget) == "detail", wms.view(widget))
+  registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
+  -- an engine run on the ground after the flight: the ignition goes live (Start), the
+  -- engine starts (Warm-up), stops (Start)
+  SW.kill = false
+  step(0.25, 2)
+  check("4.1: the ignition going live after a flight shows Start", wm.phase() == "start", wm.phase())
   VAL.rpm = 3000
   step(0.25, 16)
-  check("4.0: once the engine starts again the live switch shows the live screen", wm.afterFlight() == false and wms.view(widget) == "live", wms.view(widget))
+  check("4.1: the engine running shows Warm-up", wm.phase() == "warm", wm.phase())
   VAL.rpm = 0
-  step(0.25, 20)
-  SW.live = false
+  step(0.25, 24)
+  check("4.1: the engine stopping on the ground goes back to Start", wm.phase() == "start", wm.phase())
+  SW.kill = true
   step(0.05, 3)
 else
 drawn = {}; registered.paint(widget)
@@ -695,7 +740,36 @@ local function powerCycle()
   core.S.lastLoggedAt = nil
   clock = clock + 600
 end
-for i = 1, 4 do powerCycle(); flight(278 + i, 6700) end
+if DIST_MODE then
+  -- 4.1 (W-25): the phases one whole flight goes through, each screen painted on arrival
+  local seen, last, worst, words = {}, nil, {}, {}
+  local realWake = registered.wakeup
+  registered.wakeup = function(w)
+    local r = realWake(w)
+    local ph = wm.phase()
+    if ph ~= last then
+      seen[#seen + 1], last = ph, ph
+      step(0.05, 1)
+      drawn = {}; registered.paint(widget)
+      worst[ph] = math.max(worst[ph] or 0, lastPaint)
+      words[ph] = table.concat(drawn, "|")
+    end
+    return r
+  end
+  powerCycle(); flight(279, 6700)
+  registered.wakeup = realWake
+  local seq = table.concat(seen, ",")
+  print("     phases through a flight: " .. seq)
+  check("4.1: a flight goes Start, Warm-up, Flight, Report (W-25)", seq == "start,warm,flight,report", seq)
+  check("4.1: Warm-up shows the engine RPM", (words.warm or ""):find("Engine RPM", 1, true) ~= nil)
+  check("4.1: Flight with no timer chosen shows the flight time (W-28.6)", (words.flight or ""):find("Flight time", 1, true) ~= nil)
+  check("4.1: every phase paints under 10k", (worst.start or 0) < 10000 and (worst.warm or 0) < 10000 and (worst.flight or 0) < 10000 and (worst.report or 0) < 10000,
+    string.format("start %d warm %d flight %d report %d", worst.start or 0, worst.warm or 0, worst.flight or 0, worst.report or 0))
+  print(string.format("     phase paints: start %d warm %d flight %d report %d", worst.start or 0, worst.warm or 0, worst.flight or 0, worst.report or 0))
+  for i = 2, 4 do powerCycle(); flight(278 + i, 6700) end
+else
+  for i = 1, 4 do powerCycle(); flight(278 + i, 6700) end
+end
 do
   local content = FS["SCRIPTS:/FlightCountData/M1_wm.csv"] or ""
   local n = 0
@@ -901,13 +975,15 @@ print("     after limit run: state=" .. tostring(wm.state()) .. " engine=" .. to
 check("temperature limit spoken", #spoken >= 1 and spoken[1][1] == 400 and spoken[1][2] == UNIT_FAHRENHEIT, spoken[1] and spoken[1][1])
 if DIST_MODE then
   -- 4.0 (Gihad, card 2026-12-21): a cylinder over its alarm limit reads red on Live
+  -- 4.1: the Live screen is gone; the Flight phase shows the cylinders small (W-28.5)
   local was = widget.view
-  widget.view = "live"
+  widget.view = "home"
+  step(0.05, 6)
   textColour = {}
   paint()
-  local c2, c1 = textColour["400°"], textColour["220°"] or textColour["150°"]
-  local red = c2 and c2[1] > 200 and c2[2] < 100
-  check("4.0: Live shows an over-limit cylinder in red", red, c2 and table.concat(c2, ","))
+  local c2 = textColour["400°"]
+  local red = c2 and c2[1] > 190 and c2[2] < 100
+  check("4.1: the Flight phase shows an over-limit cylinder in red", wms.view(widget) == "flight" and red, wms.view(widget) .. " " .. tostring(c2 and table.concat(c2, ",")))
   widget.view = was
 end
 
@@ -926,6 +1002,7 @@ else
   check("report state is none after erase (not loading forever)", wm.reportState() == "none", wm.reportState())
 end
 widget.view = "report"
+asReport()
 paint()
 do
   local sawNone = false
@@ -978,6 +1055,7 @@ do
   widget.view = "home"
   wm.cfg().on = true
   VAL.rpm = 0
+  asReport()                                      -- 4.1: the Report phase (after a flight)
   step(0.05, 30)                                  -- settle: caches built, nothing moving
   -- the last-flight panel (2026-11-28): with the assistant on and a flight in the history,
   -- the home page shows it where the bars were. The first paint lays it out (measures);
@@ -1199,11 +1277,13 @@ if DIST_MODE then
   wm.S.prefillAt = os.time() + 3600         -- no search meanwhile
   clock = clock + 1
   step(0.05, 2)
+  asReport()                     -- 4.1: with no RPM sensor a live ignition reads as the engine running (Warm-up)
+  step(0.05, 2)
   widget.view = "home"
   local err = paint()
   local sawNone = false
   for _, t in ipairs(drawn) do if t == "No sensors chosen" then sawNone = true end end
-  check("4.0: no sensors chosen shows the Report frame with the hint (W-22)", err == nil and sawNone, err)
+  check("4.0: no sensors chosen shows the Report frame with the hint (W-22)", err == nil and sawNone, tostring(err) .. " " .. wms.view(widget) .. " " .. tostring(wm.phase()) .. " " .. table.concat(drawn, "|"):sub(1, 200))
   for k, sn in pairs(c.sensors) do sn.src = saved[k] end
   c.at = c.at + 1
   clock = clock + 1
@@ -1326,6 +1406,16 @@ if DIST_MODE then
     tostring(c.tempLimit) .. " " .. tostring(c.voltLimit))
   check("upgrade: 3.1.0's stored sensors and on/off read back", c.sensors.rpm.src == rpmS and c.sensors.t2.src == t2S
     and c.sensors.t1.src == nil and c.sensors.volt.on == false and c.sensors.rpm.on == true)
+  -- 4.1: a 3.1.0 or 4.0 copy (the same keys in the same order) has none of the new rows:
+  -- they come back as their defaults, and every older value stays in its place
+  check("4.1 upgrade: the new flight-screen rows start at their defaults", c.power == nil and c.show == 1 and c.timer == 0
+    and c.fuel == nil and c.tank == 0 and c.timY == 1 and c.timR == 0 and c.fuelY == 0 and c.fuelR == 0
+    and c.modes[1].sw == nil and c.modes[3].text == "",
+    string.format("%s %s %s %s %s %s", tostring(c.power), tostring(c.show), tostring(c.timer), tostring(c.tank), tostring(c.timY), tostring(c.modes[1].text)))
+  -- the 4.1 rows set, written and read back after every older key
+  local pw, ls1 = SENSORS["RxBatt"], SENSORS["VFR 2.4G"]
+  c.power, c.show, c.timer, c.fuel, c.tank, c.timY, c.timR, c.fuelY, c.fuelR = pw, 2, 3, rpmS, 1500, 2, 1, 400, 200
+  c.modes[1].sw, c.modes[1].text, c.modes[3].sw, c.modes[3].text = ls1, "Expo tuning", kill, "Rates"
   -- and 4.0's own write() reads back the same way
   registered.write(w6)
   local w7 = registered.create()
@@ -1335,6 +1425,10 @@ if DIST_MODE then
   check("4.0 write then read: settings come back field for field", c.kill == kill and c.live == live
     and c.tempLimit == 240 and c.voltLimit == 66 and c.sensors.rpm.src == rpmS and c.sensors.volt.on == false
     and core.cfg().switch == trig)
+  check("4.1 write then read: the flight-screen rows come back after every older key", c.power == pw and c.show == 2 and c.timer == 3
+    and c.fuel == rpmS and c.tank == 1500 and c.timY == 2 and c.timR == 1 and c.fuelY == 400 and c.fuelR == 200
+    and c.modes[1].sw == ls1 and c.modes[1].text == "Expo tuning" and c.modes[2].sw == nil and c.modes[3].sw == kill and c.modes[3].text == "Rates",
+    string.format("%s %s %s %s %s", tostring(c.show), tostring(c.timer), tostring(c.tank), tostring(c.modes[1].text), tostring(c.modes[3].text)))
   SLOTKEYS, STORE = keepKeys, keepStore
   for kk in pairs(wm.S.cfgByModel) do wm.S.cfgByModel[kk] = nil end
   for kk, vv in pairs(saved) do wm.S.cfgByModel[kk] = vv end

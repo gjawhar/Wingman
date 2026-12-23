@@ -536,6 +536,17 @@ do
     c.power, c.kill = nil, nil
     os.clock, model.bitmap, lcd.loadBitmap, lcd.drawBitmap = realClock, realBitmap, realLoad, realDraw
     PH.tick = realTick
+  else
+    -- the 3.1.0 baseline run: its live screen, as before 4.1 (qa/snapshots/wingman-3.1.0)
+    STORE.wmLive = SWITCH
+    freshBoot()
+    for _ = 1, 20 do REG.wakeup(W) end
+    shot("std_live", 784, 294, "x")
+    shot("fs_live", 800, 480, "x")
+    DARK = false
+    shot("std_live_day", 784, 294, "x")
+    DARK = true
+    STORE.wmLive = nil
   end
   SW.on = false
   freshBoot()

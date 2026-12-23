@@ -81,6 +81,14 @@ end
 SW.trigger, SW.kill = false, false; VAL.rpm, VAL.thr = 0, -1024; st(0.05, 40)
 VAL.rpm = 1500; st(0.05, 60)
 VAL.thr, VAL.rpm = 1000, 6400; st(0.05, 120)
+do  -- 4.1: the Warm-up phase (engine running, before the takeoff trigger), both full-page sizes
+  local wm4 = 0
+  for _, sz in ipairs({ { 800, 480 }, { 784, 294 } }) do
+    WIN_W, WIN_H = sz[1], sz[2]
+    for _ = 1, 2 do clock = clock + 1.1; local k = cnt(registered.paint, w2); if k > wm4 then wm4 = k end end
+  end
+  R.paint_warm = wm4
+end
 VAL.thr, VAL.rpm = -1024, 1500; st(0.05, 40)
 SW.trigger = true; st(0.05, 40)
 VAL.rpm = 6700

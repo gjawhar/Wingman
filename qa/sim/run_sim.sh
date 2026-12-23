@@ -239,6 +239,7 @@ PY
     T0=$(date +%s); HALF=$((FSECS / 2)); SHOT_MID=""
     while [ $(( $(date +%s) - T0 )) -lt $((FSECS + 40)) ]; do
       $RUN wait 15000 --port $PORT > /dev/null 2>&1
+      if [ -z "${SHOT_EARLY:-}" ]; then shot "14a-early-flight"; SHOT_EARLY=1; fi
       if [ -z "$SHOT_MID" ] && [ $(( $(date +%s) - T0 )) -ge $HALF ]; then shot "14-in-flight"; SHOT_MID=1; fi
     done
     shot "15-after-flight"
@@ -260,6 +261,14 @@ print(" || ".join(a[len(b) - len(a):] if len(a) > len(b) else a[-3:]))' "$OUT/wm
     grep -qE '(attempt to|stack traceback|\.lua:[0-9]+:|Wingman failed to load)' "$OUT/log-flight.json" && FAILS="$FAILS in-flight-lua-error"
     [ "$FA" -gt "$FB" ] || FAILS="$FAILS in-flight-no-flight-row"
     [ "$FA" -le $((FB + 1)) ] || FAILS="$FAILS in-flight-more-than-one-flight-row"
+    # 4.1 (W-25): every phase change writes a diag row "phase,<from>><to> <why>"
+    $RUN readFile /scripts/FlightCountData/diag.csv --port $PORT > "$OUT/diag-flight.json" 2>&1
+    PH=$(python3 -c 'import sys,re; t=open(sys.argv[1]).read().replace("\\n","\n"); print(" | ".join(re.findall(r"phase,[^,\n]*", t)[-8:]))' "$OUT/diag-flight.json")
+    note "in-flight phases: $PH"
+    if grep -q 'function wm.phase' "$APP/wm_host.lua" "$APP"/wm_*.lua 2>/dev/null; then
+      echo "$PH" | grep -q '>flight' || FAILS="$FAILS no-flight-phase"
+      echo "$PH" | grep -q 'flight>report' || FAILS="$FAILS no-report-phase-after-flight"
+    fi
   fi
   rm -f "$ST/scripts/Wingman/replay.csv"
   $RUN getLog --port $PORT > "$OUT/log-fx.json" 2>&1

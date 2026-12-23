@@ -13,6 +13,6 @@ if okT and t then
 end
 for i = 0, 3 do
   local ok, s = pcall(system.getSource, { category = CATEGORY_SWITCH, member = i })
-  parts[#parts + 1] = string.format("S%d=%s", i, ok and s and tostring(s:value()) or "?")
+  parts[#parts + 1] = string.format("S%d=%s/%s", i, ok and s and tostring(s:value()) or "?", ok and s and tostring(s:state()) or "?")
 end
 print("QA BENCH " .. table.concat(parts, " "))

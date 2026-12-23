@@ -65,8 +65,8 @@ if len(sys.argv) > 3 and sys.argv[3] == "bench":
     m["logicSwitches"] = [ls(0, "QA tmr run"), ls(1, "QA tmr rst"), ls(2, "QA low idle"), ls(3, "QA kill")]
     if m.get("timers"):
         m["timers"][0].update({"name": "QA flight", "mode": 1, "startValue": 300, "alarmValue": 60,
-                               "startCondition": {"category": "logic_switch", "member": 0},
-                               "resetCondition": {"category": "logic_switch", "member": 1}})
+                               "startCondition": {"category": "switch", "member": 0},
+                               "resetCondition": {"category": "switch", "member": 1}})
 json.dump(m, open(sys.argv[2], "w"))
 PY
 $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1
@@ -107,12 +107,12 @@ grep -qE "$LUAERR" "$OUT/log-to.json" && FAILS="$FAILS lua-error-after-upgrade"
 $RUN readFile /scripts/FlightCountData/diag.csv --port $PORT > "$OUT/diag.json" 2>&1
 note "diag tail: $(tr -d '\n' < "$OUT/diag.json" | tail -c 600)"
 if [ -n "$BENCH" ]; then
-  # ---- 4.1.1 short run, step 2: set the low idle switch (L3), the timer (1) and the ignition
-  # kill (L4) through a QA-only fallback, open and close settings so they are STORED, then
+  # ---- 4.1.1 short run, step 2: set the low idle switch (SC), the timer (1, run by SA, reset by
+  # SB) and the ignition kill (SD) through a QA-only fallback, open and close settings so they are STORED, then
   # put the shipped file back: from here they can only come from the widget's storage.
   HOST="$ST/scripts/Wingman/wm_host.lua"; cp "$HOST" "$OUT/wm_host.orig.lua"
-  sed -i 's/c.lowIdle = asSrc(storage.read("wmLowIdle"))/c.lowIdle = asSrc(storage.read("wmLowIdle")) or system.getSource({ category = CATEGORY_LOGIC_SWITCH, member = 2 }) -- QA fixture/' "$HOST"
-  sed -i 's/c.kill = asSrc(storage.read("wmKill"))/c.kill = asSrc(storage.read("wmKill")) or system.getSource({ category = CATEGORY_LOGIC_SWITCH, member = 3 }) -- QA fixture/' "$HOST"
+  sed -i 's/c.lowIdle = asSrc(storage.read("wmLowIdle"))/c.lowIdle = asSrc(storage.read("wmLowIdle")) or system.getSource({ category = CATEGORY_SWITCH, member = 2 }) -- QA fixture/' "$HOST"
+  sed -i 's/c.kill = asSrc(storage.read("wmKill"))/c.kill = asSrc(storage.read("wmKill")) or system.getSource({ category = CATEGORY_SWITCH, member = 3 }) -- QA fixture/' "$HOST"
   sed -i 's/c.timer = math.floor(tonumber(storage.read("wmTimer")) or 0)/c.timer = math.floor(tonumber(storage.read("wmTimer")) or 0); if c.timer == 0 then c.timer = 1 end -- QA fixture/' "$HOST"
   note "bench fixture lines: $(grep -c 'QA fixture' "$HOST") of 3"
   $RUN reload all --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1; dismiss

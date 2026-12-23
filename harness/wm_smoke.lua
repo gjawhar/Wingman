@@ -822,6 +822,23 @@ if DIST_MODE then
       VAL.rpm = 0 step(0.25, 24)
       c.show, c.tank, c.fuel = kf[1], kf[2], kf[3]
     end
+    -- build: a Report while the engine still runs (telemetry lost in the air) then Flight
+    -- again keeps the fuel used; once the engine was seen stopped, a new run starts at zero
+    do
+      local PH = app.wmph
+      VAL.rpm = 3000 step(0.25, 12)
+      PH.P.phase, PH.P.fuelUsed = "report", 500
+      step(0.25, 1)
+      TM.run = true step(0.25, 2)
+      check("W-25 fuel: Report -> Flight with the engine running keeps the fuel used", wm.phase() == "flight" and (PH.P.fuelUsed or 0) >= 500, PH.P.fuelUsed)
+      TM.run, TM.v = false, 300 step(0.25, 2)
+      VAL.rpm = 0 step(0.25, 24)
+      PH.P.phase, PH.P.fuelUsed = "report", 500
+      step(0.25, 2)
+      TM.run = true step(0.25, 2)
+      check("W-25 fuel: after the engine stopped in the Report, the next run starts at zero", wm.phase() == "flight" and (PH.P.fuelUsed or 0) < 5, PH.P.fuelUsed)
+      TM.run, TM.v = false, 300 step(0.25, 2)
+    end
     -- a radio without Timer:running(): the value moving decides, and a timer already
     -- running when first read is not a start
     c.timer = 0 step(0.25, 2)

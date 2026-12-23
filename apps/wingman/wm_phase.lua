@@ -123,9 +123,12 @@ local function setPhase(to, why)
   pcall(core.diag, "phase", P.phase .. ">" .. to .. " " .. (why or ""))   -- QA reads these (field-test log)
   -- a new run (from the ground into Warm-up or straight into Flight): the fuel used starts
   -- at zero (build: with low idle set and never flipped, Start goes straight to Flight)
-  if (P.phase == "start" or P.phase == "report") and (to == "warm" or to == "flight") then
+  -- From the Report only once the engine was seen stopped in it (build: a Report after a
+  -- telemetry loss in the air, the engine still running, is the same tank)
+  if (P.phase == "start" or (P.phase == "report" and P.engOffInReport)) and (to == "warm" or to == "flight") then
     P.fuelUsed, P.fuelHist = 0, nil
   end
+  P.engOffInReport = nil
   P.phase, P.since, P.lastWhy = to, os.time(), why
   P.ver = (P.ver or 0) + 1
 end
@@ -178,6 +181,7 @@ function ph.tick(now)
   local telGone = P.telSeen and tel == false and telLostAt and os.clock() - telLostAt >= 10
   local function toWarm(why) setPhase("warm", why) end   -- setPhase starts the fuel at zero
   local p = P.phase
+  if p == "report" and not eng then P.engOffInReport = true end
   if p == "start" then
     if fst == "flight" then setPhase("flight", "takeoff")
     elseif useTimer and tEdge then setPhase("flight", "timer")

@@ -165,6 +165,16 @@ elif [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
   OCR_EXIT=$?; [ $OCR_EXIT -eq 0 ] || FAILS="$FAILS ocr-test"
   note "ocr 4.x exit $OCR_EXIT: $(grep -E 'QA OCR (row|settings reached|Propeller|after settings|compare|report)|FAIL|PASS' "$OUT/ocr.txt" | tr '\n' ' ' | head -c 2600)"
   find "$OUT/ocr" -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
+  # 4.1.1 (build, 2026-12-23): settings, Compare and the Detail let go when left; each twice
+  if grep -q 'wm_unload' "$APP/wm_widget.lua" 2>/dev/null; then
+    ( cd "$ET/simulation" && timeout 900 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr-reopen" wingman_reopen ) > "$OUT/ocr-reopen.txt" 2>&1
+    RO=$?; [ $RO -eq 0 ] || FAILS="$FAILS reopen-test"
+    note "reopen exit $RO: $(grep -E 'QA OCR (compare-|after compare|detail|after detail)|FAIL|PASS' "$OUT/ocr-reopen.txt" | tr '\n' ' ' | head -c 2600)"
+    find "$OUT/ocr-reopen" -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
+    $RUN readFile /scripts/FlightCountData/diag.csv --port $PORT > "$OUT/diag-reopen.json" 2>&1
+    note "load/unload rows: $(python3 -c 'import sys,re; t=open(sys.argv[1]).read().replace("\\n","\n"); print(" | ".join(re.findall(r"(?:wm_unload|wm_replay|wm_load)[^,\n]*,[^,\n]*", t)[-14:]))' "$OUT/diag-reopen.json")"
+    grep -q 'wm_unload' "$OUT/diag-reopen.json" || FAILS="$FAILS no-unload-row"
+  fi
 elif [ -d "$ET/simulation/tests" ]; then
   cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
   ( cd "$ET/simulation" && timeout 600 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr" wingman_assistant ) > "$OUT/ocr.txt" 2>&1
@@ -265,6 +275,7 @@ print(" || ".join(a[len(b) - len(a):] if len(a) > len(b) else a[-3:]))' "$OUT/wm
     $RUN readFile /scripts/FlightCountData/diag.csv --port $PORT > "$OUT/diag-flight.json" 2>&1
     PH=$(python3 -c 'import sys,re; t=open(sys.argv[1]).read().replace("\\n","\n"); print(" | ".join(re.findall(r"phase,[^,\n]*", t)[-8:]))' "$OUT/diag-flight.json")
     note "in-flight phases: $PH"
+    note "replay loaded: $(grep -oE 'wm_replay,[^,\\]*' "$OUT/diag-flight.json" | tail -2 | tr '\n' ' ')"
     # build asked: paint ms per phase (perf rows, attributed to the phase in force when written; WASM timing, not the radio's)
     PP=$(python3 -c '
 import sys,re

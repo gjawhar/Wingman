@@ -165,7 +165,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      WM_FROM: "0609949"     # the 4.0 build installed on Gihad's radio; move it with each install
+      WM_FROM: "8ea33ad"     # the build on Gihad's radio (2026-12-23); move it with each install
     steps:
       - uses: actions/checkout@v4
         with:

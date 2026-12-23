@@ -720,6 +720,44 @@ if DIST_MODE then
   VAL.rpm = 0
   step(0.25, 24)
   check("4.1: the engine stopping on the ground goes back to Start", wm.phase() == "start", wm.phase())
+  -- fuel from a flow sensor (ml/min) is added up in every phase, a peek at another phase
+  -- doesn't pause it, and a new engine run starts at zero (build review, 4.1)
+  do
+    local PH, c = app.wmph, wm.cfg()
+    UNIT_MILLILITER_PER_MINUTE = UNIT_MILLILITER_PER_MINUTE or 990
+    local flow = 120
+    local fsrc = { name = function() return "Flow" end, value = function() return flow end, unit = function() return UNIT_MILLILITER_PER_MINUTE end }
+    local keep = { c.show, c.tank, c.fuel }
+    c.show, c.tank, c.fuel = 2, 1000, fsrc
+    VAL.rpm = 3000
+    step(0.25, 16)
+    check("4.1 fuel: the engine run starts Warm-up", wm.phase() == "warm", wm.phase())
+    step(0.5, 120)                                   -- a minute of Warm-up at 120 ml/min
+    local u1 = PH.P.fuelUsed or 0
+    check("4.1 fuel: Warm-up's fuel is counted (about 120 ml a minute)", u1 > 105 and u1 < 135, u1)
+    registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + 10, 10)   -- a look at Start for 10 s
+    step(0.5, 60)                                    -- 30 s more
+    local u2 = PH.P.fuelUsed or 0
+    check("4.1 fuel: a peek at another phase doesn't pause the sum", u2 - u1 > 50 and u2 - u1 < 70, u2 - u1)
+    paint()
+    VAL.rpm = 0
+    step(0.25, 24)
+    check("4.1 fuel: the engine stopped, back to Start", wm.phase() == "start", wm.phase())
+    VAL.rpm = 3000
+    step(0.25, 16)
+    local u3 = PH.P.fuelUsed or 0
+    check("4.1 fuel: the next engine run starts at zero", wm.phase() == "warm" and u3 < 10, u3)
+    step(0.25, 4)
+    registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + 2 * widget.stripW + 10, 10)
+    step(0.05, 6)
+    paint()
+    local saw = false
+    for _, t in ipairs(drawn) do if t == "Fuel left" then saw = true end end
+    check("4.1 fuel: the Flight screen shows Fuel left", saw)
+    VAL.rpm = 0
+    step(0.25, 24)
+    c.show, c.tank, c.fuel = keep[1], keep[2], keep[3]
+  end
   SW.kill = true
   step(0.05, 3)
 else

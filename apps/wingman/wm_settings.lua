@@ -99,9 +99,15 @@ function set.flightRows(widget, c)
     for i = 0, 7 do
       local ok, t = pcall(model.getTimer, i)
       if not ok or not t then break end
+      -- an empty slot still returns a timer (probe P7): list only timers in use (a name,
+      -- a start value or running), and the one already picked
       local okN, n = pcall(function() return t:name() end)
-      n = (okN and type(n) == "string" and n ~= "") and n or ("Timer " .. (i + 1))
-      choices[#choices + 1] = { n, i + 1 }
+      local okS, st = pcall(function() return t:start() end)
+      local okR, run = pcall(function() return t:running() end)
+      local named = okN and type(n) == "string" and n ~= ""
+      if named or (okS and type(st) == "number" and st > 0) or (okR and run == true) or c.timer == i + 1 then
+        choices[#choices + 1] = { named and n or ("Timer " .. (i + 1)), i + 1 }
+      end
     end
   end
   timerF = form.addChoiceField(line("Timer"), nil, choices, function() return c.timer or 0 end,

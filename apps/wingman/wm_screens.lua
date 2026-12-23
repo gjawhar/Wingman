@@ -246,7 +246,8 @@ local function reportLayout(rep, w, h)
     -- ("Limits 375°F, 7.2 V", copy) so they stay clear of the count tile
     if L.tile.y < 192 then
       local deg = rep.tempC and "°C" or "°F"
-      L.compactLim = "Limits " .. string.format("%d%s", math.floor(rep.tempLimit + 0.5), deg) .. ", " .. string.format("%.1f V", rep.voltLimit)
+      L.compactLim = draw.fit("Limits " .. string.format("%d%s", math.floor(rep.tempLimit + 0.5), deg) .. ", "
+        .. string.format("%.1f V", rep.voltLimit), PANEL_W + 4, "xs")   -- fitted here, never in paint
     end
   end
   local avail = h - L.top - 2
@@ -378,7 +379,7 @@ local function paintReport(widget, w, h, p)
     draw.text(PANEL_X, 107, l2, p.sub, "s", PANEL_W)
     if L.compactLim then
       -- copy: one XS line, the approved "Limits" kept; red when either limit was reached
-      draw.text(PANEL_X, 132, L.compactLim, (rep.limitTemp or rep.limitVolt) and p.bad or p.text, "xs", PANEL_W)
+      draw.text(PANEL_X, 132, L.compactLim, (rep.limitTemp or rep.limitVolt) and p.bad or p.text, "xs")
     else
       draw.text(PANEL_X, 134, "Limits", p.sub, "xs")
       draw.text(PANEL_X, 150, tl, rep.limitTemp and p.bad or p.text, "s", PANEL_W)

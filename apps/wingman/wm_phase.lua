@@ -66,6 +66,27 @@ local function power()
   return switchOn(wm.cfg().power)
 end
 
+-- A flow sensor (ml/min) is added up here, on every tick and in every phase, from the
+-- real time since the last reading, while the engine runs (build review: Warm-up burns
+-- fuel too, and a screen not shown must not pause the sum). It starts again at zero when
+-- the engine starts from Start, and on a model change.
+local function fuelTick(now)
+  local c = wm.cfg()
+  local src = c.show == 2 and wm.asSrc(c.fuel) or nil
+  if not src then P.fuelIsFlow, P.fuelAt = nil, nil return end
+  local okU, u = pcall(src.unit, src)
+  local flowUnit = rawget(_G, "UNIT_MILLILITER_PER_MINUTE")
+  P.fuelIsFlow = flowUnit ~= nil and okU and u == flowUnit
+  if not P.fuelIsFlow then P.fuelAt = nil return end
+  local last = P.fuelAt
+  P.fuelAt = now
+  if not last or now <= last or not F.engineRunning() then return end
+  local ok, v = pcall(src.value, src)
+  if ok and type(v) == "number" and v > 0 then
+    P.fuelUsed = (P.fuelUsed or 0) + v * math.min(now - last, 60) / 60
+  end
+end
+
 -- ---------------------------------------------------------------- the phase machine
 
 local function setPhase(to, why)
@@ -91,6 +112,12 @@ function ph.tick(now)
   if k ~= P.key then
     if P.key ~= nil then setPhase("start", "model") end
     P.key, P.pic, P.picTried, P.name = k, nil, nil, nil
+    P.fuelUsed, P.fuelAt, P.fuelHist = nil, nil, nil
+  end
+  local tnow = os.clock()
+  if not P.fuelTickAt or tnow < P.fuelTickAt or tnow - P.fuelTickAt >= 0.2 then
+    P.fuelTickAt = tnow
+    fuelTick(tnow)
   end
   local fst = wm.state()
   local eng = F.engineRunning() and true or false
@@ -103,10 +130,13 @@ function ph.tick(now)
   local p = P.phase
   if p == "start" then
     if fst == "flight" then setPhase("flight", "takeoff")
-    elseif eng and ign ~= false then setPhase("warm", "engine") end
+    elseif eng and ign ~= false then
+      P.fuelUsed, P.fuelHist = 0, nil              -- a new run: the fuel used starts at zero
+      setPhase("warm", "engine")
+    end
   elseif p == "warm" then
     if fst == "flight" then setPhase("flight", "takeoff")
-    elseif not eng and (fst == "idle" or fst == "closed") then setPhase("start", "engine stopped") end
+    elseif not eng and fst ~= "flight" then setPhase("start", "engine stopped") end
   elseif p == "flight" then
     if fst == "ended" or fst == "closed" then setPhase("report", "report")
     elseif fst ~= "flight" then
@@ -119,7 +149,10 @@ function ph.tick(now)
   elseif p == "report" then
     if fst == "flight" then setPhase("flight", "takeoff")
     elseif ignEdge then setPhase("start", "ignition")
-    elseif engEdge and ign ~= false then setPhase("warm", "engine") end
+    elseif engEdge and ign ~= false then
+      P.fuelUsed, P.fuelHist = 0, nil
+      setPhase("warm", "engine")
+    end
   end
 end
 
@@ -358,17 +391,9 @@ local function fuelReading(c, now)
   if not src then P.fuelUsed, P.fuelFlow = nil, nil return nil end
   local v = srcValue(src)
   if v == nil then return nil end
-  local u = srcUnit(src)
-  local flowUnit = rawget(_G, "UNIT_MILLILITER_PER_MINUTE")
-  if flowUnit and u == flowUnit then
-    local last = P.fuelAt
-    P.fuelAt = now
-    if last and now > last and now - last < 5 and F.engineRunning() then
-      P.fuelUsed = (P.fuelUsed or 0) + v * (now - last) / 60
-    end
-    P.fuelUsed = P.fuelUsed or 0
-    P.fuelFlow = v
-    return P.fuelUsed, v
+  if P.fuelIsFlow then
+    -- a flow sensor: the millilitres are added up in ph.tick (every phase, Warm-up included)
+    return P.fuelUsed or 0, v
   end
   -- a "used" sensor: the flow over the last minute or so
   local hist = P.fuelHist or {}
@@ -497,7 +522,7 @@ function ph.prepare(widget, now)
   local changed = false
   local function same(i, v) if sig[i] ~= v then sig[i] = v changed = true end end
   same(1, shown) same(2, d.pw) same(3, d.ig) same(4, d.rxv and math.floor(d.rxv * 10 + 0.5))
-  same(5, d.txv and math.floor(d.txv * 10 + 0.5)) same(6, d.rpm and math.floor(d.rpm / 10))
+  same(5, d.txv and math.floor(d.txv * 10 + 0.5)) same(6, d.rpm and math.floor(d.rpm / 100))
   same(7, d.t1 and math.floor(d.t1 + 0.5)) same(8, d.t2 and math.floor(d.t2 + 0.5)) same(9, d.big)
   same(10, d.label) same(11, d.sub) same(12, d.mode) same(13, d.foot) same(14, P.pic ~= nil) same(15, P.name)
   same(16, widget.winW) same(17, d.state)

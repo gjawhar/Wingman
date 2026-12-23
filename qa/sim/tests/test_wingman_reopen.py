@@ -65,7 +65,12 @@ class WingmanReopen(WingmanSettings4):
             self.touch_text("Report")
             self.wait(2)
             self.reset_backlight_timer()
-            self.said("report %d" % n, strict=True)
+            rep = self.said("report %d" % n, strict=True)
+            if any("No sensors chosen" in t for t in rep):
+                # this card has no sensors at this point (the fixture comes later in run_sim.sh),
+                # so the Report has no rows to open: the firmware Detail check is report-only
+                print("QA OCR detail skipped: the Report has no rows on this card")
+                return
             self.touch(w * 450 // 800, h * 250 // 480)      # a row of the Report table
             self.wait(4)
             self.reset_backlight_timer()

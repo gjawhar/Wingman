@@ -334,6 +334,7 @@ function wm.adoptStored()
     c.modes[i].sw = sw
     c.modes[i].text = type(tx) == "string" and string.sub(tx, 1, 12) or ""
   end
+  c.lowIdle = asSrc(storage.read("wmLowIdle"))     -- 4.1.1, after every 4.1 key
   c.at, c.adoptedAt = st, at
   S.cfgByModel[k] = c
   return true
@@ -374,6 +375,7 @@ function wm.store(now)
     put("wmModeSw" .. i, m.sw)
     put("wmModeTx" .. i, m.text or "")
   end
+  put("wmLowIdle", c.lowIdle)                       -- 4.1.1 (W-25): after every 4.1 key
 end
 
 -- A sensor picked by hand restarts that metric's history (one `sensor` row per real change).

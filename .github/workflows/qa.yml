@@ -203,6 +203,12 @@ jobs:
       - name: Screenshots as notes, 2
         if: always()
         run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py u2-from-after-settings.png u4-to-after-settings.png
+      - name: Screenshots as notes, bench phases 1 (4.1.1)
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py b1-low-idle-on.png b2-timer-running.png
+      - name: Screenshots as notes, bench phases 2 (4.1.1)
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py b3-timer-reset.png b5-ignition-off.png
 
   simulator-flightcount:
     needs: sim-gate

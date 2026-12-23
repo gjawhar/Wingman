@@ -4,6 +4,8 @@ install: closing the form makes the widget write its storage; after the upgrade 
 open with no error and show the settings rows.
     python3 tests/run_tests.py --port 8767 wingman_settings_roundtrip
 """
+import os
+
 from ethos_test import EthosBaseTest
 from test_wingman_settings4 import WingmanSettings4
 
@@ -19,6 +21,9 @@ class WingmanSettingsRoundtrip(WingmanSettings4):
         w, h = self.display[0] or 800, self.display[1] or 480
         seen = []
         want = ("Ignition", "Engine", "Propeller diameter")
+        extra = os.environ.get("QA_WANT_EXTRA", "")      # e.g. 4.1.1's "Low idle switch"
+        if extra:
+            want = want + tuple(x for x in extra.split("|") if x)
         # 4.1 adds about a dozen rows (switches, flight screen, timer, fuel, tuning modes): swipe until
         # the plane rows are seen, up to 30 pages
         for i in range(30):

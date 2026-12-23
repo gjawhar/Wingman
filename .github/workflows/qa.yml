@@ -148,6 +148,9 @@ jobs:
       - name: Screenshots as notes, 5 (in-flight run)
         if: always() && matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 14-in-flight.png 15-after-flight.png
+      - name: Screenshots as notes, whole flight 2 (4.1 phases, power-up Start and early flight)
+        if: always() && matrix.flight
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 05-wingman-full_screen_borderless.png 14a-early-flight.png
       - name: Keep screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

@@ -47,6 +47,23 @@ for _, c in ipairs({ { "FONT_BOLD", "Nothing to compare yet" }, { "FONT_S_BOLD",
     row("copy", "E15", c[1], '"' .. c[2] .. '"', tostring(w), "", "186", "", (w <= 186) and "fits" or "over")
   end
 end
+-- QA extras 4.1 (build asked 2026-12-23): compact limits line under the phase strip (FONT_XS, 140 px),
+-- and the Start screen line with no switches set (worst case: picture shown). Full screen 800 wide uses
+-- FONT_L, room 409 with a picture; the 784x294 page uses FONT_STD and shares its line with the battery
+-- text (FONT_S, right edge 770): room 443 for message + 8 + battery.
+local function wd(font, t) local fo = _G[font]; if not fo then return nil end lcd.font(fo); return (lcd.getTextSize(t)) end
+for _, t in ipairs({ "Limits 375\u{B0}F, 7.2 V", "Limits 210\u{B0}C, 12.6 V" }) do
+  local w = wd("FONT_XS", t)
+  if w then row("copy", "W41-lim", "FONT_XS", '"' .. t .. '"', tostring(w), "", "140", "", (w <= 140) and "fits" or "over") end
+end
+local MSG = "Set switches in widget settings"
+local wl = wd("FONT_L", MSG)
+if wl then row("copy", "W41-start-fs", "FONT_L", '"' .. MSG .. '"', tostring(wl), "", "409", "", (wl <= 409) and "fits" or "over") end
+local ws = wd("FONT_STD", MSG)
+for _, b in ipairs({ "Plane 7.4 V, radio 7.9 V", "Plane low 12.6 V, radio 12.6 V", "Plane --, radio 7.9 V" }) do
+  local wb = wd("FONT_S", b)
+  if ws and wb then row("copy", "W41-start-std", "FONT_STD+S", '"' .. MSG .. '" + "' .. b .. '"', tostring(ws + 8 + wb), "", "443", "", (ws + 8 + wb <= 443) and "fits" or "over") end
+end
 local f = io.open("/documents/qa_measure.csv", "w")
 if f then f:write(table.concat(out, "\n") .. "\n"); f:close() end
 print("QA measure rows=" .. #out .. " written=" .. tostring(f ~= nil))

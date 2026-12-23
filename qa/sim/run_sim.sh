@@ -169,7 +169,7 @@ elif [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
   if grep -q 'wm_unload' "$APP/wm_widget.lua" 2>/dev/null; then
     ( cd "$ET/simulation" && timeout 900 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr-reopen" wingman_reopen ) > "$OUT/ocr-reopen.txt" 2>&1
     RO=$?; [ $RO -eq 0 ] || FAILS="$FAILS reopen-test"
-    note "reopen exit $RO: $(grep -E 'QA OCR (compare-[12]:|after compare|detail|after detail)|FAIL|PASS' "$OUT/ocr-reopen.txt" | cut -c1-230 | tr '\n' ' ' | head -c 3000)"
+    note "reopen exit $RO: $(grep -E 'QA OCR (compare-[12]:|after compare|report [12]|detail|after detail)|FAIL|PASS' "$OUT/ocr-reopen.txt" | cut -c1-230 | tr '\n' ' ' | head -c 3000)"
     find "$OUT/ocr-reopen" -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
     $RUN readFile /scripts/FlightCountData/diag.csv --port $PORT > "$OUT/diag-reopen.json" 2>&1
     note "load/unload rows: $(python3 -c 'import sys,re; t=open(sys.argv[1]).read().replace("\\n","\n"); print(" | ".join(re.findall(r"(?:wm_unload|wm_replay|wm_load)[^,\n]*,[^,\n]*", t)[-14:]))' "$OUT/diag-reopen.json")"

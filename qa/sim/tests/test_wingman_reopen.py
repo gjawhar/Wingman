@@ -43,25 +43,32 @@ class WingmanReopen(WingmanSettings4):
         self.to_compare("compare-2")
 
     def leave_compare(self):
-        """RTN out of Compare, then wait past the 1 s let-go"""
-        self.press("RTN")
-        self.wait(4)
-        self.reset_backlight_timer()
-        self.said("after compare", strict=True)
+        """RTN out of Compare (again if it is still shown), then wait past the 1 s let-go"""
+        for i in range(3):
+            self.press("RTN")
+            self.wait(3)
+            self.reset_backlight_timer()
+            texts = self.said("after compare", strict=True)
+            if not any("Difference" in t for t in texts):
+                return
+        self.fail("Compare still shown after three RTN")
 
     def detail_twice(self):
-        """The Report (tap its tab on the strip), then a Detail opened twice"""
-        if self.find_text("Report", timeout=2, required=False):
+        """The Report (its tab on the strip), then a Detail opened twice (ENTER on the first row)"""
+        for n in (1, 2):
+            if not self.find_text("Report", timeout=4, required=False):
+                self.fail("no Report tab on the strip (detail %d)" % n)
             self.touch_text("Report")
             self.wait(2)
-        for n in (1, 2):
-            self.turn_rotary_encoder(1)
-            self.wait(1)
+            self.reset_backlight_timer()
+            self.said("report %d" % n, strict=True)
             self.press("ENTER")
             self.wait(4)
             self.reset_backlight_timer()
             self.screenshot("r-detail-%d" % n)
-            self.said("detail %d" % n, strict=True)
+            texts = self.said("detail %d" % n, strict=True)
+            if not any(m in " ".join(texts) for m in ("Usual range", "Back", "Nothing to show", "Last N flights")):
+                self.fail("the Detail did not open (detail %d)" % n)
             self.press("RTN")
             self.wait(4)
             self.said("after detail %d" % n, strict=True)

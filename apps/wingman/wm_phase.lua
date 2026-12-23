@@ -636,7 +636,7 @@ local function paintStart(widget, w, h, p, top, d)
   -- says the plane is ready (design: unsafe); the line points to the settings instead
   local none = d.pw == nil and d.ig == nil
   local ready = not none and d.pw ~= false and d.ig ~= false
-  local msg = none and "Set switches in settings" or ready and "Ready to start" or (d.pw == false and "Power off" or "Ignition off")
+  local msg = none and "Set switches in widget settings" or ready and "Ready to start" or (d.pw == false and "Power off" or "Ignition off")
   draw.text(rx + 4, top + 2 * sh + gap + (tall and 8 or 4), msg, ready and p.acc or p.sub, tall and "l" or "std")
   if tall then
     local by, tw = h - bh - 8, math.floor((w - 24 - gap) / 2)

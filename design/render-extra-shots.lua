@@ -448,16 +448,76 @@ do
   for k, n in pairs({ rpm = "ENGINE RPM", t1 = "LEFT TEMP", t2 = "RIGHT TEMP", volt = "RxBatt" }) do
     STORE["wmSrc_" .. k] = { name = function() return n end, value = function() return LV[n] end, unit = function() return 22 end, state = function() return true end }
   end
-  STORE.wmLive = SWITCH
   SW.on = true
   freshBoot()
   for _ = 1, 20 do REG.wakeup(W) end
-  shot("std_live", 784, 294, "x")
-  shot("fs_live", 800, 480, "x")
-  DARK = false
-  shot("std_live_day", 784, 294, "x")
-  DARK = true
-  STORE.wmLive = nil
+  -- 4.1 (W-25 to W-29): the phase screens, each forced on and prepared by wakeups
+  do
+    local PH, c = WM.wmph, WM.wm.cfg()
+    local OFF = { state = function() return false end, name = function() return "SA" end }
+    local ON = { state = function() return true end, name = function() return "SB" end }
+    local function phaseShots(name, phase, note)
+      -- the phase machine follows the (idle) tracker, so Warm-up and Flight are shown as a
+      -- tap on the strip shows them (W-25.6)
+      if phase == "start" or phase == "report" then PH.P.phase, W.peek = phase, nil
+      else PH.P.phase, W.peek = "start", { phase = phase, at = os.clock() } end
+      W.view = "home"
+      for _, sz in ipairs({ { "std", 784, 294 }, { "fs", 800, 480 } }) do
+        shot(sz[1] .. "_" .. name, sz[2], sz[3], note)     -- first: the size reaches wakeup
+        for _ = 1, 12 do REG.wakeup(W) end
+        if W.peek then W.peek.at = os.clock() end
+        shot(sz[1] .. "_" .. name, sz[2], sz[3], note)
+      end
+    end
+    -- Start: power on, ignition switch still killing (Ignition off)
+    c.power, c.kill = ON, ON
+    phaseShots("phase_start", "start", "4.1 Start: power on, ignition off")
+    c.kill = OFF
+    phaseShots("phase_start_ready", "start", "4.1 Start: ready to start")
+    DARK = false
+    phaseShots("phase_start_day", "start", "4.1 Start, day")
+    DARK = true
+    c.power, c.kill = nil, nil
+    phaseShots("phase_start_notset", "start", "4.1 Start: no switches set")
+    c.power, c.kill = ON, OFF
+    LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 1910, 214, 222
+    phaseShots("phase_warm", "warm", "4.1 Warm-up")
+    LV["LEFT TEMP"], LV["RIGHT TEMP"] = 142, 138
+    phaseShots("phase_warm_cold", "warm", "4.1 Warm-up, cold")
+    LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 5210, 228, 271
+    phaseShots("phase_flight_notimer", "flight", "4.1 Flight, no timer chosen")
+    local left = 222
+    local realGet = model.getTimer
+    model.getTimer = function(i)
+      return { value = function() return left end, direction = function() return -1 end, start = function() return 300 end,
+               name = function() return "Flight" end }
+    end
+    c.show, c.timer, c.timY, c.timR = 1, 1, 1, 0
+    phaseShots("phase_flight_green", "flight", "4.1 Flight: time left")
+    left = 52
+    c.modes[1].sw, c.modes[1].text = ON, "Expo tuning"
+    phaseShots("phase_flight_yellow", "flight", "4.1 Flight: land soon, tuning badge")
+    left = -15
+    c.modes[2].sw, c.modes[2].text = ON, "Rates"
+    phaseShots("phase_flight_red", "flight", "4.1 Flight: over time, two modes on")
+    DARK = false
+    phaseShots("phase_flight_red_day", "flight", "4.1 Flight: over time, day")
+    DARK = true
+    c.modes[1].sw, c.modes[2].sw = nil, nil
+    model.getTimer = realGet
+    c.show, c.tank = 2, 1000
+    c.fuel = { name = function() return "Fuel" end, value = function() return 360 end, unit = function() return 77 end }
+    phaseShots("phase_flight_fuel", "flight", "4.1 Flight: fuel left")
+    c.fuel = nil
+    phaseShots("phase_flight_nofuel", "flight", "4.1 Flight: no fuel data")
+    c.show, c.tank, c.timer = 1, 0, 0
+    LV["RxBatt"] = 6.9
+    phaseShots("phase_start_lowbatt", "start", "4.1 Start: plane battery low")
+    LV["RxBatt"] = 7.9
+    PH.P.phase = "report"
+    phaseShots("phase_report", "report", "4.1 Report under the phase strip")
+    c.power, c.kill = nil, nil
+  end
   SW.on = false
   freshBoot()
   for _ = 1, 20 do REG.wakeup(W) end

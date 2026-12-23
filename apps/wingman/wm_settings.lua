@@ -43,10 +43,14 @@ function set.section(widget)
   -- Ethos 26, 2026-12-09, lost every row after the first sensor). Rows still Not set
   -- are filled by the next wakeup; the pickers and live slots follow on their own.
   wm.requestFind()
-  local ln = line("Ignition switch (ends the flight)")
+  -- 4.1 (W-26): the plane's power switch, shown on Start; the live screen switch is gone
+  -- (W-23: the phases move on by themselves)
+  local ln = line("Plane power switch")
+  form.addSwitchField(ln, nil, function() return c.power end, function(val) c.power = wm.asSrc(val) end)
+  ln = line("Ignition switch (ends the flight)")
   form.addSwitchField(ln, nil, function() return c.kill end, function(val) c.kill = wm.asSrc(val) end)
-  ln = line("Live screen switch")
-  form.addSwitchField(ln, nil, function() return c.live end, function(val) c.live = wm.asSrc(val) end)
+  local okF, errF = pcall(set.flightRows, widget, c)
+  if not okF then config.showError("Flight screen: error", errF) end
 
   local celsius = wm.tempIsCelsius()
   ln = line("Temperature limit")
@@ -73,6 +77,71 @@ function set.section(widget)
   -- never swallowed: the sensor rows above stay usable
   local ok, err = pcall(set.plane, widget)
   if not ok then config.showError("Plane: error", err) end
+end
+
+-- The Flight phase's big block and the tuning modes (W-28, W-29; copy-signed labels).
+-- Rows that don't apply to the choice are greyed, not removed, so the page never rebuilds.
+function set.flightRows(widget, c)
+  local timerF, fuelF, tankF, yF, rF
+  local function fuel() return c.show == 2 end
+  local function apply()
+    pcall(function() timerF:enable(not fuel()) end)
+    pcall(function() fuelF:enable(fuel()) end)
+    pcall(function() tankF:enable(fuel()) end)
+    pcall(function() yF:suffix(fuel() and " ml left" or " min left") end)
+    pcall(function() rF:suffix(fuel() and " ml left" or " min left") end)
+  end
+  form.addChoiceField(line("Flight screen shows"), nil, { { "Timer", 1 }, { "Fuel", 2 } },
+    function() return c.show == 2 and 2 or 1 end, function(v) c.show = (v == 2) and 2 or 1 apply() end)
+  -- the model's Ethos timers, by their names where Ethos gives them
+  local choices = { { "Not set", 0 } }
+  if model.getTimer then
+    for i = 0, 7 do
+      local ok, t = pcall(model.getTimer, i)
+      if not ok or not t then break end
+      local okN, n = pcall(function() return t:name() end)
+      n = (okN and type(n) == "string" and n ~= "") and n or ("Timer " .. (i + 1))
+      choices[#choices + 1] = { n, i + 1 }
+    end
+  end
+  timerF = form.addChoiceField(line("Timer"), nil, choices, function() return c.timer or 0 end,
+    function(v) c.timer = tonumber(v) or 0 end)
+  local picker = form.addSensorField or form.addSourceField
+  fuelF = picker(line("Fuel sensor"), nil, function() return c.fuel end, function(v) c.fuel = wm.asSrc(v) end)
+  tankF = form.addNumberField(line("Tank size"), nil, 0, 10000, function() return c.tank or 0 end,
+    function(v) c.tank = tonumber(v) or 0 end)
+  pcall(function() tankF:suffix(" ml") end)
+  -- Yellow and Red: minutes left with a timer, millilitres left with fuel (the fuel
+  -- points default to 30% and 15% of the tank until set; W-28, Gihad 2026-12-23)
+  local function tank() return tonumber(c.tank) or 0 end
+  yF = form.addNumberField(line("Yellow at"), nil, 0, 10000, function()
+      if fuel() then return (c.fuelY or 0) > 0 and c.fuelY or math.floor(tank() * 0.30 + 0.5) end
+      return c.timY or 1
+    end, function(v)
+      if fuel() then c.fuelY = tonumber(v) or 0 else c.timY = tonumber(v) or 0 end
+    end)
+  rF = form.addNumberField(line("Red at"), nil, 0, 10000, function()
+      if fuel() then return (c.fuelR or 0) > 0 and c.fuelR or math.floor(tank() * 0.15 + 0.5) end
+      return c.timR or 0
+    end, function(v)
+      if fuel() then c.fuelR = tonumber(v) or 0 else c.timR = tonumber(v) or 0 end
+    end)
+  apply()
+  -- tuning modes: a switch (a logical switch) and its text, up to 12 characters (copy)
+  local maxLen = (M.wmph and M.wmph.MODE_MAX) or 12
+  for i = 1, 3 do
+    local m = c.modes[i]
+    local ln = line("Tuning mode " .. i)
+    local slots = nil
+    pcall(function() slots = form.getFieldSlots(ln, { 0, 0 }) end)
+    local r1, r2 = nil, nil
+    if type(slots) == "table" and slots[2] then r1, r2 = slots[1], slots[2] end
+    form.addSwitchField(ln, r1, function() return m.sw end, function(val) m.sw = wm.asSrc(val) end)
+    local tl = r2 and ln or line("    Text")
+    local tf = form.addTextField(tl, r2, function() return m.text or "" end,
+      function(v) m.text = string.sub(tostring(v or ""), 1, maxLen) end)
+    pcall(function() tf:maxLength(maxLen) end)
+  end
 end
 
 -- Plane setup (W-20, spec 1.1) and the Compare button (W-24). The rows edit a copy;

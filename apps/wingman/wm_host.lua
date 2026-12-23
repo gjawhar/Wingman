@@ -62,7 +62,12 @@ local function defaultCfg()
   for _, k in ipairs(wm.SENSORS) do sensors[k] = { src = nil, on = true, filled = false } end
   -- 4.0 (W-01): plane health is always on; `on` stays in the table so the code that
   -- reads it needs no second path, and is written as true so a 3.1.0 downgrade keeps it on
+  -- 4.1 (W-25 to W-29): the flight screen's rows. show 1 = Timer, 2 = Fuel; timer 0 = not
+  -- set (the block shows the flight time); points in minutes left (timer) or ml left (fuel,
+  -- 0 = the default 30% / 15% of the tank); up to three tuning modes (switch + text)
   return { on = true, kill = nil, live = nil, tempLimit = nil, voltLimit = 72, sensors = sensors,
+           power = nil, show = 1, timer = 0, fuel = nil, tank = 0, timY = 1, timR = 0, fuelY = 0, fuelR = 0,
+           modes = { { sw = nil, text = "" }, { sw = nil, text = "" }, { sw = nil, text = "" } },
            at = nil, adoptedAt = nil }
 end
 
@@ -312,6 +317,23 @@ function wm.adoptStored()
     c.sensors[key].on = storage.read("wmOnS_" .. key) ~= false
     c.sensors[key].filled = false   -- pre-fill is per power-up, never persisted: rows still Not set get another try
   end
+  -- 4.1 rows, after every 4.0 key (a 4.0 copy has none of these: the reads come back
+  -- empty and the defaults stay)
+  c.power = asSrc(storage.read("wmPower"))
+  c.show = (tonumber(storage.read("wmShow")) == 2) and 2 or 1
+  c.timer = math.floor(tonumber(storage.read("wmTimer")) or 0)
+  c.fuel = asSrc(storage.read("wmFuel"))
+  c.tank = math.max(0, math.floor(tonumber(storage.read("wmTank")) or 0))
+  c.timY = math.max(0, math.floor(tonumber(storage.read("wmTimY")) or 1))
+  c.timR = math.max(0, math.floor(tonumber(storage.read("wmTimR")) or 0))
+  c.fuelY = math.max(0, math.floor(tonumber(storage.read("wmFuelY")) or 0))
+  c.fuelR = math.max(0, math.floor(tonumber(storage.read("wmFuelR")) or 0))
+  for i = 1, 3 do
+    local sw = asSrc(storage.read("wmModeSw" .. i))
+    local tx = storage.read("wmModeTx" .. i)
+    c.modes[i].sw = sw
+    c.modes[i].text = type(tx) == "string" and string.sub(tx, 1, 12) or ""
+  end
   c.at, c.adoptedAt = st, at
   S.cfgByModel[k] = c
   return true
@@ -334,6 +356,23 @@ function wm.store(now)
   for _, key in ipairs(wm.SENSORS) do
     put("wmSrc_" .. key, c.sensors[key].src)
     put("wmOnS_" .. key, c.sensors[key].on ~= false)
+  end
+  -- 4.1: appended after every 4.0 key (positional storage: never move these up). The
+  -- live switch is gone (W-23) but its slot above is still written as read, so a 4.0
+  -- copy reads back in place and a downgrade keeps it.
+  put("wmPower", c.power)
+  put("wmShow", c.show or 1)
+  put("wmTimer", c.timer or 0)
+  put("wmFuel", c.fuel)
+  put("wmTank", c.tank or 0)
+  put("wmTimY", c.timY or 1)
+  put("wmTimR", c.timR or 0)
+  put("wmFuelY", c.fuelY or 0)
+  put("wmFuelR", c.fuelR or 0)
+  for i = 1, 3 do
+    local m = c.modes and c.modes[i] or {}
+    put("wmModeSw" .. i, m.sw)
+    put("wmModeTx" .. i, m.text or "")
   end
 end
 
@@ -1649,10 +1688,10 @@ end
 function wm.formOpened() S.formOpen = true end
 function wm.painted() S.formOpen = false end
 
-function wm.liveOn()
-  local c = wm.cfg()
-  return c.on and switchOn(c.live) == true
-end
+-- 4.1: the live switch is gone (W-23); the phases move on their own (wm_phase.lua)
+function wm.liveOn() return false end
+-- The flight phase ("start", "warm", "flight", "report"), for the harness and QA's probes.
+function wm.phase() return M.wmph and M.wmph.phase() or nil end
 
 function wm.live() return F.live() end
 -- From the flight's report until the next engine start (W-23, Gihad 2026-12-21).

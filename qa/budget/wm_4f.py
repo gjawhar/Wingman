@@ -92,9 +92,13 @@ for name, data in SETS.items():
     ok = r.get("view_after") == "report" and r.get("view_detail") == "detail"
     fails += 0 if ok else 1
     print("%s %-52s %s / %s" % ("OK  " if ok else "FAIL", "the flight reached the Report, then the detail page", r.get("view_after"), r.get("view_detail")))
+    vok = str(r.get("view_compare", "")).startswith("compare built=true") and r.get("view_after_compare") != "compare"
+    print("%s %-52s %s / %s" % ("OK  " if vok else "FAIL", "settings opened, Compare built, then left", r.get("view_compare"), r.get("view_after_compare")))
+    fails += 0 if vok else 1
     held_lim, peak_lim = MEM_LIMITS[name]
     for key, lim, what in (("held_kb", held_lim, "memory held after power-up (KB)"),
-                           ("flight_peak_kb", peak_lim, "memory peak in a flight (KB)")):
+                           ("held_visited_kb", held_lim, "memory held after settings + Compare (KB)"),
+                           ("flight_peak_kb", peak_lim, "memory peak in a flight, after them (KB)")):
         v = int(r.get(key, 0))
         ok = v <= lim
         fails += 0 if ok else 1

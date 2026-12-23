@@ -73,6 +73,26 @@ local sTot, sMax = 0, 0
 for i = 1, 200 do clock = clock + 0.05 local k = cnt(registered.wakeup, w2) sTot = sTot + k if k > sMax then sMax = k end end
 R.idle_avg, R.idle_max = sTot // 200, sMax
 -- a flight (smoke's profile), Live switch on for the in-air paint
+-- build asked (2026-12-23): settings and Compare load on first use; visit both, as a pilot
+-- would before flying, then measure what stays held and the flight's peak with them visited
+do
+  registered.configure(w2)                         -- settings open (wm_settings loads)
+  for _ = 1, 20 do clock = clock + 0.05 sampling(registered.wakeup, w2) end
+  form.clear()
+  WIN_W, WIN_H = 800, 480
+  registered.paint(w2)                              -- the first paint after the form closes
+  for _ = 1, 20 do clock = clock + 0.05 sampling(registered.wakeup, w2) end
+  w2.view = "compare"                               -- what the settings button leads to
+  for _ = 1, 200 do clock = clock + 0.05 sampling(registered.wakeup, w2) if w2.cmp and w2.cmp.built then break end end
+  registered.paint(w2)
+  R.view_compare = tostring(w2.view) .. (w2.cmp and " built=" .. tostring(w2.cmp.built) or " no cmp")
+  registered.event(w2, EVT_KEY, KEY_RTN_BREAK, 0, 0)
+  for _ = 1, 40 do clock = clock + 0.05 sampling(registered.wakeup, w2) end
+  registered.paint(w2)
+  R.view_after_compare = tostring(w2.view)
+end
+collectgarbage(); collectgarbage()
+R.held_visited_kb = collectgarbage("count") - kb0
 peak = 0
 local fTot, fN, fMax, livePaint = 0, 0, 0, 0
 local function st(dt, n)

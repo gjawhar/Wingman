@@ -143,6 +143,20 @@ return function(M)
     core.view(os.time())             -- the counter's view is built here, never in paint
   end
 
+  -- A lazy file is let go (4.1.1): its table and its loaded mark are dropped, so the next
+  -- M.need reads it again. Not while another widget used it within the last second.
+  local busyAt = {}
+  local function dropLazy(file, slot, nowc)
+    if not M[slot] then return end
+    local key = string.gsub(file, "%.lua$", "")
+    local view = (slot == "wmdet" and "detail") or (slot == "wmcmp" and "compare") or nil
+    if view and busyAt[view] and nowc >= busyAt[view] and nowc - busyAt[view] < 1 then return end
+    if slot == "wmcmp" and M.wmcmp.unload then pcall(M.wmcmp.unload) end
+    M[slot] = nil
+    if M.loaded then M.loaded[key] = nil end
+    pcall(core.diag, "wm_unload", key)
+  end
+
   local function assistantTick(widget)
     local nowc = os.clock()
     wm.wakeup(nowc)
@@ -157,6 +171,24 @@ return function(M)
     -- leaving the Detail forgets the flight's timeline (Gihad, 2026-12-22: ~20 KB held, ~40 KB
     -- at peak); the Detail's plot stays cached, and an uncached one reads the file again in slices
     if wasView == "detail" and widget.curView ~= "detail" then wm.dropTrace() end
+    -- 4.1.1: the Detail, Compare and Settings files are held only while they are in use
+    -- (each 20-40 KB). One widget showing them keeps them; any widget that leaves lets
+    -- them go only when no other one shows them (the view is per widget).
+    if widget.curView == "detail" or widget.curView == "compare" then busyAt[widget.curView] = nowc end
+    if wasView == "compare" and widget.curView ~= "compare" then widget.cmp = nil end
+    dropLazy("wm_detail", "wmdet", nowc)
+    dropLazy("wm_compare", "wmcmp", nowc)
+    if M.wmset and not wm.S.formOpen and not wm.S.setupEditing then dropLazy("wm_settings", "wmset", nowc) end
+    if widget.curView == "detail" and not M.wmdet then
+      -- loaded before the Detail is built (its plot is planned by this file); the compile
+      -- runs in C, its top level is a few hundred instructions. A file that won't load
+      -- goes back to the Report.
+      local ok, err = pcall(M.need, "wm_detail.lua")
+      if not ok or not M.wmdet then
+        pcall(core.diag, "wm_loaderr", "wm_detail.lua " .. tostring(err))
+        widget.view, widget.curView = "report", "report"
+      end
+    end
     -- the Detail's pixels, a tick after its plot was built (each is a few k; 4f)
     local pixels = widget.curView == "detail" and wms.plotPixels and wms.plotPixels(widget)
     -- a phase screen keeps the Report ready behind it, as the live screen did (a tap on the

@@ -1317,48 +1317,19 @@ end
 
 -- ---------------------------------------------------------------- replay (simulator only)
 
+-- The replay code is its own file, loaded only in the simulator (4.1.1: ~7 KB the radio
+-- never holds).
 local function loadReplay()
   if S.replay ~= nil then return end
   S.replay = false
   local okv, ver = pcall(system.getVersion)
   if not (okv and type(ver) == "table" and ver.simulation) then return end   -- a stray file on a radio is ignored
-  for _, p in ipairs(REPLAY_FILES) do
-    local content = core.readFile(p)
-    if content then
-      local rows, head = {}, nil
-      for line in string.gmatch(content, "[^\r\n]+") do
-        local f = {}
-        for v in string.gmatch(line .. ",", "([^,]*),") do f[#f + 1] = v end
-        if not head then
-          head = {}
-          for i, n in ipairs(f) do head[n] = i end
-        elseif #f > 10 then
-          rows[#rows + 1] = f
-        end
-      end
-      if head and #rows > 0 then
-        S.replay = { rows = rows, head = head, startAt = nil }
-        core.diag("wm_replay", p .. " " .. #rows .. " rows")
-      end
-      return
-    end
-  end
+  if M.need("wm_replay.lua") and M.wmrep then M.wmrep.load(S, core, REPLAY_FILES) end
 end
 
 local function replayValues(now)
-  local r = S.replay
-  if not r then return nil end
-  r.startAt = r.startAt or now
-  local idx = math.floor((now - r.startAt) / 0.27) + 1
-  if idx > #r.rows then return nil end
-  local row = r.rows[idx]
-  local function col(name) local i = r.head[name] return i and tonumber(row[i]) or nil end
-  local function raw(name) local i = r.head[name] return i and row[i] or nil end
-  local thr = col("Throttle")
-  return { rpm = col("ENGINE RPM(r/m)"), t1 = col("LEFT TEMP(°F)"), t2 = col("RIGHT TEMP(°F)"), volt = col("RxBatt(V)"),
-           vfr24 = col("VFR 2.4G(%)"), vfr9 = col("VFR 900M(%)"), rssi24 = col("RSSI 2.4G(dB)"), rssi9 = col("RSSI 900M(dB)"),
-           thr = thr, kill = raw("SF") == "1", tel = col("RxBatt(V)") ~= nil, counted = (now - r.startAt) >= 1,
-           airborne = (now - r.startAt) >= 1 }
+  if not (S.replay and M.wmrep) then return nil end
+  return M.wmrep.values(S, now)
 end
 
 -- ---------------------------------------------------------------- the wakeup
@@ -1869,6 +1840,7 @@ function wm.detail(k)
   local cache = S.detailCache
   if cache and cache[k] then return cache[k] end
   if S.inPaint then return nil end          -- in a paint or an event: the wakeup's precompute fills it
+  if not M.wmdet then return nil end        -- 4.1.1: the Detail's file plans the plot; wakeup loads it first
   if rep.ts and not traceTick(rep.ts) then return nil end   -- the timeline is still being read ("Loading...")
   local d = wm.buildDetail(k, rep)
   if not cache then cache = { order = {} } S.detailCache = cache end

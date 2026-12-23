@@ -16,7 +16,12 @@ steady and 10k for any tick, paint 10k, event 3k, settings page 8k. The older fi
 | --- | --- | --- | --- | --- |
 | Wingman | 650 KB | 1,450 KB | history shaped like the pilot's | `qa/budget/wm_4f.py` (Wingman repo) |
 | Wingman | 750 KB | 1,700 KB | 1,000-flight log | same |
-| Flight Count | to be proposed | to be proposed | | |
+| Flight Count | 225 KB | 325 KB (power-up, log read, other app's row, paints) | 220-flight made-up log | `qa/fc_mem.py` (Gihad 2026-12-23) |
+| Flight Count | 350 KB | 620 KB | 1,000-flight made-up log | same |
+
+Flight Count 4.0.1 measured 203/272 and 312/551. A run that also counts a flight peaks at
+343 KB (220) and 642 KB (1,000), mostly garbage from the append and re-read: reported by
+`qa/fc_mem.py`, not gated until a limit for it is approved.
 
 ## Instruction limits per callback
 
@@ -37,14 +42,18 @@ in reserve; the wakeup limits are our own margin and the guard against 26.2's ca
 | event | 100 | 3,000 | 3,000 | wheel, keys, taps, cold caches |
 | settings page build | 2,471 (Wingman on) | none | 8,000 | assistant on, five sensors set |
 
-The 121k wakeup is the one known gap: the history load at power-up must become
-resumable slices (BEST_PRACTICES 4e) before Ethos 26.2 caps wakeup as it caps create.
+The 121k wakeup was Wingman 3.1.0's known gap: the history load at power-up must be
+resumable slices (BEST_PRACTICES 4e). Flight Count does this from 4.0.1; Wingman's rebuild must too.
 
 ### Accepted exceptions
 
 | App, version | Callback | Figure | Why accepted | Ends when |
 | --- | --- | --- | --- | --- |
-| Flight Count 4.0.0 (lift and shift) | first wakeup, and the wakeup that re-reads the log after a row from the other app | 117,573 at 1,000 flights (24,851 at 200) | Wingman 3.1.0's field-proven cost (121k); wakeup measured effectively uncapped on 26.1.2 (1.3M fine); a tail-only read would still need a full parse after an erase or undo | the rewrite slices the log read for both apps (BEST_PRACTICES 4e); QA watches for a wakeup abort in the 26.2 simulator |
+| Flight Count 4.0.1 | the whole-file fallback read (cnt_core loadLogWhole): only after two stepped reads of the same log failed, e.g. a firmware that drops open file handles between wakeups | ~117k at 1,000 flights (4.0.0's read), once, with a `load_whole` diag row | rare by construction (never seen in the simulator or harness outside a planted fault); without it such a firmware would never show counts; Gihad's X20RS on Ethos 1.6.6 ran a 200k wakeup without an abort (probe P6, 2026-12-21) | the fallback is made stepped too, or no `load_whole` row appears in field diag logs through one season |
+
+Closed: Flight Count 4.0.0's first-load and re-read wakeups (117,573 at 1,000 flights).
+Flight Count 4.0.1 reads the log one 2 KB step a wakeup (BEST_PRACTICES 4e): heaviest wakeup
+8,267 at 1,000 flights, 17 wakeups to finish (`harness/fc_budget.py`).
 
 Not accepted: create reading the log (94k at 1,000 flights in the first Flight Count
 build). BEST_PRACTICES 4 already requires create under 3k whatever the log size.

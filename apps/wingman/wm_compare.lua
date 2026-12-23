@@ -513,6 +513,9 @@ function C.event(widget, category, value, x, y)
   return false
 end
 
+-- Leaving Compare (4.1.1): an open file is closed before the module is let go.
+function C.unload() closeJob() end
+
 C._data = data      -- harness access (read only)
 M.wmcmp = C
 end

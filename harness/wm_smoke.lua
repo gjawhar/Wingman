@@ -629,6 +629,12 @@ registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
 check("wheel moved the highlight", widget.sel == 3, widget.sel)
 check("Enter opens the detail", registered.event(widget, EVT_KEY, KEY_ENTER_BREAK, 0, 0) and widget.view == "detail")
 check("detail paints without error", paint() == nil, errorsDrawn())
+if DIST_MODE then     -- 4.1.1: the Detail's file loads in the next wakeup, then the Detail is built
+  for _ = 1, 3 do clock = clock + 0.05 registered.wakeup(widget) end
+  check("4.1.1: the Detail's file loads when the Detail opens", app.M.wmdet ~= nil)
+  check("4.1.1: the replay file stays off a radio", app.M.wmrep == nil)
+  paint()
+end
 do
   local d = wm.detail(widget.detailKey)
   check("detail found the flight's timeline", d and d.pointCount and d.pointCount > 100 and d.plot and d.plot.n <= 151, d and d.pointCount)
@@ -722,6 +728,20 @@ if DIST_MODE then
   check("4.1: the engine stopping on the ground goes back to Start", wm.phase() == "start", wm.phase())
   -- fuel from a flow sensor (ml/min) is added up in every phase, a peek at another phase
   -- doesn't pause it, and a new engine run starts at zero (build review, 4.1)
+  -- Gihad (2026-12-23): Start moves to Warm-up only after RPM is seen for about 2 s, never
+  -- on a blip (a prop flip, a sensor spike)
+  VAL.rpm = 3000
+  step(0.25, 6)                                      -- 1.5 s above 1,000 RPM
+  VAL.rpm = 0
+  step(0.25, 4)
+  check("4.1.1: an RPM blip under 2 s keeps Start", wm.phase() == "start", wm.phase())
+  VAL.rpm = 3000
+  step(0.25, 7)                                      -- 1.75 s: still Start
+  local early = wm.phase()
+  step(0.25, 3)                                      -- past 2 s
+  check("4.1.1: RPM held 2 s moves Start to Warm-up (not sooner)", early == "start" and wm.phase() == "warm", early .. " " .. wm.phase())
+  VAL.rpm = 0
+  step(0.25, 24)
   do
     local PH, c = app.wmph, wm.cfg()
     UNIT_MILLILITER_PER_MINUTE = UNIT_MILLILITER_PER_MINUTE or 990
@@ -1706,6 +1726,26 @@ if DIST_MODE then
   core.S.key = own
   wm.S.loadTriedAt = nil
   step(0.05, 3); settle(); step(0.05, 4)
+end
+if DIST_MODE then   -- 4.1.1: Settings, Compare and the Detail are let go once left
+  local M = app.M
+  registered.configure(widget)
+  step(0.05, 2)
+  check("4.1.1: settings keep their file while open", M.wmset ~= nil)
+  form.clear(); paint(); step(0.05, 4)
+  check("4.1.1: leaving settings lets their file go", M.wmset == nil)
+  widget.view = "compare"
+  step(0.05, 40)
+  check("4.1.1: Compare loads when shown", M.wmcmp ~= nil)
+  widget.view = "home"
+  step(0.05, 30)
+  check("4.1.1: leaving Compare lets its file go (after a second)", M.wmcmp == nil and widget.cmp == nil)
+  widget.view = "compare"
+  step(0.05, 40)
+  check("4.1.1: Compare loads again on the next visit", M.wmcmp ~= nil and paint() == nil, errorsDrawn())
+  widget.view = "home"
+  step(0.05, 30)
+  check("4.1.1: the Detail's file is let go after the Detail", M.wmdet == nil)
 end
 print(string.format("\n%d checks, %d failed", checks, failures))
 if failures > 0 then error("wm_smoke: failures") end

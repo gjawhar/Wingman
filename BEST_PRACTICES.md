@@ -270,9 +270,12 @@ This is what "making the scripts lighter" came down to.
   a whole flight. Wingman: 650 KB held and 1,450 KB peak on history shaped like the
   pilot's; 750 KB held and 1,700 KB peak on a 1,000-flight log (about 10% above 4.0.0,
   which measured 580/1,304 and 676/1,561; 3.1.0 measured 480/1,239). CI fails above them
-  (Wingman: `qa/budget/wm_4f.py`). Each app has its own figures; Flight Count's are
-  proposed separately. These figures stop growth; they do not mark the radio's ceiling,
-  which is not known yet. [Gihad, 2026-12-22]
+  (Wingman: `qa/budget/wm_4f.py`). Flight Count memory (`qa/fc_mem.py`, fc_budget's
+  made-up logs): held after power-up / peak, 220 flights 225 / 325 KB, 1,000 flights
+  350 / 620 KB (4.0.1 measured 203/272 and 312/551; its peak covers power-up, the log
+  read, another app's row and paints, not counting a flight). These figures stop growth;
+  they do not mark the radio's ceiling, which is not known yet. [Gihad, 2026-12-22;
+  Flight Count's 2026-12-23]
 
 ## 5. Time and debouncing
 

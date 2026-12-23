@@ -84,9 +84,10 @@ local function timerState()
   local okR, run = pcall(function() return t:running() end)
   if not okR or type(run) ~= "boolean" then
     local at = os.clock()
-    if P.tmAt == nil or at < P.tmAt then P.tmV, P.tmAt, P.tmRun = v, at, false
+    if P.tmAt == nil or at < P.tmAt then P.tmV, P.tmAt, P.tmRun = v, at, nil
     elseif at - P.tmAt >= 1 then P.tmRun, P.tmV, P.tmAt = (v ~= P.tmV), v, at end
-    run = P.tmRun == true
+    if P.tmRun == nil then return nil end         -- not known before a full second (build)
+    run = P.tmRun
   end
   local okD, dir = pcall(function() return t:direction() end)
   local okS, st = pcall(function() return t:start() end)
@@ -120,6 +121,11 @@ end
 local function setPhase(to, why)
   if P.phase == to then return end
   pcall(core.diag, "phase", P.phase .. ">" .. to .. " " .. (why or ""))   -- QA reads these (field-test log)
+  -- a new run (from the ground into Warm-up or straight into Flight): the fuel used starts
+  -- at zero (build: with low idle set and never flipped, Start goes straight to Flight)
+  if (P.phase == "start" or P.phase == "report") and (to == "warm" or to == "flight") then
+    P.fuelUsed, P.fuelHist = 0, nil
+  end
   P.phase, P.since, P.lastWhy = to, os.time(), why
   P.ver = (P.ver or 0) + 1
 end
@@ -170,10 +176,7 @@ function ph.tick(now)
   local tel, telLostAt = F.telemetry()
   if tel == true then P.telSeen = true end
   local telGone = P.telSeen and tel == false and telLostAt and os.clock() - telLostAt >= 10
-  local function toWarm(why)
-    P.fuelUsed, P.fuelHist = 0, nil              -- a new run: the fuel used starts at zero
-    setPhase("warm", why)
-  end
+  local function toWarm(why) setPhase("warm", why) end   -- setPhase starts the fuel at zero
   local p = P.phase
   if p == "start" then
     if fst == "flight" then setPhase("flight", "takeoff")

@@ -42,19 +42,23 @@ class WingmanReopen(WingmanSettings4):
         """Settings (second time) -> Compare planes -> Compare again"""
         self.to_compare("compare-2")
 
+    # Keys reach a widget only once it has focus (a touch); a fresh home screen has none, so
+    # these steps use touches, as a pilot would on the screen.
     def leave_compare(self):
-        """RTN out of Compare (again if it is still shown), then wait past the 1 s let-go"""
+        """A tap below the heading leaves Compare (W-24); then wait past the 1 s let-go"""
+        w, h = self.display[0] or 800, self.display[1] or 480
         for i in range(3):
-            self.press("RTN")
+            self.touch(w * 100 // 800, h * 400 // 480)
             self.wait(3)
             self.reset_backlight_timer()
             texts = self.said("after compare", strict=True)
             if not any("Difference" in t for t in texts):
                 return
-        self.fail("Compare still shown after three RTN")
+        self.fail("Compare still shown after three taps")
 
     def detail_twice(self):
-        """The Report (its tab on the strip), then a Detail opened twice (ENTER on the first row)"""
+        """The Report (its tab on the strip), then a Detail opened twice (a tap on a row)"""
+        w, h = self.display[0] or 800, self.display[1] or 480
         for n in (1, 2):
             if not self.find_text("Report", timeout=4, required=False):
                 self.fail("no Report tab on the strip (detail %d)" % n)
@@ -62,13 +66,16 @@ class WingmanReopen(WingmanSettings4):
             self.wait(2)
             self.reset_backlight_timer()
             self.said("report %d" % n, strict=True)
-            self.press("ENTER")
+            self.touch(w * 450 // 800, h * 250 // 480)      # a row of the Report table
             self.wait(4)
             self.reset_backlight_timer()
             self.screenshot("r-detail-%d" % n)
             texts = self.said("detail %d" % n, strict=True)
             if not any(m in " ".join(texts) for m in ("Usual range", "Back", "Nothing to show", "Last N flights")):
                 self.fail("the Detail did not open (detail %d)" % n)
-            self.press("RTN")
+            if self.find_text("Back", timeout=2, required=False):
+                self.touch_text("Back")
+            else:
+                self.press("RTN")
             self.wait(4)
             self.said("after detail %d" % n, strict=True)

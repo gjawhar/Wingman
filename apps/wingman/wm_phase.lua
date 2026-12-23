@@ -66,6 +66,34 @@ local function power()
   return switchOn(wm.cfg().power)
 end
 
+-- 4.1.1 (W-25, Gihad 2026-12-23): the low idle switch (true on, false off, nil not set)
+local function lowIdle()
+  return switchOn(wm.cfg().lowIdle)
+end
+
+-- The picked Ethos timer: running (true/false) and reset (stopped at its start), or nil
+-- with no timer picked. running() where the radio has it (probe P7, 26.2.1); otherwise the
+-- value moving between reads at least a second apart (1.6.6 not probed yet).
+local function timerState()
+  local idx = tonumber(wm.cfg().timer) or 0
+  if idx < 1 or not model.getTimer then P.tmV, P.tmAt = nil, nil return nil end
+  local okT, t = pcall(model.getTimer, idx - 1)
+  if not okT or not t then return nil end
+  local okV, v = pcall(function() return t:value() end)
+  if not okV or type(v) ~= "number" then return nil end
+  local okR, run = pcall(function() return t:running() end)
+  if not okR or type(run) ~= "boolean" then
+    local at = os.clock()
+    if P.tmAt == nil or at < P.tmAt then P.tmV, P.tmAt, P.tmRun = v, at, false
+    elseif at - P.tmAt >= 1 then P.tmRun, P.tmV, P.tmAt = (v ~= P.tmV), v, at end
+    run = P.tmRun == true
+  end
+  local okD, dir = pcall(function() return t:direction() end)
+  local okS, st = pcall(function() return t:start() end)
+  local zero = (okD and dir == -1 and okS and type(st) == "number" and st > 0) and st or 0
+  return run, (not run and math.abs(v - zero) < 1)
+end
+
 -- A flow sensor (ml/min) is added up here, on every tick and in every phase, from the
 -- real time since the last reading, while the engine runs (build review: Warm-up burns
 -- fuel too, and a screen not shown must not pause the sum). It starts again at zero when
@@ -92,7 +120,7 @@ end
 local function setPhase(to, why)
   if P.phase == to then return end
   pcall(core.diag, "phase", P.phase .. ">" .. to .. " " .. (why or ""))   -- QA reads these (field-test log)
-  P.phase, P.since = to, os.time()
+  P.phase, P.since, P.lastWhy = to, os.time(), why
   P.ver = (P.ver or 0) + 1
 end
 
@@ -127,18 +155,49 @@ function ph.tick(now)
   P.ignPrev, P.engPrev = ign, eng
   if eng and (not P.engSince or engEdge) then P.engSince = now end
   if not eng then P.engSince = nil end
+  -- 4.1.1 (W-25): the low idle switch turning on, and the picked timer starting. Only an
+  -- edge counts: a switch already on or a timer already running at power-up (the first
+  -- read) does nothing.
+  local li = lowIdle()
+  local liEdge = li == true and P.liPrev == false
+  P.liPrev = li
+  local trun, treset = timerState()
+  local tEdge = trun == true and P.tmPrev == false
+  P.tmPrev = trun
+  local useLi = li ~= nil
+  local useTimer = trun ~= nil
+  -- telemetry that was present and is gone 10 s (ends a Flight no flight was counted in)
+  local tel, telLostAt = F.telemetry()
+  if tel == true then P.telSeen = true end
+  local telGone = P.telSeen and tel == false and telLostAt and os.clock() - telLostAt >= 10
+  local function toWarm(why)
+    P.fuelUsed, P.fuelHist = 0, nil              -- a new run: the fuel used starts at zero
+    setPhase("warm", why)
+  end
   local p = P.phase
   if p == "start" then
     if fst == "flight" then setPhase("flight", "takeoff")
-    elseif eng and ign ~= false then
-      P.fuelUsed, P.fuelHist = 0, nil              -- a new run: the fuel used starts at zero
-      setPhase("warm", "engine")
-    end
+    elseif useTimer and tEdge then setPhase("flight", "timer")
+    elseif useLi then
+      if liEdge and ign ~= false then toWarm("low idle") end
+    elseif eng and ign ~= false then toWarm("engine") end
   elseif p == "warm" then
     if fst == "flight" then setPhase("flight", "takeoff")
+    elseif useTimer and tEdge then setPhase("flight", "timer")
+    elseif useLi then
+      if ign == false then setPhase("start", "ignition off") end
+    elseif ign == false and fst ~= "flight" then setPhase("start", "ignition off")
     elseif not eng and fst ~= "flight" then setPhase("start", "engine stopped") end
   elseif p == "flight" then
-    if fst == "ended" or fst == "closed" then setPhase("report", "report")
+    if P.byTimer then
+      -- entered by the timer and no flight counted yet (a bench run, PM W-25): no report;
+      -- Flight holds through a pause and ends on the ignition off, a reset timer or
+      -- telemetry (that was there) lost 10 s. A counted flight takes over the usual rules.
+      if fst == "flight" then P.byTimer = false
+      elseif ign == false then setPhase("start", "ignition off")
+      elseif treset then setPhase("start", "timer reset")
+      elseif telGone then setPhase("start", "telemetry lost") end
+    elseif fst == "ended" or fst == "closed" then setPhase("report", "report")
     elseif fst ~= "flight" then
       -- the trigger went off before the counter's delay ran out (an aborted takeoff),
       -- or the flight was never counted: no report, back to the ground
@@ -148,12 +207,14 @@ function ph.tick(now)
     end
   elseif p == "report" then
     if fst == "flight" then setPhase("flight", "takeoff")
+    elseif useTimer and tEdge then setPhase("flight", "timer")
     elseif ignEdge then setPhase("start", "ignition")
-    elseif engEdge and ign ~= false then
-      P.fuelUsed, P.fuelHist = 0, nil
-      setPhase("warm", "engine")
-    end
+    elseif useLi then
+      if liEdge and ign ~= false then toWarm("low idle") end
+    elseif engEdge and ign ~= false then toWarm("engine") end
   end
+  if P.phase ~= "flight" then P.byTimer = nil
+  elseif P.phase ~= p and P.byTimer == nil then P.byTimer = (P.lastWhy == "timer") end
 end
 
 -- The phase a widget shows: the live one, or the one tapped on the strip for 10 s.

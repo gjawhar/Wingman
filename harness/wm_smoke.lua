@@ -335,7 +335,7 @@ if DIST_MODE then
     sw == nil and formField("Ignition switch (ends the flight)", "switch") ~= nil, formLines)
   -- 4.1 (W-23, W-26 to W-29): the flight screen's rows; the live screen switch is gone
   check("4.1: settings have the flight-screen rows, and no live screen switch",
-    formField("Plane power switch", "switch") ~= nil and formField("Flight screen shows", "choice") ~= nil
+    formField("Plane power switch", "switch") ~= nil and formField("Low idle switch", "switch") ~= nil and formField("Flight screen shows", "choice") ~= nil
     and formField("Timer", "choice") ~= nil and formField("Tank size", "number") ~= nil and formField("Yellow at", "number") ~= nil
     and formField("Red at", "number") ~= nil and formField("Tuning mode 1", "switch") ~= nil and formField("Tuning mode 3", "text") ~= nil
     and formField("Live screen switch") == nil)
@@ -728,6 +728,85 @@ if DIST_MODE then
   check("4.1: the engine stopping on the ground goes back to Start", wm.phase() == "start", wm.phase())
   -- fuel from a flow sensor (ml/min) is added up in every phase, a peek at another phase
   -- doesn't pause it, and a new engine run starts at zero (build review, 4.1)
+  -- 4.1.1 (W-25, Gihad 2026-12-23): the low idle switch and the picked timer move the
+  -- phases, with no engine and no telemetry needed (a bench run)
+  do
+    local c = wm.cfg()
+    local TM = { run = false, v = 300, start = 300 }
+    local realGT = model.getTimer
+    model.getTimer = function(i)
+      if i ~= 0 then return nil end
+      return { value = function() return TM.v end, running = function() return TM.run end,
+               direction = function() return -1 end, start = function() return TM.start end,
+               name = function() return "Flight" end }
+    end
+    local keep = { c.lowIdle, c.timer }
+    local WMF = "SCRIPTS:/FlightCountData/" .. core.S.key .. "_wm.csv"
+    local rowsBefore = FS[WMF]
+    local countBefore = core.lifetime()
+    SW.lowidle = true                                -- already on when it is first read
+    c.lowIdle, c.timer = switch("lowidle"), 1
+    SW.kill = false
+    step(0.25, 4)
+    check("W-25: low idle already on when first read keeps Start", wm.phase() == "start", wm.phase())
+    SW.lowidle = false
+    step(0.25, 2)
+    SW.lowidle = true
+    step(0.25, 2)
+    check("W-25: low idle on (from off) shows Warm-up with no engine", wm.phase() == "warm", wm.phase())
+    SW.lowidle = false
+    step(0.25, 8)
+    check("W-25: back to high idle stays on Warm-up", wm.phase() == "warm", wm.phase())
+    VAL.rpm = 3000 step(0.25, 12) VAL.rpm = 0 step(0.25, 24)
+    check("W-25: with low idle set, the engine stopping doesn't leave Warm-up", wm.phase() == "warm", wm.phase())
+    SW.kill = true
+    step(0.25, 2)
+    check("W-25: ignition off before takeoff goes back to Start", wm.phase() == "start", wm.phase())
+    SW.kill = false
+    step(0.25, 2)
+    SW.lowidle = true step(0.25, 2)
+    TM.run = true
+    step(0.25, 2)
+    check("W-25: the timer starting shows Flight (no flight counted)", wm.phase() == "flight", wm.phase())
+    SW.lowidle = false step(0.25, 2) SW.lowidle = true step(0.25, 2)
+    check("W-25: low idle in Flight is ignored", wm.phase() == "flight", wm.phase())
+    TM.run, TM.v = false, 250
+    step(0.25, 8)
+    check("W-25: a paused timer keeps Flight", wm.phase() == "flight", wm.phase())
+    TM.v = 300
+    step(0.25, 2)
+    check("W-25 bench: a reset timer goes back to Start (no report)", wm.phase() == "start", wm.phase())
+    TM.run = true step(0.25, 2)
+    check("W-25 bench: the timer again shows Flight", wm.phase() == "flight", wm.phase())
+    SW.kill = true
+    step(0.25, 2)
+    check("W-25 bench: ignition off ends Flight, back to Start", wm.phase() == "start", wm.phase())
+    TM.run, TM.v = false, 300
+    SW.kill = false step(0.25, 2)
+    TM.run = true step(0.25, 2)
+    local realTel = telSrc.state
+    telSrc.state = function() return false end
+    step(0.5, 16)                                    -- 8 s: not yet
+    local mid = wm.phase()
+    step(0.5, 8)                                     -- past 10 s
+    check("W-25 bench: telemetry lost 10 s ends Flight (not sooner)", mid == "flight" and wm.phase() == "start", mid .. " " .. wm.phase())
+    telSrc.state = realTel
+    TM.run, TM.v = false, 300 step(0.25, 2)
+    check("W-25 bench: no flight counted and no row written",
+      core.lifetime() == countBefore and FS[WMF] == rowsBefore, tostring(countBefore) .. " " .. tostring(core.lifetime()))
+    -- a timer already running when first read does nothing
+    c.timer = 0 step(0.25, 2)
+    TM.run, TM.v = true, 200
+    c.timer = 1
+    step(0.25, 4)
+    check("W-25: a timer already running when first read keeps Start", wm.phase() == "start", wm.phase())
+    TM.run, TM.v = false, 300 step(0.25, 2)
+    -- no low idle switch: the RPM rule (above 1,000 for 2 s) stays
+    c.lowIdle = nil
+    model.getTimer = realGT
+    c.timer = keep[2]
+    step(0.25, 2)
+  end
   -- Gihad (2026-12-23): Start moves to Warm-up only after RPM is seen for about 2 s, never
   -- on a blip (a prop flip, a sensor spike)
   VAL.rpm = 3000
@@ -1468,12 +1547,13 @@ if DIST_MODE then
   -- they come back as their defaults, and every older value stays in its place
   check("4.1 upgrade: the new flight-screen rows start at their defaults", c.power == nil and c.show == 1 and c.timer == 0
     and c.fuel == nil and c.tank == 0 and c.timY == 1 and c.timR == 0 and c.fuelY == 0 and c.fuelR == 0
-    and c.modes[1].sw == nil and c.modes[3].text == "",
+    and c.modes[1].sw == nil and c.modes[3].text == "" and c.lowIdle == nil,
     string.format("%s %s %s %s %s %s", tostring(c.power), tostring(c.show), tostring(c.timer), tostring(c.tank), tostring(c.timY), tostring(c.modes[1].text)))
   -- the 4.1 rows set, written and read back after every older key
   local pw, ls1 = SENSORS["RxBatt"], SENSORS["VFR 2.4G"]
   c.power, c.show, c.timer, c.fuel, c.tank, c.timY, c.timR, c.fuelY, c.fuelR = pw, 2, 3, rpmS, 1500, 2, 1, 400, 200
   c.modes[1].sw, c.modes[1].text, c.modes[3].sw, c.modes[3].text = ls1, "Expo tuning", kill, "Rates"
+  c.lowIdle = live                                   -- 4.1.1: after every 4.1 key
   -- and 4.0's own write() reads back the same way
   registered.write(w6)
   local w7 = registered.create()
@@ -1485,7 +1565,8 @@ if DIST_MODE then
     and core.cfg().switch == trig)
   check("4.1 write then read: the flight-screen rows come back after every older key", c.power == pw and c.show == 2 and c.timer == 3
     and c.fuel == rpmS and c.tank == 1500 and c.timY == 2 and c.timR == 1 and c.fuelY == 400 and c.fuelR == 200
-    and c.modes[1].sw == ls1 and c.modes[1].text == "Expo tuning" and c.modes[2].sw == nil and c.modes[3].sw == kill and c.modes[3].text == "Rates",
+    and c.modes[1].sw == ls1 and c.modes[1].text == "Expo tuning" and c.modes[2].sw == nil and c.modes[3].sw == kill and c.modes[3].text == "Rates"
+    and c.lowIdle == live,
     string.format("%s %s %s %s %s", tostring(c.show), tostring(c.timer), tostring(c.tank), tostring(c.modes[1].text), tostring(c.modes[3].text)))
   SLOTKEYS, STORE = keepKeys, keepStore
   for kk in pairs(wm.S.cfgByModel) do wm.S.cfgByModel[kk] = nil end

@@ -128,6 +128,8 @@ end
 F.reset()
 
 function F.state() return S.state end
+-- 4.1.1 (W-25): telemetry now (true/false, nil before the first sample) and since when it is gone
+function F.telemetry() return S.lastTel, S.telLostAt end
 function F.engineRunning() return S.engine end
 function F.live() return S.live end
 function F.current() return S.flight end

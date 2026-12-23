@@ -736,7 +736,7 @@ if DIST_MODE then
     local realGT = model.getTimer
     model.getTimer = function(i)
       if i ~= 0 then return nil end
-      return { value = function() return TM.v end, running = function() return TM.run end,
+      return { value = function() return TM.v end, running = function() if TM.noRun then return nil end return TM.run end,
                direction = function() return -1 end, start = function() return TM.start end,
                name = function() return "Flight" end }
     end
@@ -801,6 +801,40 @@ if DIST_MODE then
     step(0.25, 4)
     check("W-25: a timer already running when first read keeps Start", wm.phase() == "start", wm.phase())
     TM.run, TM.v = false, 300 step(0.25, 2)
+    -- build review: low idle set and never flipped, so Start goes straight to Flight; the
+    -- fuel used still starts at zero for each run
+    do
+      UNIT_MILLILITER_PER_MINUTE = UNIT_MILLILITER_PER_MINUTE or 990
+      local fsrc = { name = function() return "Flow" end, value = function() return 120 end, unit = function() return UNIT_MILLILITER_PER_MINUTE end }
+      local kf = { c.show, c.tank, c.fuel }
+      c.show, c.tank, c.fuel = 2, 1000, fsrc
+      SW.lowidle = true step(0.25, 2)
+      VAL.rpm = 3000 step(0.25, 12)
+      check("W-25 fuel: low idle left on, the engine running keeps Start", wm.phase() == "start", wm.phase())
+      TM.run = true step(0.5, 60)                    -- 30 s in Flight at 120 ml/min
+      local u1 = app.wmph.P.fuelUsed or 0
+      TM.run, TM.v = false, 300 step(0.25, 2)
+      check("W-25 fuel: run 1 used fuel, then the reset timer went back to Start", u1 > 40 and wm.phase() == "start", u1 .. " " .. wm.phase())
+      TM.run = true step(0.25, 2)
+      local u2 = app.wmph.P.fuelUsed or 0
+      check("W-25 fuel: run 2 (Start straight to Flight) starts at zero", wm.phase() == "flight" and u2 < 5, u2)
+      TM.run, TM.v = false, 300 step(0.25, 2)
+      VAL.rpm = 0 step(0.25, 24)
+      c.show, c.tank, c.fuel = kf[1], kf[2], kf[3]
+    end
+    -- a radio without Timer:running(): the value moving decides, and a timer already
+    -- running when first read is not a start
+    c.timer = 0 step(0.25, 2)
+    TM.noRun, TM.v = true, 200
+    c.timer = 1
+    for _ = 1, 12 do TM.v = TM.v - 0.25 step(0.25, 1) end
+    check("W-25 (no running()): a timer already running when first read keeps Start", wm.phase() == "start", wm.phase())
+    TM.v = 300 step(0.25, 8)                         -- stopped at its start
+    for _ = 1, 12 do TM.v = TM.v - 0.25 step(0.25, 1) end
+    check("W-25 (no running()): the value starting to move shows Flight", wm.phase() == "flight", wm.phase())
+    TM.v = 300 step(0.25, 8)
+    check("W-25 (no running()): stopped back at its start = reset, back to Start", wm.phase() == "start", wm.phase())
+    TM.noRun = nil
     -- no low idle switch: the RPM rule (above 1,000 for 2 s) stays
     c.lowIdle = nil
     model.getTimer = realGT

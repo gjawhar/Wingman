@@ -265,6 +265,15 @@ print(" || ".join(a[len(b) - len(a):] if len(a) > len(b) else a[-3:]))' "$OUT/wm
     $RUN readFile /scripts/FlightCountData/diag.csv --port $PORT > "$OUT/diag-flight.json" 2>&1
     PH=$(python3 -c 'import sys,re; t=open(sys.argv[1]).read().replace("\\n","\n"); print(" | ".join(re.findall(r"phase,[^,\n]*", t)[-8:]))' "$OUT/diag-flight.json")
     note "in-flight phases: $PH"
+    # build asked: paint ms per phase (perf rows, attributed to the phase in force when written; WASM timing, not the radio's)
+    PP=$(python3 -c '
+import sys,re
+t=open(sys.argv[1]).read().replace("\\n","\n"); ph="start"; out=[]
+for m in re.finditer(r"phase,[^,\n]*>(\w+)|perf,paint n=(\d+) avg=([\d.]+)ms max=([\d.]+)ms", t):
+    if m.group(1): ph=m.group(1)
+    else: out.append("%s n=%s avg=%sms max=%sms" % (ph, m.group(2), m.group(3), m.group(4)))
+print(" | ".join(out[-10:]))' "$OUT/diag-flight.json")
+    note "paint ms by phase: $PP"
     if grep -q 'function wm.phase' "$APP/wm_host.lua" "$APP"/wm_*.lua 2>/dev/null; then
       echo "$PH" | grep -q '>flight' || FAILS="$FAILS no-flight-phase"
       echo "$PH" | grep -q 'flight>report' || FAILS="$FAILS no-report-phase-after-flight"

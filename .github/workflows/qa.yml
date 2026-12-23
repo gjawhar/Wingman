@@ -145,6 +145,9 @@ jobs:
       - name: Screenshots as notes, 4
         if: always() && matrix.radio == 'X20RS' && !matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-06-compare-tap3.png s4-05-compare-next1.png
+      - name: Screenshots as notes, 4.1.1 reopen (the Detail, twice)
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py r-detail-1.png r-detail-2.png
       - name: Screenshots as notes, 5 (in-flight run)
         if: always() && matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 14-in-flight.png 15-after-flight.png

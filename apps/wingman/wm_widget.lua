@@ -183,7 +183,10 @@ return function(M)
     if M.wmset and not wm.S.formOpen and not wm.S.setupEditing then dropLazy("wm_settings", "wmset", nowc) end
     -- 4.2.0: the smaller slots' screen, loaded on first use and kept (never in flight
     -- again: it stays once loaded)
-    if widget.full == false and not M.wmsmall and not M.smallTried then
+    -- not in the air: a smaller slot first shown in flight waits for the landing (build
+    -- rule: nothing is loaded in flight); it shows "Loading..." until then
+    local inAir = M.wmph and M.wmph.phase() == "flight"
+    if widget.full == false and not M.wmsmall and not M.smallTried and not inAir then
       M.smallTried = true                            -- one try: a file that won't load isn't retried
       local ok, err = pcall(M.need, "wm_small.lua")
       if not ok or not M.wmsmall then pcall(core.diag, "wm_loaderr", "wm_small.lua " .. tostring(err)) end

@@ -1284,6 +1284,25 @@ do
   check("small slot does not take Enter", registered.event(small, EVT_KEY, KEY_ENTER_BREAK, 0, 0) == false)
 end
 
+-- 4.2.0 (build): a smaller slot first ticked in the air loads nothing until the landing
+if DIST_MODE and app.M then
+  local MM, PH = app.M, app.wmph
+  local keepSmall, keepTried, keepPhase, keepTick = MM.wmsmall, MM.smallTried, PH.P.phase, PH.tick
+  MM.wmsmall, MM.smallTried = nil, nil
+  if MM.loaded then MM.loaded["wm_small"] = nil end
+  PH.tick = function() end
+  PH.P.phase = "flight"
+  local small = registered.create()
+  small.full = false
+  for _ = 1, 3 do clock = clock + 0.05 registered.wakeup(small) end
+  check("4.2: a smaller slot first shown in flight loads nothing", MM.wmsmall == nil and not MM.smallTried)
+  PH.P.phase = "report"
+  for _ = 1, 3 do clock = clock + 0.05 registered.wakeup(small) end
+  check("4.2: ... and loads its file after the landing", MM.wmsmall ~= nil)
+  PH.tick, PH.P.phase = keepTick, keepPhase
+  if keepSmall then MM.wmsmall, MM.smallTried = keepSmall, keepTried end
+end
+
 -- ---------------------------------------------------------------- cost profile (printed, not checked)
 -- What Ethos pays while the pilot swipes past the home page: lcd calls per paint and the
 -- per-tick wakeup on the ground with the assistant on and the engine off.

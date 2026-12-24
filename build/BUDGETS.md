@@ -24,6 +24,11 @@ peak after a settings and Compare visit (the check opens both before it measures
 peak headroom at 1,000 flights: the next feature that holds more finds its own room or asks
 for a higher limit.
 
+Peak grows faster than held (Wingman 4.2.0, 2026-12-24): under the lupa harness the 1,000-flight
+flight peak rose about 2.8 KB for each KB held more (41 KB of padding added 114 KB of peak;
+4.2.0's 11 KB of extra code added about 50 KB). Budget a feature's held memory at roughly a
+third of the peak room it needs. Wingman 4.2.0 measured 628/1,419 and 724/1,710.
+
 Flight Count 4.0.1 measured 203/272 and 312/551. A run that also counts a flight peaks at
 343 KB (220) and 642 KB (1,000), mostly garbage from the append and re-read: reported by
 `qa/fc_mem.py`, not gated until a limit for it is approved.

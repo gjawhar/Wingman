@@ -433,6 +433,7 @@ local function modelLook()
     P.name = (type(n) == "string" and n ~= "") and n or ""
   end
   if P.picTried then return end
+  if P.phase == "flight" then return end            -- a Start peek in the air: the name only (no file read in flight)
   P.picTried = true
   local file = safe(model.bitmap)
   if type(file) ~= "string" or file == "" or not lcd.loadBitmap then return end

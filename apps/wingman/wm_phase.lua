@@ -137,8 +137,11 @@ local function setPhase(to, why)
   if to == "flight" and ((P.phase == "start" and not P.runFresh) or (P.phase == "report" and P.engOffInReport)) then
     newRun()
   end
+  -- each screen's prepared data is let go when it stops being the phase and made again in
+  -- wakeup when it shows (build, memory peak 4f): data only, no file is loaded
   if to == "start" then P.runFresh = nil
-  else P.pwDigits, P.igDigits, P.sl = nil, nil, nil end   -- Start's shapes, made again when it shows (memory)
+  else P.pwDigits, P.igDigits, P.sl, P.pic, P.picTried, P.nameW = nil, nil, nil, nil, nil, nil end
+  if P.phase == "flight" then P.flightDigits = nil end
   P.engOffInReport = nil
   P.phase, P.since, P.lastWhy = to, os.time(), why
   P.ver = (P.ver or 0) + 1
@@ -301,7 +304,7 @@ end
 -- Rectangles {x, y, w, h ...} and circles {x, y, r ...} for str at (x, y), height h.
 -- A circle shared by two segments is drawn once.
 local function digits(x, y, h, str)
-  local rects, circs = {}, {}
+  local rects, circs, tris = {}, {}, {}
   local w, gap, half = math.floor(h * 0.5), math.floor(h * 0.16), math.floor(h / 2)
   local t2 = math.max(4, math.floor(h * 0.12))
   local r2 = math.floor((t2 - 1) / 2)     -- a filled circle is 2r+1 wide: never wider than the bar
@@ -326,9 +329,13 @@ local function digits(x, y, h, str)
     if ch == ":" or ch == "," then
       local r = math.max(3, math.floor(h * 0.06))
       if ch == "," then
-        -- a thousands comma, not a decimal point (design): a round dot sitting below the
-        -- digits' baseline
-        circ(x + r, y + h + math.floor(r / 2), r)
+        -- a thousands comma (design, 4.2.0): the dot on the baseline with a slanted tail
+        -- below it, so "6,290" never reads as 6.290 beside the voltage's decimal point
+        local cx, cy = x + r, y + h - r
+        circ(cx, cy, r)
+        local n = #tris
+        tris[n + 1], tris[n + 2], tris[n + 3], tris[n + 4], tris[n + 5], tris[n + 6] =
+          cx + r, cy, cx - math.floor(r / 3), cy + math.floor(r / 2), cx - r, cy + 2 * r + 2
       else circ(x + r, y + math.floor(h * 0.3), r) circ(x + r, y + math.floor(h * 0.7), r) end
       x = x + 2 * r + gap
     elseif ch == "." then
@@ -354,7 +361,7 @@ local function digits(x, y, h, str)
       x = x + w + gap
     end
   end
-  return { rects = rects, circs = circs, right = x - gap }
+  return { rects = rects, circs = circs, tris = tris, right = x - gap }
 end
 
 -- A number that keeps its size while its text stays: rebuilt only when it changes.
@@ -377,6 +384,8 @@ local function paintDigits(d, col)
   local fr, fc = lcd.drawFilledRectangle, lcd.drawFilledCircle
   for i = 1, #r, 4 do fr(r[i], r[i + 1], r[i + 2], r[i + 3]) end
   if fc then for i = 1, #c, 3 do fc(c[i], c[i + 1], c[i + 2]) end end
+  local t, ft = d.tris, lcd.drawFilledTriangle
+  if t and ft then for i = 1, #t, 6 do ft(t[i], t[i + 1], t[i + 2], t[i + 3], t[i + 4], t[i + 5]) end end
 end
 
 -- ---------------------------------------------------------------- readings (wakeup)
@@ -637,7 +646,7 @@ function ph.prepare(widget, now)
     -- five times a second otherwise: the flight's memory peak, 4f)
     local v10 = d.rxv and math.floor(d.rxv * 10 + 0.5)
     if v10 ~= P.v10 or P.v10s == nil then P.v10, P.v10s = v10, v10 and string.format("%.1f", v10 / 10) or "--" end
-    local r = d.rpm and math.floor(d.rpm + 0.5)
+    local r = d.rpm and math.floor(d.rpm / 10 + 0.5) * 10   -- 10 RPM steps: fewer digit rebuilds
     if r ~= P.rpmN or P.rpmS == nil then P.rpmN, P.rpmS = r, rpmText(r) or "--" end
     d.pwVal = d.pw == true and buttonValue("pwDigits", L.pw, tall, P.v10s, d.rxv and "V" or nil, d.rxLevel) or nil
     d.igVal = d.ig == true and buttonValue("igDigits", L.ig, tall, P.rpmS, nil, nil) or nil

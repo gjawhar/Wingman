@@ -498,6 +498,10 @@ do
     phaseShots("phase_start_notset", "start", "4.1 Start: no switches set")
     c.power, c.kill = ON, OFF
     -- 4.2.0: no Warm-up; Start carries the temps, the voltage and the RPM
+    -- the engine running 3 min 10 s (the tracker is idle here: its answer is forced)
+    local realRun = WM.wmf.engineRunning
+    WM.wmf.engineRunning = function() return (LV["ENGINE RPM"] or 0) > 0 end
+    PH.P.engClock = ck - 190
     LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 1910, 214, 222
     phaseShots("phase_start_running", "start", "4.2 Start: engine running, warm")
     LV["LEFT TEMP"], LV["RIGHT TEMP"] = 120, 135
@@ -508,6 +512,7 @@ do
     phaseShots("phase_start_hot_vlow_day", "start", "4.2 Start, day: hot, very low")
     DARK = true
     LV["RxBatt"] = 7.9
+    WM.wmf.engineRunning, PH.P.engClock = realRun, nil
     LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 5210, 228, 271
     phaseShots("phase_flight_notimer", "flight", "4.1 Flight, no timer chosen")
     local left = 222

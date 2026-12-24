@@ -181,6 +181,14 @@ return function(M)
     dropLazy("wm_detail", "wmdet", nowc)
     dropLazy("wm_compare", "wmcmp", nowc)
     if M.wmset and not wm.S.formOpen and not wm.S.setupEditing then dropLazy("wm_settings", "wmset", nowc) end
+    -- 4.2.0: the smaller slots' screen, loaded on first use and kept (never in flight
+    -- again: it stays once loaded)
+    if widget.full == false and not M.wmsmall and not M.smallTried then
+      M.smallTried = true                            -- one try: a file that won't load isn't retried
+      local ok, err = pcall(M.need, "wm_small.lua")
+      if not ok or not M.wmsmall then pcall(core.diag, "wm_loaderr", "wm_small.lua " .. tostring(err)) end
+      widget.wantPaint = true
+    end
     if widget.curView == "detail" and not M.wmdet then
       -- loaded before the Detail is built (its plot is planned by this file); the compile
       -- runs in C, its top level is a few hundred instructions. A file that won't load

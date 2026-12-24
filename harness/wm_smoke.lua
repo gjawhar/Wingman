@@ -1493,8 +1493,11 @@ if DIST_MODE then
     WIN_W, WIN_H = sz[1], sz[2]
     clock = clock + 1
     step(0.05, 2)
+    paint()                                          -- the first paint at this size (4.2.0: then wm_small loads)
+    step(0.05, 2)
     local err = paint()
     check("4.0 " .. sz[3] .. " slot paints without error", err == nil, err)
+    if sz[3] == "wide" then check("4.2: the smaller slots' file loads on first use", app.M and app.M.wmsmall ~= nil or app.wmsmall ~= nil) end
     local sawToday, sawLife, sawFlight = false, false, false
     for _, t in ipairs(drawn) do
       if t == "TODAY" or t == "Today" then sawToday = true end

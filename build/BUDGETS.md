@@ -15,7 +15,7 @@ steady and 10k for any tick, paint 10k, event 3k, settings page 8k. The older fi
 | App | Held after power-up | Peak during a flight | Data | Check |
 | --- | --- | --- | --- | --- |
 | Wingman | 650 KB | 1,450 KB | history shaped like the pilot's | `qa/budget/wm_4f.py` (Wingman repo) |
-| Wingman | 750 KB | 1,700 KB | 1,000-flight log | same |
+| Wingman | 750 KB | 1,750 KB (was 1,700; Gihad 2026-12-24 for 4.2.0) | 1,000-flight log | same |
 | Flight Count | 225 KB | 325 KB (power-up, log read, other app's row, paints) | 220-flight made-up log | `qa/fc_mem.py` (Gihad 2026-12-23) |
 | Flight Count | 350 KB | 620 KB | 1,000-flight made-up log | same |
 

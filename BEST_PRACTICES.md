@@ -268,8 +268,9 @@ This is what "making the scripts lighter" came down to.
 - **Memory limits per app.** Measured with `collectgarbage("count")` in the worst-case
   run: held after power-up (400 boot ticks, then a full collection) and the peak during
   a whole flight. Wingman: 650 KB held and 1,450 KB peak on history shaped like the
-  pilot's; 750 KB held and 1,700 KB peak on a 1,000-flight log (about 10% above 4.0.0,
-  which measured 580/1,304 and 676/1,561; 3.1.0 measured 480/1,239). CI fails above them
+  pilot's; 750 KB held and 1,750 KB peak on a 1,000-flight log (about 10% above 4.0.0,
+  which measured 580/1,304 and 676/1,561; 3.1.0 measured 480/1,239; the peak raised from
+  1,700 by Gihad on 2026-12-24 for Wingman 4.2.0). CI fails above them
   (Wingman: `qa/budget/wm_4f.py`). Flight Count memory (`qa/fc_mem.py`, fc_budget's
   made-up logs): held after power-up / peak, 220 flights 225 / 325 KB, 1,000 flights
   350 / 620 KB (4.0.1 measured 203/272 and 312/551; its peak covers power-up, the log

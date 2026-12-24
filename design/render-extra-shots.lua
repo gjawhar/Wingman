@@ -497,10 +497,17 @@ do
     c.power, c.kill = nil, nil
     phaseShots("phase_start_notset", "start", "4.1 Start: no switches set")
     c.power, c.kill = ON, OFF
+    -- 4.2.0: no Warm-up; Start carries the temps, the voltage and the RPM
     LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 1910, 214, 222
-    phaseShots("phase_warm", "warm", "4.1 Warm-up")
+    phaseShots("phase_start_running", "start", "4.2 Start: engine running, warm")
     LV["LEFT TEMP"], LV["RIGHT TEMP"] = 120, 135
-    phaseShots("phase_warm_cold", "warm", "4.1 Warm-up, cold")
+    phaseShots("phase_start_cold", "start", "4.2 Start: engine running, cold")
+    LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"], LV["RxBatt"] = 6840, 352, 381, 7.2
+    phaseShots("phase_start_hot_vlow", "start", "4.2 Start: hot cylinder 2, battery very low (red)")
+    DARK = false
+    phaseShots("phase_start_hot_vlow_day", "start", "4.2 Start, day: hot, very low")
+    DARK = true
+    LV["RxBatt"] = 7.9
     LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 5210, 228, 271
     phaseShots("phase_flight_notimer", "flight", "4.1 Flight, no timer chosen")
     local left = 222
@@ -528,8 +535,14 @@ do
     c.fuel = nil
     phaseShots("phase_flight_nofuel", "flight", "4.1 Flight: no fuel data")
     c.show, c.tank, c.timer = 1, 0, 0
+    c.power, c.kill = ON, OFF
+    LV["ENGINE RPM"] = 0
+    LV["RxBatt"] = 7.5
+    phaseShots("phase_start_lowbatt", "start", "4.2 Start: plane battery low (yellow)")
     LV["RxBatt"] = 6.9
-    phaseShots("phase_start_lowbatt", "start", "4.1 Start: plane battery low")
+    phaseShots("phase_flight_vlow", "flight", "4.2 Flight: plane battery very low (red tile)")
+    LV["RxBatt"] = 7.5
+    phaseShots("phase_flight_low", "flight", "4.2 Flight: plane battery low (yellow tile)")
     LV["RxBatt"] = 7.9
     PH.P.phase = "report"
     phaseShots("phase_report", "report", "4.1 Report under the phase strip")

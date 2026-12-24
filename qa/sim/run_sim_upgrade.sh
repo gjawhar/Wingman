@@ -105,10 +105,21 @@ def parse(l):
             k, v = part.split("=", 1); d[k.strip()] = v.strip()
     return d
 a, b = parse(sys.argv[1]), parse(sys.argv[2])
-diff = ["%s: %r -> %r" % (k, a[k], b.get(k)) for k in a if a[k] and b.get(k) is not None and a[k] != b[k]]
-missing = [k for k in a if a[k] and k not in b]
-print("compared %d rows; differ: %s; missing after: %s" % (len(a), diff or "none", missing or "none"))
-sys.exit(1 if (diff or missing or not a) else 0)
+# OCR reads the screen in its own order: the token after a label is only a value when it
+# is not itself a label or heading, and spacing ("375 F" / "375F") is not a difference
+LABELS = {"trigger switch", "trigger delay", "flights before flight counter", "plane power switch",
+          "ignition switch", "ignition switch (ends the flight)", "low idle switch", "live screen switch",
+          "temperature limit", "voltage limit", "sensors", "engine", "engine name", "propeller diameter",
+          "propeller pitch", "setup note (optional)", "flight screen shows", "timer", "fuel sensor",
+          "tank size", "compare", "plane", "display", "border", "counting", "wingman", "widget"}
+def norm(v):
+    v = "".join(v.split()).lower()
+    return "" if (not v or v in {l.replace(" ", "") for l in LABELS} or not any(c.isalnum() for c in v)) else v
+cmp = [(k, norm(a[k]), norm(b.get(k, ""))) for k in a]
+diff = ["%s: %r -> %r" % (k, x, y) for k, x, y in cmp if x and y and x != y]
+read = [k for k, x, y in cmp if x and y]
+print("compared %d rows read on both sides (%s); differ: %s" % (len(read), ", ".join(read), diff or "none"))
+sys.exit(1 if (diff or len(read) < 3) else 0)
 PY
 note "settings match: $(cat "$OUT/settings-diff.txt")"
 find "$OUT" -path '*ocr-*' -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null

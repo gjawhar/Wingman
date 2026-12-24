@@ -1,22 +1,28 @@
--- wm_phase.lua: the flight screen by phase (Wingman 4.1.0, W-25 to W-30; Gihad 2026-12-23).
+-- wm_phase.lua: the flight screen by phase (Wingman 4.1.0, W-25 to W-30; Gihad 2026-12-23;
+-- 4.2.0 "Temps on Start", Gihad 2026-12-24).
 --
--- At full-page sizes the widget follows the flight through four phases, each its own
--- screen under a strip that names all four: Start (right plane, switches, batteries),
--- Warm-up (RPM and cylinder temps), Flight (time or fuel left in green, yellow, red) and
--- Report (the 4.0 report, unchanged, under the strip). The phases replace the 4.0 live
--- screen and its switch (W-03, W-23). Mockups: team/design/wingman-flight-screen/
--- (flight.js is the reference for every shape).
+-- At full-page sizes the widget follows the flight through three phases, each its own
+-- screen under a strip that names all three: Start (the plane's picture, the cylinder
+-- temps, the power and ignition buttons with the plane voltage and RPM in them), Flight
+-- (time or fuel left in green, yellow, red) and Report (the 4.0 report, unchanged, under
+-- the strip). The phases replace the 4.0 live screen and its switch (W-03, W-23).
+-- Mockups: team/design/wingman-switch-values/ (vals.js start3 is the reference for Start;
+-- team/design/wingman-flight-screen/flight.js for Flight).
 --
--- What moves a phase on (W-25.2 to .5):
---   Start -> Warm-up    the engine runs (the tracker's rule: RPM over 1,000 for 2 s), with
---                       the ignition live when an ignition switch is set
---   Warm-up -> Flight   the counter's trigger turns on (the tracker's takeoff)
+-- 4.2.0: no Warm-up phase. Start shows the temps and the running time, so the engine
+-- starting no longer moves the screen; the Low idle setting is gone with it (its stored
+-- slot is still read and written in place: storage is positional).
+--
+-- What moves a phase on:
+--   Start -> Flight     the picked timer starts (an edge), or the counter's trigger turns
+--                       on (the tracker's takeoff)
 --   Flight -> Report    the flight report is written (ignition kill, or telemetry lost)
---   Report -> Start     the ignition goes live again; with no ignition switch, the next
---                       engine start goes straight to Warm-up
--- plus the ways back that the scope leaves open: an aborted takeoff (the trigger off
--- before the counter's delay) goes back to Warm-up or Start, and an engine stopped on the
--- ground in Warm-up goes back to Start. A model switch starts at Start.
+--   Report -> Start     the ignition goes live again, or (no ignition switch, or it stayed
+--                       live) the engine starts again after it was seen stopped
+--   Report -> Flight    the timer starts, or a takeoff
+-- An aborted takeoff (the trigger off before the counter's delay) goes back to Start. A
+-- Flight entered by the timer with no counted flight (a bench run) ends on the ignition
+-- off, a reset timer or telemetry lost 10 s. A model switch starts at Start.
 --
 -- Rule 4e/4f: everything is read and laid out in wakeup (tick); paint only draws. The big
 -- digits are capsule segments (a rectangle and two filled circles each, design's Rounded
@@ -31,9 +37,10 @@ return function(M)
 local core, draw, wm, F = M.core, M.draw, M.wm, M.wmf
 local ph = {}
 
-local PHASES = { "start", "warm", "flight", "report" }
-local NAMES = { start = "Start", warm = "Warm-up", flight = "Flight", report = "Report" }   -- copy, phase strip
-local INDEX = { start = 1, warm = 2, flight = 3, report = 4 }
+local PHASES = { "start", "flight", "report" }
+local NAMES = { start = "Start", flight = "Flight", report = "Report" }   -- copy, phase strip
+local INDEX = { start = 1, flight = 2, report = 3 }
+local NPH = #PHASES
 local PEEK_SEC = 10            -- a tap on the strip shows that phase this long (W-25.6)
 local PREP_SEC = 0.2           -- the readings behind the phase screens, five times a second
 local MODE_MAX = 12            -- tuning-mode text, characters (copy)
@@ -66,11 +73,6 @@ local function power()
   return switchOn(wm.cfg().power)
 end
 
--- 4.1.1 (W-25, Gihad 2026-12-23): the low idle switch (true on, false off, nil not set)
-local function lowIdle()
-  return switchOn(wm.cfg().lowIdle)
-end
-
 -- The picked Ethos timer: running (true/false) and reset (stopped at its start), or nil
 -- with no timer picked. running() where the radio has it (probe P7, 26.2.1); otherwise the
 -- value moving between reads at least a second apart (1.6.6 not probed yet).
@@ -96,9 +98,9 @@ local function timerState()
 end
 
 -- A flow sensor (ml/min) is added up here, on every tick and in every phase, from the
--- real time since the last reading, while the engine runs (build review: Warm-up burns
--- fuel too, and a screen not shown must not pause the sum). It starts again at zero when
--- the engine starts from Start, and on a model change.
+-- real time since the last reading, while the engine runs (build review: the ground run
+-- burns fuel too, and a screen not shown must not pause the sum). It starts again at zero
+-- when the engine starts on the ground (newRun), and on a model change.
 local function fuelTick(now)
   local c = wm.cfg()
   local src = c.show == 2 and wm.asSrc(c.fuel) or nil
@@ -118,16 +120,25 @@ end
 
 -- ---------------------------------------------------------------- the phase machine
 
+-- A new run from the ground: the fuel used starts at zero (copy: "Fuel left counts down
+-- from a full tank each time you start the engine on the ground").
+local function newRun()
+  P.fuelUsed, P.fuelHist = 0, nil
+  P.runFresh = true
+end
+
 local function setPhase(to, why)
   if P.phase == to then return end
   pcall(core.diag, "phase", P.phase .. ">" .. to .. " " .. (why or ""))   -- QA reads these (field-test log)
-  -- a new run (from the ground into Warm-up or straight into Flight): the fuel used starts
-  -- at zero (build: with low idle set and never flipped, Start goes straight to Flight)
-  -- From the Report only once the engine was seen stopped in it (build: a Report after a
-  -- telemetry loss in the air, the engine still running, is the same tank)
-  if (P.phase == "start" or (P.phase == "report" and P.engOffInReport)) and (to == "warm" or to == "flight") then
-    P.fuelUsed, P.fuelHist = 0, nil
+  -- into Flight from the ground: a fresh tank unless this Start already started one with
+  -- the engine (the ground run's burn counts). From the Report only once the engine was
+  -- seen stopped in it (build: a Report after a telemetry loss in the air, the engine
+  -- still running, is the same tank)
+  if to == "flight" and ((P.phase == "start" and not P.runFresh) or (P.phase == "report" and P.engOffInReport)) then
+    newRun()
   end
+  if to == "start" then P.runFresh = nil
+  else P.pwDigits, P.igDigits, P.sl = nil, nil, nil end   -- Start's shapes, made again when it shows (memory)
   P.engOffInReport = nil
   P.phase, P.since, P.lastWhy = to, os.time(), why
   P.ver = (P.ver or 0) + 1
@@ -149,7 +160,7 @@ function ph.tick(now)
   if k ~= P.key then
     if P.key ~= nil then setPhase("start", "model") end
     P.key, P.pic, P.picTried, P.name = k, nil, nil, nil
-    P.fuelUsed, P.fuelAt, P.fuelHist = nil, nil, nil
+    P.fuelUsed, P.fuelAt, P.fuelHist, P.runFresh = nil, nil, nil, nil
   end
   local tnow = os.clock()
   if not P.fuelTickAt or tnow < P.fuelTickAt or tnow - P.fuelTickAt >= 0.2 then
@@ -162,39 +173,24 @@ function ph.tick(now)
   local ignEdge = ign == true and P.ignPrev == false
   local engEdge = eng and P.engPrev == false
   P.ignPrev, P.engPrev = ign, eng
-  if eng and (not P.engSince or engEdge) then P.engSince = now end
-  if not eng then P.engSince = nil end
-  -- 4.1.1 (W-25): the low idle switch turning on, and the picked timer starting. Only an
-  -- edge counts: a switch already on or a timer already running at power-up (the first
-  -- read) does nothing.
-  local li = lowIdle()
-  local liEdge = li == true and P.liPrev == false
-  P.liPrev = li
+  if eng and (not P.engSince or engEdge) then P.engSince, P.engClock = now, tnow end
+  if not eng then P.engSince, P.engClock = nil, nil end
+  -- the picked timer starting (W-25). Only an edge counts: a timer already running at
+  -- power-up (the first read) does nothing.
   local trun, treset = timerState()
   local tEdge = trun == true and P.tmPrev == false
   P.tmPrev = trun
-  local useLi = li ~= nil
   local useTimer = trun ~= nil
   -- telemetry that was present and is gone 10 s (ends a Flight no flight was counted in)
   local tel, telLostAt = F.telemetry()
   if tel == true then P.telSeen = true end
   local telGone = P.telSeen and tel == false and telLostAt and os.clock() - telLostAt >= 10
-  local function toWarm(why) setPhase("warm", why) end   -- setPhase starts the fuel at zero
   local p = P.phase
   if p == "report" and not eng then P.engOffInReport = true end
   if p == "start" then
+    if engEdge then newRun() end                    -- the engine starts on the ground
     if useTimer and tEdge then setPhase("flight", "timer")      -- first: the timer owns this Flight
-    elseif fst == "flight" then setPhase("flight", "takeoff")
-    elseif useLi then
-      if liEdge and ign ~= false then toWarm("low idle") end
-    elseif eng and ign ~= false then toWarm("engine") end
-  elseif p == "warm" then
-    if useTimer and tEdge then setPhase("flight", "timer")
-    elseif fst == "flight" then setPhase("flight", "takeoff")
-    elseif useLi then
-      if ign == false then setPhase("start", "ignition off") end
-    elseif ign == false and fst ~= "flight" then setPhase("start", "ignition off")
-    elseif not eng and fst ~= "flight" then setPhase("start", "engine stopped") end
+    elseif fst == "flight" then setPhase("flight", "takeoff") end
   elseif p == "flight" then
     if P.byTimer then
       -- entered by the timer and no flight counted yet (a bench run, PM W-25): no report;
@@ -213,16 +209,20 @@ function ph.tick(now)
       -- or the flight was never counted: no report, back to the ground
       if wm.afterFlight() then setPhase("report", "report")
       elseif trun then P.byTimer = true            -- the timer still runs: Flight stays, as a bench run
-      elseif eng then setPhase("warm", "aborted")
-      else setPhase("start", "aborted") end
+      else
+        local keep = P.runFresh
+        setPhase("start", "aborted")
+        P.runFresh = keep                          -- the same tank: the engine may still run
+      end
     end
   elseif p == "report" then
     if useTimer and tEdge then setPhase("flight", "timer")
     elseif fst == "flight" then setPhase("flight", "takeoff")
     elseif ignEdge then setPhase("start", "ignition")
-    elseif useLi then
-      if liEdge and ign ~= false then toWarm("low idle") end
-    elseif engEdge and ign ~= false then toWarm("engine") end
+    elseif engEdge and ign ~= false then             -- the engine restarted on the ground
+      setPhase("start", "engine")
+      newRun()
+    end
   end
   if P.phase ~= "flight" then P.byTimer = nil
   elseif P.phase ~= p and P.byTimer == nil then P.byTimer = (P.lastWhy == "timer") end
@@ -260,6 +260,8 @@ local function palette()
     c.info, c.infoInk = C(31, 79, 138), C(255, 255, 255)
   end
   c.warnInk = lcd.RGB(27, 31, 38)
+  -- dashes for a reading not there yet, on the green button: an opaque dim green (design)
+  c.accDim = dark and lcd.RGB(37, 161, 87) or lcd.RGB(95, 174, 128)
   c.badInk = lcd.RGB(255, 255, 255)
   c.badBlock = lcd.RGB(198, 40, 40)   -- the big red block in both themes (design: white on it reads at night)
   PAL[base] = c
@@ -289,7 +291,9 @@ local function digitsWidth(h, str)
   local x = 0
   for i = 1, #str do
     local ch = string.sub(str, i, i)
-    if ch == ":" or ch == "," then x = x + 2 * r + gap else x = x + w + gap end
+    if ch == ":" or ch == "," then x = x + 2 * r + gap
+    elseif ch == "." then x = x + 2 * math.max(3, math.floor(h * 0.07)) + math.floor(gap * 0.8)
+    else x = x + w + gap end
   end
   return x - gap
 end
@@ -327,6 +331,11 @@ local function digits(x, y, h, str)
         circ(x + r, y + h + math.floor(r / 2), r)
       else circ(x + r, y + math.floor(h * 0.3), r) circ(x + r, y + math.floor(h * 0.7), r) end
       x = x + 2 * r + gap
+    elseif ch == "." then
+      -- a decimal point (4.2.0, the plane voltage): a round dot on the baseline (design)
+      local r = math.max(3, math.floor(h * 0.07))
+      circ(x + r, y + h - r, r)
+      x = x + 2 * r + math.floor(gap * 0.8)
     else
       local on = SG[ch] or ""
       if ch == "1" then
@@ -464,7 +473,7 @@ local function fuelReading(c, now)
   local v = srcValue(src)
   if v == nil then return nil end
   if P.fuelIsFlow then
-    -- a flow sensor: the millilitres are added up in ph.tick (every phase, Warm-up included)
+    -- a flow sensor: the millilitres are added up in ph.tick (every phase, the ground run included)
     return P.fuelUsed or 0, v
   end
   -- a "used" sensor: the flow over the last minute or so
@@ -512,6 +521,87 @@ local function tempColour(v, lim, celsius, p)
   return p.text
 end
 
+-- ---------------------------------------------------------------- Start layout (4.2.0)
+
+-- Where Start's parts go (design vals.js start3): full page, the picture over the two
+-- temps on the left (40%) and the buttons on the right; standard size, the picture (236),
+-- the temps column (150) and narrower buttons. With no picture the temps take its room.
+-- Worked out in wakeup, once per size, picture and cylinder count.
+local function startLayout(w, h, hasPic, cyl)
+  local L = P.sl
+  if L and L.w == w and L.h == h and L.hasPic == hasPic and L.cyl == cyl then return L end
+  local tall = h >= 400
+  local gap = tall and 12 or 8
+  local top = tall and 84 or 62                      -- strip, then the name row
+  local avail = h - top - 8
+  L = { w = w, h = h, hasPic = hasPic, cyl = cyl, tall = tall, nameY = tall and 44 or 34, temps = {} }
+  -- the temps: full page, across under the picture (118 tall) or the whole column with
+  -- none; standard size, a 150 wide column, stacked
+  local lw = tall and math.floor((w - 24 - gap) * 0.40) or 150
+  local tx, ty, th = 12, top, avail
+  if hasPic then
+    if tall then L.pic = { x = 12, y = top, w = lw, h = avail - 118 - gap } ty, th = top + avail - 118, 118
+    else L.pic = { x = 12, y = top, w = 236, h = avail } tx = 256 end
+  end
+  local n = cyl == 2 and 2 or 1
+  for i = 1, n do
+    local t = { label = n == 1 and "Cylinder" or ("Cyl " .. i), x = tx, y = ty, w = lw, h = th }
+    if n == 2 and tall then t.w = math.floor((lw - gap) / 2) t.x = tx + (i - 1) * (t.w + gap) end
+    if n == 2 and not tall then t.h = math.floor((th - gap) / 2) t.y = ty + (i - 1) * (t.h + gap) end
+    t.f = (tall or t.h >= 90) and "xxl" or "l"
+    L.temps[i] = t
+  end
+  local bx = tx + lw + gap
+  local sh = math.floor((avail - (tall and 40 or 26) - gap) / 2)
+  L.pw = { x = bx, y = top, w = w - bx - 12, h = sh }
+  L.ig = { x = bx, y = top + sh + gap, w = w - bx - 12, h = sh }
+  L.msgX, L.msgY, L.msgW = bx + 4, top + 2 * sh + gap + (tall and 8 or 2), w - bx - 20
+  P.sl = L
+  return L
+end
+
+-- The value in a switch button (Gihad 2026-12-24: "The voltage should be in the ON button
+-- when the airplane is on. The RPM should be in the ignition button when ignition is
+-- active"; "Larger font... Bold as well"): bold Rounded digits on the right, about twice
+-- the height of ON, V in bold; the plane battery low in a yellow pill ("Low"), very low
+-- in a red one ("Very low"). Rebuilt only when the text, level or button changes.
+local function buttonValue(slot, b, tall, num, unit, level)
+  local g = P[slot]
+  -- compared field by field: no key string made five times a second (memory peak, 4f)
+  if g and g.num == num and g.unit == unit and g.level == level and g.b == b then return g end
+  local dh = tall and math.min(96, b.h - 52) or math.min(58, b.h - 34)
+  local uf = tall and "lb" or "b"
+  local uw = unit and math.floor(draw.measure(uf, unit)) + 6 or 0
+  local onW = math.floor(draw.measure(tall and "xxl" or "l", "LIVE"))
+  local word = level == "vlow" and "Very low" or level == "low" and "Low" or nil
+  local lf = tall and "b" or "sb"
+  local lw = word and math.floor(draw.measure(lf, word)) or 0
+  -- the room right of ON / LIVE: the digits shrink rather than run into the word
+  local room = b.w - 18 - onW - 16 - uw - (word and (lw + 44 + 10 - 18) or 18)
+  local nw = digitsWidth(dh, num)
+  if nw > room and room > 0 then
+    dh = math.floor(dh * room / nw)
+    nw = digitsWidth(dh, num)
+  end
+  local dy = b.y + b.h - dh - (tall and 16 or 10)
+  local x
+  g = { num = num, unit = unit, level = level, b = b, uf = uf }
+  if word then
+    local pw = lw + nw + uw + 44
+    local px = b.x + b.w - 10 - pw
+    g.pill = { x = px, y = dy - 8, w = pw, h = dh + 16 }
+    g.word, g.wf = word, lf
+    g.wx, g.wy = px + 14, dy + dh - math.floor(select(2, draw.measure(lf, word)))
+    x = px + 26 + lw
+  else
+    x = b.x + b.w - 18 - uw - nw
+  end
+  g.d = digits(x, dy, dh, num)
+  if unit then g.ux, g.uy = x + nw + 6, dy + dh - math.floor(select(2, draw.measure(uf, unit))) + 2 end
+  P[slot] = g
+  return g
+end
+
 -- Everything the phase screens show, read five times a second while one is shown.
 function ph.prepare(widget, now)
   local shown = ph.shown(widget)
@@ -532,20 +622,60 @@ function ph.prepare(widget, now)
   d.cyl = wm.cylinders()
   d.celsius = wm.tempIsCelsius()
   d.lim = wm.tempLimit()
-  d.rxLow = d.rxv ~= nil and d.rxv < 7.6        -- the live screen's first warning band (W-26)
+  -- the plane battery: the 3.1.0 live screen's levels (Gihad 2026-12-24): under 7.6 V low
+  -- (yellow), under 7.4 V very low (red)
+  d.rxLevel = d.rxv ~= nil and (d.rxv < 7.4 and "vlow" or d.rxv < 7.6 and "low") or nil
+  d.rxLow = d.rxLevel ~= nil
   local w, h = widget.winW or 800, widget.winH or 480
   local tall = h >= 400
   ph.stripLayout(w, tall)
   local top = (tall and 34 or 26) + (tall and 10 or 8)
   if shown == "start" then
     modelLook()
-  elseif shown == "warm" then
-    local x, cw = 12, math.floor((w - 24 - 12) * 0.55)
-    local dh = tall and 140 or 84
-    local str = d.rpm and rpmText(d.rpm) or "--"
-    bigNumber("warmDigits", x + 18, top + (tall and 46 or 30), dh, cw - 36, str)
-    local run = P.engSince and math.max(0, math.floor(now - P.engSince)) or 0
-    d.foot = string.format("Running %d min %d s, plane %s", math.floor(run / 60), run % 60, volts(d.rxv))
+    local L = startLayout(w, h, P.pic ~= nil, d.cyl == 2 and 2 or 1)
+    -- the texts are made only when what they show changes (each new string is garbage
+    -- five times a second otherwise: the flight's memory peak, 4f)
+    local v10 = d.rxv and math.floor(d.rxv * 10 + 0.5)
+    if v10 ~= P.v10 or P.v10s == nil then P.v10, P.v10s = v10, v10 and string.format("%.1f", v10 / 10) or "--" end
+    local r = d.rpm and math.floor(d.rpm + 0.5)
+    if r ~= P.rpmN or P.rpmS == nil then P.rpmN, P.rpmS = r, rpmText(r) or "--" end
+    d.pwVal = d.pw == true and buttonValue("pwDigits", L.pw, tall, P.v10s, d.rxv and "V" or nil, d.rxLevel) or nil
+    d.igVal = d.ig == true and buttonValue("igDigits", L.ig, tall, P.rpmS, nil, nil) or nil
+    d.pwDim, d.igDim = d.rxv == nil, d.rpm == nil
+    -- the radio battery on the name row (the plane's is in the power button now)
+    local t10 = d.txv and math.floor(d.txv * 10 + 0.5)
+    if t10 ~= P.t10 or d.txt == nil or P.nameFor ~= P.name or P.nameW ~= w then
+      P.t10, P.nameFor, P.nameW = t10, P.name, w
+      d.txt = "Radio battery " .. volts(d.txv)                                 -- copy
+      d.nameS = draw.fit(P.name or "", w - 28 - draw.measure(tall and "s" or "xs", d.txt) - 16, tall and "l" or "std")
+    end
+    -- the status line: a switch not set never blocks "Ready to start" (W-26.5), but with
+    -- neither set nothing says the plane is ready (design: unsafe); the line points to
+    -- the settings instead. The engine running gives its running time (copy F03).
+    local none = d.pw == nil and d.ig == nil
+    local ready = not none and d.pw ~= false and d.ig ~= false
+    local msg, run
+    if none then msg = "Set switches in widget settings"
+    elseif P.engClock and F.engineRunning() then
+      run = math.max(0, math.floor(now - P.engClock))            -- both os.clock
+    elseif ready then msg = "Ready to start"
+    else msg = d.pw == false and "Power off" or "Ignition off" end
+    local mk = msg or run
+    if mk ~= P.msgK or P.msgW ~= L.msgW then
+      P.msgK, P.msgW = mk, L.msgW
+      d.msgOn = ready or run ~= nil
+      if run then
+        -- a new text every second: never measured itself (draw's width cache would fill
+        -- with them, the flight's memory peak, 4f); its longest form is, once
+        d.msgF = tall and "l" or "s"
+        if draw.measure(d.msgF, "Engine running, 59 min 59 s") <= L.msgW then
+          d.msg = string.format("Engine running, %d min %d s", run // 60, run % 60)   -- copy F03
+        else d.msg = "Engine running" end
+      else
+        d.msgF = tall and "l" or (#msg > 20 and "s" or "std")
+        d.msg = draw.fit(msg, L.msgW, d.msgF)
+      end
+    end
   elseif shown == "flight" then
     local fl = F.current()
     local big, unit, label, state, sub, subGrey = nil, nil, nil, "none", nil, false
@@ -596,8 +726,8 @@ function ph.prepare(widget, now)
   same(1, shown) same(2, d.pw) same(3, d.ig) same(4, d.rxv and math.floor(d.rxv * 10 + 0.5))
   same(5, d.txv and math.floor(d.txv * 10 + 0.5)) same(6, d.rpm and math.floor(d.rpm / 100))
   same(7, d.t1 and math.floor(d.t1 + 0.5)) same(8, d.t2 and math.floor(d.t2 + 0.5)) same(9, d.big)
-  same(10, d.label) same(11, d.sub) same(12, d.mode) same(13, d.foot) same(14, P.pic ~= nil) same(15, P.name)
-  same(16, widget.winW) same(17, d.state)
+  same(10, d.label) same(11, d.sub) same(12, d.mode) same(13, d.msg) same(14, P.pic ~= nil) same(15, P.name)
+  same(16, widget.winW) same(17, d.state) same(18, d.rxLevel) same(19, d.cyl) same(20, widget.winH)
   if changed then P.dver = (P.dver or 0) + 1 end
 end
 
@@ -616,10 +746,10 @@ local function stripLayout(w, tall)
   if L then return L end
   local h = tall and 34 or 26
   local f = tall and "s" or "xs"
-  local x, cw = 10, math.floor((w - 20) / 4)
+  local x, cw = 10, math.floor((w - 20) / NPH)
   local th = tall and 18 or 15
   L = { h = h, f = f, x = x, cw = cw, ty = 6 + math.floor((h - 4 - th) / 2), bx = {}, tx = {} }
-  for i = 1, 4 do
+  for i = 1, NPH do
     local bx = x + (i - 1) * cw + 2
     L.bx[i] = bx
     L.tx[i] = math.floor(x + (i - 1) * cw + cw / 2 - draw.measure(f, NAMES[PHASES[i]]) / 2)
@@ -632,27 +762,19 @@ ph.stripLayout = stripLayout
 local function strip(widget, w, tall, p, shown, lite)
   local L = stripLayout(w, tall)
   local cur = INDEX[shown]
-  for i = 1, 4 do
+  for i = 1, NPH do
     draw.round(L.bx[i], 6, L.cw - 4, L.h - 4, 6, i == cur and p.text or p.tile)
   end
   widget.stripH, widget.stripX, widget.stripW = L.h + 8, L.x, L.cw
   if lite then return L.h + 8 end              -- a slide frame draws shapes only (wm_widget)
   draw.font(L.f)
-  for i = 1, 4 do
+  for i = 1, NPH do
     draw.text(L.tx[i], L.ty, NAMES[PHASES[i]], i == cur and p.bg or p.sub)
   end
   widget.stripH, widget.stripX, widget.stripW = L.h + 8, L.x, L.cw
   return L.h + 8
 end
 ph.strip = strip
-
-local function chipW(label) return draw.measure("xs", label) + 30 end
-local function chip(x, y, label, on, p)
-  local w = chipW(label)
-  draw.round(x, y, w, 22, 11, on and p.acc or p.tile)
-  draw.text(x + 10, y + 3, label, on and p.accInk or p.sub, "xs")
-  return w
-end
 
 -- Plane power / Ignition tile (W-26.2): green with ON or LIVE when on, OFF when off,
 -- "Not set" when no switch is set.
@@ -665,11 +787,15 @@ local function switchTile(x, y, w, h, label, on, onWord, tall, p)
   draw.text(x + 18, y + h - (on == nil and (tall and 44 or 32) or (tall and 56 or 40)), word, live and p.accInk or p.sub, f)
 end
 
-local function small(x, y, w, h, label, value, col, tall, p, warn)
-  if warn then
-    draw.round(x, y, w, h, 8, p.warn)
-    draw.text(x + 12, y + 8, label .. " low", p.warnInk, "xs")      -- copy: colour never stands alone
-    draw.text(x + 12, y + (tall and 28 or 24), value, p.warnInk, tall and "l" or "std")
+-- A small reading tile. level "low": yellow, "<label> low"; "vlow": red, "<label> very low"
+-- (copy F03: colour never stands alone).
+local function small(x, y, w, h, label, value, col, tall, p, level)
+  if level then
+    local red = level == "vlow"
+    local ink = red and p.badInk or p.warnInk
+    draw.round(x, y, w, h, 8, red and p.badBlock or p.warn)
+    draw.text(x + 12, y + 8, label .. (red and " very low" or " low"), ink, "xs")
+    draw.text(x + 12, y + (tall and 28 or 24), value, ink, tall and "l" or "std")
     return
   end
   box(x, y, w, h, 8, p)
@@ -677,84 +803,62 @@ local function small(x, y, w, h, label, value, col, tall, p, warn)
   draw.text(x + 12, y + (tall and 28 or 24), value, col or p.text, tall and "l" or "std")
 end
 
-local function paintStart(widget, w, h, p, top, d)
-  local tall = h >= 400
-  local gap = 12
-  local nameH = tall and 40 or 28
-  -- standard size: the batteries go on the name's row (right), so the status line under
-  -- the switches has the whole width (QA: "Set switches in widget settings" and the
-  -- battery text shared one row and could overlap)
-  draw.text(14, top, draw.fit(P.name or "", tall and w - 28 or math.floor(w * 0.5), tall and "l" or "std"), p.text, tall and "l" or "std")
-  if not tall then
-    local txt = (d.rxLow and "Plane low " or "Plane ") .. volts(d.rxv) .. ", radio " .. volts(d.txv)   -- copy
-    draw.textRight(w - 14, top + 4, txt, d.rxLow and p.warn or p.sub, "s")
-  end
-  top = top + nameH
-  local bh = tall and 64 or 0
-  local avail = h - top - 8 - (tall and bh + gap or 0)
-  local rx = 12
-  local pic = P.pic
-  if pic then
-    local pw = math.floor((w - 24 - gap) * (tall and 0.46 or 0.40))
-    -- the picture fills its box keeping its shape, centred
-    local bw, bh2 = pw, avail
-    if pic.w > 0 and pic.h > 0 then
-      local s = math.min(pw / pic.w, avail / pic.h)
-      bw, bh2 = math.floor(pic.w * s), math.floor(pic.h * s)
-    end
-    local ok = pcall(lcd.drawBitmap, 12 + math.floor((pw - bw) / 2), top + math.floor((avail - bh2) / 2), pic.bmp, bw, bh2)
-    if not ok then P.pic = nil end
-    rx = 12 + pw + gap
-  end
-  local rw = w - rx - 12
-  local msgH = tall and 40 or 26
-  local sh = math.floor((avail - msgH - gap) / 2)
-  switchTile(rx, top, rw, sh, "Plane power", d.pw, "ON", tall, p)
-  switchTile(rx, top + sh + gap, rw, sh, "Ignition", d.ig, "LIVE", tall, p)
-  -- a switch not set never blocks "Ready to start" (W-26.5), but with neither set nothing
-  -- says the plane is ready (design: unsafe); the line points to the settings instead
-  local none = d.pw == nil and d.ig == nil
-  local ready = not none and d.pw ~= false and d.ig ~= false
-  local msg = none and "Set switches in widget settings" or ready and "Ready to start" or (d.pw == false and "Power off" or "Ignition off")
-  draw.text(rx + 4, top + 2 * sh + gap + (tall and 8 or 4), msg, ready and p.acc or p.sub, tall and "l" or "std")
-  if tall then
-    local by, tw = h - bh - 8, math.floor((w - 24 - gap) / 2)
-    small(12, by, tw, bh, "Plane battery", volts(d.rxv), nil, tall, p, d.rxLow)
-    small(12 + tw + gap, by, tw, bh, "Radio battery", volts(d.txv), nil, tall, p, false)
-  end
+-- A cylinder temp on Start (4.2.0): the value, and a bar up to the alarm limit (red tick),
+-- grey while cold, red over the limit (the Warm-up tiles' rule, W-27).
+local function tempTile(t, v, tall, p, d)
+  box(t.x, t.y, t.w, t.h, 10, p)
+  draw.text(t.x + 12, t.y + 8, t.label, p.sub, tall and "s" or "xs")
+  draw.text(t.x + 12, t.y + (tall and 30 or 22), v and (math.floor(v + 0.5) .. "°") or "--", tempColour(v, d.lim, d.celsius, p), t.f)
+  local lo = d.celsius and 38 or 100
+  local bx, bw, bh = t.x + 12, t.w - 24, tall and 8 or 6
+  local by = t.y + t.h - (tall and 18 or 12)
+  local frac = v and math.max(0, math.min(1, (v - lo) / math.max(1, d.lim - lo))) or 0
+  draw.rect(bx, by, bw, bh, p.bar)
+  if frac > 0 then draw.rect(bx, by, math.floor(bw * frac), bh, (v < (d.celsius and 66 or 150)) and p.sub or p.acc) end
+  draw.rect(bx + bw - 2, by - 4, 2, bh + 8, p.bad)
 end
 
-local function paintWarm(widget, w, h, p, top, d)
-  local tall = h >= 400
-  local gap, x = 12, 12
-  local cw = math.floor((w - 24 - gap) * 0.55)
-  local mh = h - top - 8 - (tall and 40 or 30)
-  box(x, top, cw, mh, 10, p)
-  draw.text(x + 18, top + 10, "Engine RPM", p.sub, tall and "s" or "xs")
-  paintDigits(P.warmDigits, d.rpm and p.text or p.sub)
-  local rx, rw = x + cw + gap, w - (x + cw + gap) - 12
-  local n = d.cyl == 2 and 2 or 1
-  local th = n == 2 and math.floor((mh - gap) / 2) or mh
-  local deg = d.celsius and "°C" or "°"
-  local lo = d.celsius and 38 or 100
-  for i = 1, n do
-    local v = i == 1 and d.t1 or d.t2
-    local y = top + (i - 1) * (th + gap)
-    box(rx, y, rw, th, 10, p)
-    draw.text(rx + 16, y + 10, n == 1 and "Cylinder" or ("Cylinder " .. i), p.sub, tall and "s" or "xs")
-    draw.text(rx + 16, y + (tall and 36 or 24), v and (math.floor(v + 0.5) .. deg) or "--", tempColour(v, d.lim, d.celsius, p), "xxl")
-    local bx, bw, bhh = rx + 16, rw - 32, tall and 8 or 6
-    local by = y + th - (tall and 22 or 14)
-    local frac = v and math.max(0, math.min(1, (v - lo) / math.max(1, d.lim - lo))) or 0
-    draw.rect(bx, by, bw, bhh, p.bar)
-    if frac > 0 then draw.rect(bx, by, math.floor(bw * frac), bhh, (v and v < (d.celsius and 66 or 150)) and p.sub or p.acc) end
-    draw.rect(bx + bw - 2, by - 4, 2, bhh + 8, p.bad)            -- the alarm limit (red tick)
+local function paintValue(g, dim, p)
+  if not g then return end
+  local col = dim and p.accDim or p.accInk
+  if g.pill then
+    local red = g.word == "Very low"
+    local pl = g.pill
+    draw.round(pl.x, pl.y, pl.w, pl.h, 14, red and p.badBlock or p.warn)
+    col = red and p.badInk or p.warnInk
+    draw.text(g.wx, g.wy, g.word, col, g.wf)
   end
-  local ly = h - (tall and 34 or 26)
-  local cx = 12
-  cx = cx + chip(cx, ly, d.pw == false and "Power off" or "Power on", d.pw == true, p) + 8
-  chip(cx, ly, d.ig == false and "Ignition off" or "Ignition live", d.ig == true, p)
-  if d.foot then draw.textRight(w - 14, ly + 2, d.foot, p.sub, tall and "s" or "xs") end
+  paintDigits(g.d, col)
+  if g.unit then draw.text(g.ux, g.uy, g.unit, col, g.uf) end
+end
+
+-- Start (4.2.0, design vals.js start3): name and radio battery, the picture, the temps,
+-- the power and ignition buttons with their values, the status line.
+local function paintStart(widget, w, h, p, top, d)
+  local L = P.sl
+  if not L then return end
+  local tall = L.tall
+  draw.text(14, L.nameY, d.nameS or "", p.text, tall and "l" or "std")
+  draw.textRight(w - 14, L.nameY + (tall and 8 or 4), d.txt or "", p.sub, tall and "s" or "xs")
+  local pic, pb = P.pic, L.pic
+  if pic and pb then
+    -- the picture fills its box keeping its shape, centred
+    local bw, bh2 = pb.w, pb.h
+    if pic.w > 0 and pic.h > 0 then
+      local s = math.min(pb.w / pic.w, pb.h / pic.h)
+      bw, bh2 = math.floor(pic.w * s), math.floor(pic.h * s)
+    end
+    local ok = pcall(lcd.drawBitmap, pb.x + math.floor((pb.w - bw) / 2), pb.y + math.floor((pb.h - bh2) / 2), pic.bmp, bw, bh2)
+    if not ok then P.pic = nil end
+  end
+  for i, t in ipairs(L.temps) do tempTile(t, i == 1 and d.t1 or d.t2, tall, p, d) end
+  local b = L.pw
+  switchTile(b.x, b.y, b.w, b.h, "Plane power", d.pw, "ON", tall, p)
+  if d.pw == true then paintValue(d.pwVal, d.pwDim, p) end
+  b = L.ig
+  switchTile(b.x, b.y, b.w, b.h, "Ignition", d.ig, "LIVE", tall, p)
+  if d.ig == true then paintValue(d.igVal, d.igDim, p) end
+  draw.text(L.msgX, L.msgY, d.msg or "", d.msgOn and p.acc or p.sub, d.msgF or "std")
 end
 
 local function paintFlight(widget, w, h, p, top, d)
@@ -786,7 +890,7 @@ local function paintFlight(widget, w, h, p, top, d)
   local items = { { "Cyl 1", tv(d.t1), tempColour(d.t1, d.lim, d.celsius, p) } }
   if d.cyl == 2 then items[#items + 1] = { "Cyl 2", tv(d.t2), tempColour(d.t2, d.lim, d.celsius, p) } end
   items[#items + 1] = { "RPM", rpmText(d.rpm) or "--", nil }
-  items[#items + 1] = { "Plane", volts(d.rxv), nil, d.rxLow }
+  items[#items + 1] = { "Plane", volts(d.rxv), nil, d.rxLevel }
   if tall then
     local n = #items
     local ty, tw4 = h - 86 - 8 + 6, math.floor((w - 24 - (n - 1) * 10) / n)
@@ -798,15 +902,18 @@ local function paintFlight(widget, w, h, p, top, d)
     local sh = math.floor((mh - (n - 1) * 8) / n)
     for i, it in ipairs(items) do
       local y = top + (i - 1) * (sh + 8)
-      box(rx, y, rw, sh, 8, p, it[4] and p.warn or nil)
-      local lab = it[4] and "Plane low" or it[1]
-      draw.text(rx + 10, y + math.floor((sh - 18) / 2), lab, it[4] and p.warnInk or p.sub, "s")
-      draw.textRight(rx + rw - 10, y + math.floor((sh - 25) / 2), it[2], it[4] and p.warnInk or it[3] or p.text, "std")
+      local red = it[4] == "vlow"
+      box(rx, y, rw, sh, 8, p, red and p.badBlock or it[4] and p.warn or nil)
+      local ink = red and p.badInk or p.warnInk
+      -- copy F03: "Plane very low" on the red tile where it fits (it does at 784 wide)
+      local lab = red and "Plane very low" or it[4] and "Plane low" or it[1]
+      draw.text(rx + 10, y + math.floor((sh - 18) / 2), lab, it[4] and ink or p.sub, "s")
+      draw.textRight(rx + rw - 10, y + math.floor((sh - 25) / 2), it[2], it[4] and ink or it[3] or p.text, "std")
     end
   end
 end
 
--- Paints a phase screen (Start, Warm-up, Flight). The Report is wm_screens' own,
+-- Paints a phase screen (Start, Flight). The Report is wm_screens' own,
 -- drawn under the strip (ph.paintStrip).
 function ph.paint(widget, w, h, shown)
   local p = palette()
@@ -819,7 +926,6 @@ function ph.paint(widget, w, h, shown)
     return
   end
   if shown == "start" then paintStart(widget, w, h, p, top, d)
-  elseif shown == "warm" then paintWarm(widget, w, h, p, top, d)
   else paintFlight(widget, w, h, p, top, d) end
 end
 
@@ -828,7 +934,7 @@ function ph.stripTap(widget, x, y)
   local sh, sx, sw = widget.stripH, widget.stripX, widget.stripW
   if not (sh and sx and sw and x and y) or y >= sh then return false end
   local i = math.floor((x - sx) / sw) + 1
-  if i < 1 or i > 4 then return true end
+  if i < 1 or i > NPH then return true end
   local target = PHASES[i]
   if target == P.phase then widget.peek = nil
   else widget.peek = { phase = target, at = os.clock() } end

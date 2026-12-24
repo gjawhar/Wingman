@@ -49,9 +49,7 @@ function set.section(widget)
   form.addSwitchField(ln, nil, function() return c.power end, function(val) c.power = wm.asSrc(val) end)
   ln = line("Ignition switch (ends the flight)")
   form.addSwitchField(ln, nil, function() return c.kill end, function(val) c.kill = wm.asSrc(val) end)
-  -- 4.1.1 (W-25, Gihad 2026-12-23): turning low idle on moves Start to Warm-up
-  ln = line("Low idle switch")
-  form.addSwitchField(ln, nil, function() return c.lowIdle end, function(val) c.lowIdle = wm.asSrc(val) end)
+  -- 4.2.0 (Gihad 2026-12-24): no "Low idle switch" row; with no Warm-up it did nothing
   local okF, errF = pcall(set.flightRows, widget, c)
   if not okF then config.showError("Flight screen: error", errF) end
 
@@ -88,7 +86,7 @@ function set.flightRows(widget, c)
   local timerF, fuelF, tankF, yF, rF
   local function fuel() return c.show == 2 end
   local function apply()
-    -- the Timer row stays open with Fuel shown: its start moves Warm-up to Flight (W-25)
+    -- the Timer row stays open with Fuel shown: its start moves Start to Flight (W-25)
     pcall(function() fuelF:enable(fuel()) end)
     pcall(function() tankF:enable(fuel()) end)
     pcall(function() yF:suffix(fuel() and " ml left" or " min left") end)

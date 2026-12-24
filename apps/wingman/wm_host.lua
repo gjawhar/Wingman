@@ -334,7 +334,7 @@ function wm.adoptStored()
     c.modes[i].sw = sw
     c.modes[i].text = type(tx) == "string" and string.sub(tx, 1, 12) or ""
   end
-  c.lowIdle = asSrc(storage.read("wmLowIdle"))     -- 4.1.1, after every 4.1 key
+  c.lowIdle = asSrc(storage.read("wmLowIdle"))     -- 4.1.1, after every 4.1 key (4.2.0: unused, kept in place)
   c.at, c.adoptedAt = st, at
   S.cfgByModel[k] = c
   return true
@@ -375,7 +375,7 @@ function wm.store(now)
     put("wmModeSw" .. i, m.sw)
     put("wmModeTx" .. i, m.text or "")
   end
-  put("wmLowIdle", c.lowIdle)                       -- 4.1.1 (W-25): after every 4.1 key
+  put("wmLowIdle", c.lowIdle)                       -- 4.1.1 (W-25); 4.2.0 has no setting, the slot stays (positional)
 end
 
 -- A sensor picked by hand restarts that metric's history (one `sensor` row per real change).
@@ -1663,7 +1663,7 @@ function wm.painted() S.formOpen = false end
 
 -- 4.1: the live switch is gone (W-23); the phases move on their own (wm_phase.lua)
 function wm.liveOn() return false end
--- The flight phase ("start", "warm", "flight", "report"), for the harness and QA's probes.
+-- The flight phase ("start", "flight", "report"; 4.2.0 has no "warm"), for the harness and QA's probes.
 function wm.phase() return M.wmph and M.wmph.phase() or nil end
 
 function wm.live() return F.live() end

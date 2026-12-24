@@ -550,7 +550,7 @@ function scr.view(widget)
   if widget.full == false then widget.homeReport = false return "home" end   -- smaller slots: scr.paintSmall
   if widget.view == "compare" then return "compare" end   -- W-24, opened from settings
   -- 4.1 (W-25, Gihad 2026-12-23): the full page follows the flight by phase. The live
-  -- screen and its switch are gone (W-03, W-23); Start, Warm-up and Flight are
+  -- screen and its switch are gone (W-03, W-23); Start and Flight are (4.2.0: no Warm-up)
   -- wm_phase's screens, and the Report phase is the 4.0 Report under the phase strip
   -- (W-30), with its detail pages as before.
   widget.homeReport = true
@@ -566,7 +566,7 @@ function scr.view(widget)
   return v
 end
 
-local PHASE_VIEW = { start = true, warm = true, flight = true }
+local PHASE_VIEW = { start = true, flight = true }
 scr.PHASE_VIEW = PHASE_VIEW
 
 -- Called from main's paint for the non-home views.

@@ -334,8 +334,8 @@ if DIST_MODE then
   check("4.0: no Wingman switch, the Wingman rows are there at once",
     sw == nil and formField("Ignition switch (ends the flight)", "switch") ~= nil, formLines)
   -- 4.1 (W-23, W-26 to W-29): the flight screen's rows; the live screen switch is gone
-  check("4.1: settings have the flight-screen rows, and no live screen switch",
-    formField("Plane power switch", "switch") ~= nil and formField("Low idle switch", "switch") ~= nil and formField("Flight screen shows", "choice") ~= nil
+  check("4.2: settings have the flight-screen rows, no live screen switch, no Low idle switch",
+    formField("Plane power switch", "switch") ~= nil and formField("Low idle switch") == nil and formField("Flight screen shows", "choice") ~= nil
     and formField("Timer", "choice") ~= nil and formField("Tank size", "number") ~= nil and formField("Yellow at", "number") ~= nil
     and formField("Red at", "number") ~= nil and formField("Tuning mode 1", "switch") ~= nil and formField("Tuning mode 3", "text") ~= nil
     and formField("Live screen switch") == nil)
@@ -690,7 +690,7 @@ if DIST_MODE then
   check("4.1: a live switch left on from 4.0 changes nothing", wms.view(widget) == "report", wms.view(widget))
   SW.live = false
   paint()
-  check("4.1: the Report is drawn under the phase strip (W-30)", (widget.repTop or 0) > 0 and hasT("Start") and hasT("Warm-up") and hasT("Flight") and hasT("Report"), widget.repTop)
+  check("4.1: the Report is drawn under the phase strip (W-30)", (widget.repTop or 0) > 0 and hasT("Start") and not hasT("Warm-up") and hasT("Flight") and hasT("Report"), widget.repTop)
   registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + 10, 10)
   check("4.1: a tap on Start in the strip shows Start (W-25.6)", wms.view(widget) == "start", wms.view(widget))
   step(0.05, 3)
@@ -698,17 +698,38 @@ if DIST_MODE then
   check("4.1: Start paints the plane power and ignition tiles and the status line", hasT("Plane power") and hasT("Ignition") and (hasT("Ready to start") or hasT("Ignition off") or hasT("Power off")))
   check("4.1: Start with no power switch set says Not set", hasT("Not set"))
   check("4.1: Start paint under 10k", lastPaint < 10000, lastPaint)
+  check("4.2: Start shows the cylinder temps", hasT("Cyl 1") or hasT("Cylinder"))
+  do  -- 4.2.0 (Gihad 2026-12-24): the plane voltage in the power button, 3.1.0's two levels
+    local c, PH = wm.cfg(), app.wmph
+    local kp, kv = c.power, VAL.volt
+    SW.pwr = true
+    c.power = switch("pwr")
+    local function at(v)
+      VAL.volt = v
+      step(0.05, 6)
+      local g = PH.P.pwDigits
+      return PH.P.d.rxLevel, g and g.word, g and g.unit
+    end
+    local l1, w1, u1 = at(7.9)
+    check("4.2: 7.9 V is plain in the power button, with V", l1 == nil and w1 == nil and u1 == "V", tostring(l1) .. " " .. tostring(w1))
+    local l2, w2 = at(7.5)
+    check("4.2: 7.5 V is low: a yellow Low pill", l2 == "low" and w2 == "Low", tostring(l2) .. " " .. tostring(w2))
+    local l3, w3 = at(7.4)
+    check("4.2: 7.4 V is still only low (red is under 7.4)", l3 == "low" and w3 == "Low", tostring(l3))
+    local l4, w4 = at(7.2)
+    paint()
+    check("4.2: 7.2 V is very low: a red Very low pill", l4 == "vlow" and w4 == "Very low" and hasT("Very low"), tostring(l4) .. " " .. tostring(w4))
+    check("4.2: Start paint with the value and pill under 10k", lastPaint < 10000, lastPaint)
+    c.power, VAL.volt, SW.pwr = kp, kv, nil
+    step(0.05, 3)
+  end
   local sx, sw = widget.stripX, widget.stripW
-  registered.event(widget, EVT_TOUCH, TOUCH_END, sx + 2 * sw + 10, 10)
+  check("4.2: the strip has three phases", sw == math.floor((widget.winW - 20) / 3), sw)
+  registered.event(widget, EVT_TOUCH, TOUCH_END, sx + sw + 10, 10)
   step(0.05, 3)
   paint()
   check("4.1: a tap on Flight shows the Flight screen", wms.view(widget) == "flight" and hasT("Flight time"), wms.view(widget))
   check("4.1: Flight paint under 10k", lastPaint < 10000, lastPaint)
-  registered.event(widget, EVT_TOUCH, TOUCH_END, sx + sw + 10, 10)
-  step(0.05, 3)
-  paint()
-  check("4.1: a tap on Warm-up shows Warm-up", wms.view(widget) == "warm" and hasT("Engine RPM"), wms.view(widget))
-  check("4.1: Warm-up paint under 10k", lastPaint < 10000, lastPaint)
   clock = clock + 11
   step(0.05, 2)
   check("4.1: 10 s after the tap the widget is back on the live phase", wms.view(widget) == "report", wms.view(widget))
@@ -716,13 +737,21 @@ if DIST_MODE then
   check("4.1: Enter still opens a row's detail in the Report phase", wms.view(widget) == "detail", wms.view(widget))
   registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
   -- an engine run on the ground after the flight: the ignition goes live (Start), the
-  -- engine starts (Warm-up), stops (Start)
+  -- engine starts and stops (4.2.0: Start throughout, with the running time)
   SW.kill = false
   step(0.25, 2)
   check("4.1: the ignition going live after a flight shows Start", wm.phase() == "start", wm.phase())
   VAL.rpm = 3000
   step(0.25, 16)
-  check("4.1: the engine running shows Warm-up", wm.phase() == "warm", wm.phase())
+  step(0.05, 4)                                    -- ticks the tracker skips: the screen's readings
+  paint()
+  check("4.2: the engine running stays on Start (no Warm-up)", wm.phase() == "start", wm.phase())
+  do
+    local run, rpmDigits = false, app.wmph.P.igDigits
+    for _, t in ipairs(drawn) do if t:find("Engine running, ", 1, true) then run = true end end
+    check("4.2: Start says Engine running with the running time", run, table.concat(drawn, "|"))
+    check("4.2: the RPM is in the Ignition button (bold digits)", rpmDigits ~= nil and rpmDigits.d ~= nil and #rpmDigits.d.rects > 0)
+  end
   VAL.rpm = 0
   step(0.25, 24)
   check("4.1: the engine stopping on the ground goes back to Start", wm.phase() == "start", wm.phase())
@@ -740,36 +769,18 @@ if DIST_MODE then
                direction = function() return -1 end, start = function() return TM.start end,
                name = function() return "Flight" end }
     end
-    local keep = { c.lowIdle, c.timer }
+    local keep = { nil, c.timer }
     local WMF = "SCRIPTS:/FlightCountData/" .. core.S.key .. "_wm.csv"
     local rowsBefore = FS[WMF]
     local countBefore = core.lifetime()
-    SW.lowidle = true                                -- already on when it is first read
-    c.lowIdle, c.timer = switch("lowidle"), 1
+    c.timer = 1
     SW.kill = false
     step(0.25, 4)
-    check("W-25: low idle already on when first read keeps Start", wm.phase() == "start", wm.phase())
-    SW.lowidle = false
-    step(0.25, 2)
-    SW.lowidle = true
-    step(0.25, 2)
-    check("W-25: low idle on (from off) shows Warm-up with no engine", wm.phase() == "warm", wm.phase())
-    SW.lowidle = false
-    step(0.25, 8)
-    check("W-25: back to high idle stays on Warm-up", wm.phase() == "warm", wm.phase())
     VAL.rpm = 3000 step(0.25, 12) VAL.rpm = 0 step(0.25, 24)
-    check("W-25: with low idle set, the engine stopping doesn't leave Warm-up", wm.phase() == "warm", wm.phase())
-    SW.kill = true
-    step(0.25, 2)
-    check("W-25: ignition off before takeoff goes back to Start", wm.phase() == "start", wm.phase())
-    SW.kill = false
-    step(0.25, 2)
-    SW.lowidle = true step(0.25, 2)
+    check("4.2: an engine run on the ground keeps Start", wm.phase() == "start", wm.phase())
     TM.run = true
     step(0.25, 2)
     check("W-25: the timer starting shows Flight (no flight counted)", wm.phase() == "flight", wm.phase())
-    SW.lowidle = false step(0.25, 2) SW.lowidle = true step(0.25, 2)
-    check("W-25: low idle in Flight is ignored", wm.phase() == "flight", wm.phase())
     TM.run, TM.v = false, 250
     step(0.25, 8)
     check("W-25: a paused timer keeps Flight", wm.phase() == "flight", wm.phase())
@@ -801,16 +812,14 @@ if DIST_MODE then
     step(0.25, 4)
     check("W-25: a timer already running when first read keeps Start", wm.phase() == "start", wm.phase())
     TM.run, TM.v = false, 300 step(0.25, 2)
-    -- build review: low idle set and never flipped, so Start goes straight to Flight; the
-    -- fuel used still starts at zero for each run
+    -- the fuel used starts at zero for each run from the ground
     do
       UNIT_MILLILITER_PER_MINUTE = UNIT_MILLILITER_PER_MINUTE or 990
       local fsrc = { name = function() return "Flow" end, value = function() return 120 end, unit = function() return UNIT_MILLILITER_PER_MINUTE end }
       local kf = { c.show, c.tank, c.fuel }
       c.show, c.tank, c.fuel = 2, 1000, fsrc
-      SW.lowidle = true step(0.25, 2)
       VAL.rpm = 3000 step(0.25, 12)
-      check("W-25 fuel: low idle left on, the engine running keeps Start", wm.phase() == "start", wm.phase())
+      check("W-25 fuel: the engine running keeps Start", wm.phase() == "start", wm.phase())
       TM.run = true step(0.5, 60)                    -- 30 s in Flight at 120 ml/min
       local u1 = app.wmph.P.fuelUsed or 0
       TM.run, TM.v = false, 300 step(0.25, 2)
@@ -818,6 +827,17 @@ if DIST_MODE then
       TM.run = true step(0.25, 2)
       local u2 = app.wmph.P.fuelUsed or 0
       check("W-25 fuel: run 2 (Start straight to Flight) starts at zero", wm.phase() == "flight" and u2 < 5, u2)
+      TM.run, TM.v = false, 300 step(0.25, 2)
+      VAL.rpm = 0 step(0.25, 24)
+      -- 4.2.0: the engine starting on Start starts the tank at zero, and the ground run's
+      -- burn is carried into the Flight
+      app.wmph.P.fuelUsed = 700
+      VAL.rpm = 3000 step(0.5, 60)                   -- 30 s on the ground (2 s of it to start)
+      local g1 = app.wmph.P.fuelUsed or 0
+      check("4.2 fuel: the engine starting on Start starts at zero and counts the ground run", g1 > 45 and g1 < 70, g1)
+      TM.run = true step(0.25, 2)
+      local g2 = app.wmph.P.fuelUsed or 0
+      check("4.2 fuel: the ground run's fuel is kept into the Flight", wm.phase() == "flight" and g2 >= g1, g2)
       TM.run, TM.v = false, 300 step(0.25, 2)
       VAL.rpm = 0 step(0.25, 24)
       c.show, c.tank, c.fuel = kf[1], kf[2], kf[3]
@@ -843,7 +863,6 @@ if DIST_MODE then
     -- off within a second (an aborted takeoff to the tracker); Flight must stay
     do
       SW.kill = false step(0.25, 2)
-      SW.lowidle = false step(0.25, 2) SW.lowidle = true step(0.25, 2)
       local cc = core.cfg()
       local kd, ko = cc.delay, cc.onePerCycle
       cc.delay, cc.onePerCycle = 180, false          -- the count needs the trigger held 3 min
@@ -871,8 +890,7 @@ if DIST_MODE then
       app.wmph.P.telSeen = nil
       SW.trigger = false
       SW.kill = false step(0.5, 30)                    -- 15 s on the bench with the plane off
-      SW.lowidle = false step(0.25, 2) SW.lowidle = true step(0.25, 2)
-      check("W-25 bench (no telemetry): low idle shows Warm-up", wm.phase() == "warm", wm.phase())
+      check("W-25 bench (no telemetry): the bench stays on Start", wm.phase() == "start", wm.phase())
       local trig = core.cfg().switch
       SW.trigger, TM.run = true, true                  -- one switch: the timer and the count
       step(0.25, 4)
@@ -899,26 +917,10 @@ if DIST_MODE then
     TM.v = 300 step(0.25, 8)
     check("W-25 (no running()): stopped back at its start = reset, back to Start", wm.phase() == "start", wm.phase())
     TM.noRun = nil
-    -- no low idle switch: the RPM rule (above 1,000 for 2 s) stays
-    c.lowIdle = nil
     model.getTimer = realGT
     c.timer = keep[2]
     step(0.25, 2)
   end
-  -- Gihad (2026-12-23): Start moves to Warm-up only after RPM is seen for about 2 s, never
-  -- on a blip (a prop flip, a sensor spike)
-  VAL.rpm = 3000
-  step(0.25, 6)                                      -- 1.5 s above 1,000 RPM
-  VAL.rpm = 0
-  step(0.25, 4)
-  check("4.1.1: an RPM blip under 2 s keeps Start", wm.phase() == "start", wm.phase())
-  VAL.rpm = 3000
-  step(0.25, 7)                                      -- 1.75 s: still Start
-  local early = wm.phase()
-  step(0.25, 3)                                      -- past 2 s
-  check("4.1.1: RPM held 2 s moves Start to Warm-up (not sooner)", early == "start" and wm.phase() == "warm", early .. " " .. wm.phase())
-  VAL.rpm = 0
-  step(0.25, 24)
   do
     local PH, c = app.wmph, wm.cfg()
     UNIT_MILLILITER_PER_MINUTE = UNIT_MILLILITER_PER_MINUTE or 990
@@ -928,11 +930,11 @@ if DIST_MODE then
     c.show, c.tank, c.fuel = 2, 1000, fsrc
     VAL.rpm = 3000
     step(0.25, 16)
-    check("4.1 fuel: the engine run starts Warm-up", wm.phase() == "warm", wm.phase())
-    step(0.5, 120)                                   -- a minute of Warm-up at 120 ml/min
+    check("4.2 fuel: the engine run stays on Start", wm.phase() == "start", wm.phase())
+    step(0.5, 120)                                   -- a minute on the ground at 120 ml/min
     local u1 = PH.P.fuelUsed or 0
-    check("4.1 fuel: Warm-up's fuel is counted (about 120 ml a minute)", u1 > 105 and u1 < 135, u1)
-    registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + 10, 10)   -- a look at Start for 10 s
+    check("4.1 fuel: the ground run's fuel is counted (about 120 ml a minute)", u1 > 105 and u1 < 135, u1)
+    registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + widget.stripW + 10, 10)   -- a look at Flight for 10 s
     step(0.5, 60)                                    -- 30 s more
     local u2 = PH.P.fuelUsed or 0
     check("4.1 fuel: a peek at another phase doesn't pause the sum", u2 - u1 > 50 and u2 - u1 < 70, u2 - u1)
@@ -943,9 +945,9 @@ if DIST_MODE then
     VAL.rpm = 3000
     step(0.25, 16)
     local u3 = PH.P.fuelUsed or 0
-    check("4.1 fuel: the next engine run starts at zero", wm.phase() == "warm" and u3 < 10, u3)
+    check("4.1 fuel: the next engine run starts at zero", wm.phase() == "start" and u3 < 10, u3)
     step(0.25, 4)
-    registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + 2 * widget.stripW + 10, 10)
+    registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + widget.stripW + 10, 10)
     step(0.05, 6)
     paint()
     local saw = false
@@ -995,12 +997,11 @@ if DIST_MODE then
   registered.wakeup = realWake
   local seq = table.concat(seen, ",")
   print("     phases through a flight: " .. seq)
-  check("4.1: a flight goes Start, Warm-up, Flight, Report (W-25)", seq == "start,warm,flight,report", seq)
-  check("4.1: Warm-up shows the engine RPM", (words.warm or ""):find("Engine RPM", 1, true) ~= nil)
+  check("4.2: a flight goes Start, Flight, Report (no Warm-up)", seq == "start,flight,report", seq)
   check("4.1: Flight with no timer chosen shows the flight time (W-28.6)", (words.flight or ""):find("Flight time", 1, true) ~= nil)
-  check("4.1: every phase paints under 10k", (worst.start or 0) < 10000 and (worst.warm or 0) < 10000 and (worst.flight or 0) < 10000 and (worst.report or 0) < 10000,
-    string.format("start %d warm %d flight %d report %d", worst.start or 0, worst.warm or 0, worst.flight or 0, worst.report or 0))
-  print(string.format("     phase paints: start %d warm %d flight %d report %d", worst.start or 0, worst.warm or 0, worst.flight or 0, worst.report or 0))
+  check("4.1: every phase paints under 10k", (worst.start or 0) < 10000 and (worst.flight or 0) < 10000 and (worst.report or 0) < 10000,
+    string.format("start %d flight %d report %d", worst.start or 0, worst.flight or 0, worst.report or 0))
+  print(string.format("     phase paints: start %d flight %d report %d", worst.start or 0, worst.flight or 0, worst.report or 0))
   for i = 2, 4 do powerCycle(); flight(278 + i, 6700) end
 else
   for i = 1, 4 do powerCycle(); flight(278 + i, 6700) end

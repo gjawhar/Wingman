@@ -164,11 +164,15 @@ jobs:
   simulator-upgrade:
     needs: sim-gate
     if: needs.sim-gate.outputs.run == 'yes'
-    name: Upgrade from the Wingman build on Gihad's radio (firmware simulator)
+    name: Upgrade from Wingman ${{ matrix.from }} (firmware simulator)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ["8ea33ad", "03cf1c0"]   # 4.0 (radio until 2026-12-23) and 4.1.1 rc3 (on the radio); move with each install
     env:
-      WM_FROM: "8ea33ad"     # the build on Gihad's radio (2026-12-23); move it with each install
+      WM_FROM: ${{ matrix.from }}
     steps:
       - uses: actions/checkout@v4
         with:

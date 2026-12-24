@@ -48,7 +48,7 @@ $RUN touch 560 282 --port $PORT > /dev/null 2>&1; sleep 2
 $RUN press RTN --port $PORT > /dev/null 2>&1
 $RUN reload all --port $PORT > /dev/null 2>&1; dismiss
 $RUN getModelJson "$OUT/model.json" --port $PORT > /dev/null 2>&1
-BENCH=""; grep -q 'wmLowIdle' "$TO/wm_host.lua" 2>/dev/null && BENCH=bench
+BENCH=""; grep -q '"Low idle switch"' "$TO"/wm_settings.lua 2>/dev/null && grep -q 'line("Low idle switch"' "$TO"/wm_settings.lua && BENCH=bench
 for i in 0 1 2 3; do $RUN setSwitch $i -1024 --port $PORT > /dev/null 2>&1; done
 python3 - "$OUT/model.json" "$OUT/model-full.json" $BENCH <<'PY'
 import json, sys
@@ -93,6 +93,24 @@ shot "u3-to-home"
 TO_EXIT=$?
 note "to: settings after the upgrade, exit $TO_EXIT: $(grep -E 'QA OCR' "$OUT/ocr-to.txt" | tr '\n' ' ' | head -c 1500)"
 [ $TO_EXIT -eq 0 ] || FAILS="$FAILS settings-after-upgrade"
+# settings must match after the upgrade: the value beside each common row, before and after
+SF=$(grep -oE 'QA SETTINGS .*' "$OUT/ocr-from.txt" | tail -1); ST2=$(grep -oE 'QA SETTINGS .*' "$OUT/ocr-to.txt" | tail -1)
+note "settings before: ${SF#QA SETTINGS } || after: ${ST2#QA SETTINGS }"
+python3 - "$SF" "$ST2" > "$OUT/settings-diff.txt" <<'PY' || FAILS="$FAILS settings-differ-after-upgrade"
+import sys
+def parse(l):
+    d = {}
+    for part in l.replace("QA SETTINGS ", "").split(" ;; "):
+        if "=" in part:
+            k, v = part.split("=", 1); d[k.strip()] = v.strip()
+    return d
+a, b = parse(sys.argv[1]), parse(sys.argv[2])
+diff = ["%s: %r -> %r" % (k, a[k], b.get(k)) for k in a if a[k] and b.get(k) is not None and a[k] != b[k]]
+missing = [k for k in a if a[k] and k not in b]
+print("compared %d rows; differ: %s; missing after: %s" % (len(a), diff or "none", missing or "none"))
+sys.exit(1 if (diff or missing or not a) else 0)
+PY
+note "settings match: $(cat "$OUT/settings-diff.txt")"
 find "$OUT" -path '*ocr-*' -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
 $RUN wait 4000 --port $PORT > /dev/null 2>&1
 shot "u4-to-after-settings"

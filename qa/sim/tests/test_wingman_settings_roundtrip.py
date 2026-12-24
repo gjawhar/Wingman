@@ -34,6 +34,19 @@ class WingmanSettingsRoundtrip(WingmanSettings4):
             self.swipe(w // 2, h * 75 // 100, w // 2, h * 45 // 100)
             self.wait(1)
         print("QA OCR rows seen: %s" % " | ".join(seen)[:1500])
+        # the value OCR reads right after each row label (what an upgrade must keep)
+        rows = ("Trigger switch", "Trigger delay", "Flights before Flight Counter", "Plane power switch",
+                "Ignition switch", "Temperature limit", "Voltage limit", "Engine", "Propeller diameter",
+                "Propeller pitch", "Flight screen shows", "Timer", "Tank size")
+        vals = []
+        for r in rows:
+            v = ""
+            for i, t in enumerate(seen):
+                if t.strip().lower().startswith(r.lower()) and i + 1 < len(seen):
+                    v = seen[i + 1].strip()
+                    break
+            vals.append("%s=%s" % (r, v))
+        print("QA SETTINGS " + " ;; ".join(vals))
         for label in want:
             if not any(label.lower() in t.lower() for t in seen):
                 self.fail("row missing after the upgrade: " + label)

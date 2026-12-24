@@ -10,7 +10,7 @@ ET="${1:?ethos-tools dir}"; RADIO="${2:-X20RS}"; SEED="${3:-qa/datasets/out/shap
 RUN="node $ET/simulation/run_wasm.js"
 # Pinned firmware (QA 2026-12-24): run_wasm takes the NEWEST release by default, and 26.2.2
 # arriving mid-cycle looked like an app fault. ETHOS_RELEASE= (empty) runs the newest.
-REL="${ETHOS_RELEASE-26.2.1}"; RELARG=""; [ -n "$REL" ] && RELARG="--release $REL"
+REL="${ETHOS_RELEASE-26.2.1}"; [ "$REL" = newest ] && REL=""; RELARG=""; [ -n "$REL" ] && RELARG="--release $REL"
 TAG="${FC_TAG:-}"   # a second run in the same job (the 1,000-flight worst case) gets its own folders
 OUT="qa-sim-out/fc-$RADIO${TAG:+-$TAG}"; ST="qa-sim-radio/fc-$RADIO${TAG:+-$TAG}"
 rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/macros" "$ST/documents"

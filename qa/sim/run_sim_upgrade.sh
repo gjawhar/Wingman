@@ -13,7 +13,7 @@ DATA="${5:-qa/datasets/out/shaped_like_gihad}"
 RUN="node $ET/simulation/run_wasm.js"
 # Pinned firmware (QA 2026-12-24): run_wasm takes the NEWEST release by default, and 26.2.2
 # arriving mid-cycle looked like an app fault. ETHOS_RELEASE= (empty) runs the newest.
-REL="${ETHOS_RELEASE-26.2.1}"; RELARG=""; [ -n "$REL" ] && RELARG="--release $REL"
+REL="${ETHOS_RELEASE-26.2.1}"; [ "$REL" = newest ] && REL=""; RELARG=""; [ -n "$REL" ] && RELARG="--release $REL"
 OUT="qa-sim-out/up-$RADIO"; ST="qa-sim-radio/up-$RADIO"; PORT=8767
 rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/macros" "$ST/documents"
 cp -r "$FROM" "$ST/scripts/Wingman"

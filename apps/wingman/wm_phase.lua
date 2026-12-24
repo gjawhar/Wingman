@@ -183,6 +183,10 @@ function ph.tick(now)
   local trun, treset = timerState()
   local tEdge = trun == true and P.tmPrev == false
   P.tmPrev = trun
+  -- the first 3 s after power-up: no edge counts (Gihad's radio, 2026-12-24 boot: a switch
+  -- that was on read as off for a moment, so 4.1.1 saw it turn on 2 s after power-up)
+  P.bootClock = P.bootClock or tnow
+  if tnow >= P.bootClock and tnow - P.bootClock < 3 then tEdge, ignEdge, engEdge = false, false, false end
   local useTimer = trun ~= nil
   -- telemetry that was present and is gone 10 s (ends a Flight no flight was counted in)
   local tel, telLostAt = F.telemetry()

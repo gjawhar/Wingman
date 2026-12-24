@@ -796,6 +796,11 @@ if DIST_MODE then
     step(0.25, 4)
     VAL.rpm = 3000 step(0.25, 12) VAL.rpm = 0 step(0.25, 24)
     check("4.2: an engine run on the ground keeps Start", wm.phase() == "start", wm.phase())
+    -- 4.2 (radio boot, 2026-12-24): a timer seen starting in the first 3 s after power-up is not a start
+    app.wmph.P.bootClock = clock
+    TM.run = true step(0.25, 4)
+    check("4.2: a timer start in the first 3 s after power-up keeps Start", wm.phase() == "start", wm.phase())
+    TM.run = false step(0.25, 12)
     TM.run = true
     step(0.25, 2)
     check("W-25: the timer starting shows Flight (no flight counted)", wm.phase() == "flight", wm.phase())

@@ -720,6 +720,24 @@ if DIST_MODE then
     paint()
     check("4.2: 7.2 V is very low: a red Very low pill", l4 == "vlow" and w4 == "Very low" and hasT("Very low"), tostring(l4) .. " " .. tostring(w4))
     check("4.2: Start paint with the value and pill under 10k", lastPaint < 10000, lastPaint)
+    -- QA firmware (2026-12-24): report_worst live (cyl 1 389 over the limit, 7.0 V, 6,600 RPM)
+    do
+      local kt1, kr = VAL.t1, VAL.rpm
+      VAL.t1, VAL.rpm, VAL.volt = 389, 6600, 7.02
+      for _, sz in ipairs({ { 784, 294 }, { 800, 480 } }) do
+        WIN_W, WIN_H = sz[1], sz[2]
+        for _, tap in ipairs({ 10, widget.stripW + 10 }) do
+          registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + tap, 10)
+          paint() step(0.05, 6)
+          local err = paint()
+          local vl = false
+          for _, t in ipairs(drawn) do if t:find("very low", 1, true) or t == "Very low" then vl = true end end
+          check("4.2: worst data (over limit, very low) paints at " .. sz[1] .. " " .. wms.view(widget), err == nil and vl, tostring(err) .. " " .. table.concat(drawn, "|"))
+        end
+      end
+      WIN_W, WIN_H = 800, 480
+      VAL.t1, VAL.rpm = kt1, kr
+    end
     c.power, VAL.volt, SW.pwr = kp, kv, nil
     step(0.05, 3)
   end

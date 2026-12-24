@@ -140,7 +140,7 @@ local function setPhase(to, why)
   -- each screen's prepared data is let go when it stops being the phase and made again in
   -- wakeup when it shows (build, memory peak 4f): data only, no file is loaded
   if to == "start" then P.runFresh = nil
-  else P.pwDigits, P.igDigits, P.sl, P.pic, P.picTried, P.nameW = nil, nil, nil, nil, nil, nil end
+  else P.pwDigits, P.igDigits, P.sl = nil, nil, nil end   -- the picture (a firmware bitmap) stays, as in 4.1
   if P.phase == "flight" then P.flightDigits = nil end
   P.engOffInReport = nil
   P.phase, P.since, P.lastWhy = to, os.time(), why
@@ -304,7 +304,7 @@ end
 -- Rectangles {x, y, w, h ...} and circles {x, y, r ...} for str at (x, y), height h.
 -- A circle shared by two segments is drawn once.
 local function digits(x, y, h, str)
-  local rects, circs, tris = {}, {}, {}
+  local rects, circs = {}, {}
   local w, gap, half = math.floor(h * 0.5), math.floor(h * 0.16), math.floor(h / 2)
   local t2 = math.max(4, math.floor(h * 0.12))
   local r2 = math.floor((t2 - 1) / 2)     -- a filled circle is 2r+1 wide: never wider than the bar
@@ -331,11 +331,13 @@ local function digits(x, y, h, str)
       if ch == "," then
         -- a thousands comma (design, 4.2.0): the dot on the baseline with a slanted tail
         -- below it, so "6,290" never reads as 6.290 beside the voltage's decimal point
+        -- (filled circles only, as the digits: no triangle call; QA firmware 2026-12-24)
         local cx, cy = x + r, y + h - r
         circ(cx, cy, r)
-        local n = #tris
-        tris[n + 1], tris[n + 2], tris[n + 3], tris[n + 4], tris[n + 5], tris[n + 6] =
-          cx + r, cy, cx - math.floor(r / 3), cy + math.floor(r / 2), cx - r, cy + 2 * r + 2
+        local tr = math.max(1, math.floor(r * 0.6))
+        circ(cx + math.floor(r / 3), cy + r, tr)
+        circ(cx - math.floor(r / 4), cy + r + tr + 1, tr)
+        circ(cx - math.floor(r * 0.8), cy + r + 2 * tr + 2, tr)
       else circ(x + r, y + math.floor(h * 0.3), r) circ(x + r, y + math.floor(h * 0.7), r) end
       x = x + 2 * r + gap
     elseif ch == "." then
@@ -361,7 +363,7 @@ local function digits(x, y, h, str)
       x = x + w + gap
     end
   end
-  return { rects = rects, circs = circs, tris = tris, right = x - gap }
+  return { rects = rects, circs = circs, right = x - gap }
 end
 
 -- A number that keeps its size while its text stays: rebuilt only when it changes.
@@ -384,8 +386,6 @@ local function paintDigits(d, col)
   local fr, fc = lcd.drawFilledRectangle, lcd.drawFilledCircle
   for i = 1, #r, 4 do fr(r[i], r[i + 1], r[i + 2], r[i + 3]) end
   if fc then for i = 1, #c, 3 do fc(c[i], c[i + 1], c[i + 2]) end end
-  local t, ft = d.tris, lcd.drawFilledTriangle
-  if t and ft then for i = 1, #t, 6 do ft(t[i], t[i + 1], t[i + 2], t[i + 3], t[i + 4], t[i + 5]) end end
 end
 
 -- ---------------------------------------------------------------- readings (wakeup)
@@ -433,7 +433,7 @@ local function modelLook()
     P.name = (type(n) == "string" and n ~= "") and n or ""
   end
   if P.picTried then return end
-  if P.phase == "flight" then return end            -- a Start peek in the air: the name only (no file read in flight)
+  if P.phase == "flight" then return end            -- a Start peek in the air before any Start: the name only (no file read in flight)
   P.picTried = true
   local file = safe(model.bitmap)
   if type(file) ~= "string" or file == "" or not lcd.loadBitmap then return end

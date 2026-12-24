@@ -298,6 +298,16 @@ print(" | ".join(out[-10:]))' "$OUT/diag-flight.json")
   [ -s "$OUT/10-report-home-full_screen_borderless.png" ] || FAILS="$FAILS no-report-shot"
   [ -s "$OUT/13-live-full_screen_borderless.png" ] || FAILS="$FAILS no-live-shot"
   note "fixture log, Lua errors: $(grep -oE "[^\"]{0,120}$LUAERR[^\"]{0,160}" "$OUT/log-fx.json" | head -5 | tr '\n' ' ' | head -c 900)"
+  # 4.2.0 run: firmware-level errors with no file name; show what the log says just before the
+  # first one, how many there are, and when the last one was (is it every frame, or a burst?)
+  note "fixture log, first Lua error in context: $(python3 -c 'import json,re,sys
+t=open(sys.argv[1]).read()
+try: t=json.loads(t); t=t if isinstance(t,str) else json.dumps(t)
+except Exception: pass
+t=t.replace("\\n","\n")
+m=[x for x in re.finditer(r"attempt to|stack traceback|\.lua:[0-9]+:", t)]
+print("count=%d" % len(m), "last=" + (t[max(0,m[-1].start()-12):m[-1].start()+60].replace("\n"," / ") if m else "-"),
+      "BEFORE FIRST: " + (t[max(0,m[0].start()-1200):m[0].start()+200].replace("\n"," / ") if m else "-"))' "$OUT/log-fx.json" 2>&1 | head -c 1900)"
   note "fixture log, other errors: $(grep -oiE '[^"]{0,100}error[^"]{0,100}' "$OUT/log-fx.json" | head -3 | tr '\n' ' ' | head -c 500)"
   cp "$APP/wm_host.lua" "$ST/scripts/Wingman/wm_host.lua"
 fi

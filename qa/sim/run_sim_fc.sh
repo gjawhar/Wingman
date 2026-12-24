@@ -8,6 +8,9 @@
 set -u
 ET="${1:?ethos-tools dir}"; RADIO="${2:-X20RS}"; SEED="${3:-qa/datasets/out/shaped_like_gihad}"
 RUN="node $ET/simulation/run_wasm.js"
+# Pinned firmware (QA 2026-12-24): run_wasm takes the NEWEST release by default, and 26.2.2
+# arriving mid-cycle looked like an app fault. ETHOS_RELEASE= (empty) runs the newest.
+REL="${ETHOS_RELEASE-26.2.1}"; RELARG=""; [ -n "$REL" ] && RELARG="--release $REL"
 TAG="${FC_TAG:-}"   # a second run in the same job (the 1,000-flight worst case) gets its own folders
 OUT="qa-sim-out/fc-$RADIO${TAG:+-$TAG}"; ST="qa-sim-radio/fc-$RADIO${TAG:+-$TAG}"
 rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/macros" "$ST/documents"
@@ -42,7 +45,7 @@ shot() { $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; $RUN wait 2500 
 dismiss() { $RUN press ENTER --port $PORT > /dev/null 2>&1; sleep 1; $RUN press RTN --port $PORT > /dev/null 2>&1; sleep 1; }
 
 step "start $RADIO"
-$RUN --radio "$RADIO" --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
+$RUN --radio "$RADIO" $RELARG --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
 SIM=$!
 up=0
 for i in $(seq 1 90); do

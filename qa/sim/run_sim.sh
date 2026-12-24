@@ -9,6 +9,9 @@ ET="${1:?ethos-tools dir}"; RADIO="${2:-X20RS}"; APP="${3:-Wingman}"; SEED="${4:
 # SEED: a generated dataset (qa/datasets/out/<name>) whose model M1 is re-filed to the
 # simulator's first model (model00.bin), so the assistant has a flight history to report.
 RUN="node $ET/simulation/run_wasm.js"
+# Pinned firmware (QA 2026-12-24): run_wasm takes the NEWEST release by default, and 26.2.2
+# arriving mid-cycle looked like an app fault. ETHOS_RELEASE= (empty) runs the newest.
+REL="${ETHOS_RELEASE-26.2.1}"; RELARG=""; [ -n "$REL" ] && RELARG="--release $REL"
 OUT="qa-sim-out/$RADIO"; ST="qa-sim-radio/$RADIO"
 rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/macros"
 cp -r "$APP" "$ST/scripts/"
@@ -45,11 +48,11 @@ shot() { $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; $RUN wait 2500 
          $RUN screenshot "$OUT/$1.png" --port $PORT > /dev/null 2>&1; }
 
 step "simulators on offer"
-$RUN --list-simulators --radio '*' > "$OUT/simulators.json" 2>&1 || true
+$RUN --list-simulators --radio '*' $RELARG > "$OUT/simulators.json" 2>&1 || true
 head -c 600 "$OUT/simulators.json"; echo
 
 step "start $RADIO"
-$RUN --radio "$RADIO" --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
+$RUN --radio "$RADIO" $RELARG --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
 SIM=$!
 up=0
 for i in $(seq 1 90); do

@@ -11,6 +11,9 @@ set -u
 ET="${1:?ethos-tools}"; RADIO="${2:-X20RS}"; FROM="${3:?from dist}"; TO="${4:?to dist}"
 DATA="${5:-qa/datasets/out/shaped_like_gihad}"
 RUN="node $ET/simulation/run_wasm.js"
+# Pinned firmware (QA 2026-12-24): run_wasm takes the NEWEST release by default, and 26.2.2
+# arriving mid-cycle looked like an app fault. ETHOS_RELEASE= (empty) runs the newest.
+REL="${ETHOS_RELEASE-26.2.1}"; RELARG=""; [ -n "$REL" ] && RELARG="--release $REL"
 OUT="qa-sim-out/up-$RADIO"; ST="qa-sim-radio/up-$RADIO"; PORT=8767
 rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/macros" "$ST/documents"
 cp -r "$FROM" "$ST/scripts/Wingman"
@@ -34,7 +37,7 @@ shot() { $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; $RUN wait 2500 
 dismiss() { $RUN press ENTER --port $PORT > /dev/null 2>&1; sleep 1; $RUN press RTN --port $PORT > /dev/null 2>&1; sleep 1; }
 sums() { ( cd "$ST/scripts/FlightCountData" && sha256sum $(ls | grep -vE '_wm\.csv$|_t[0-9]+\.csv$|^diag\.csv$') ) ; }
 
-$RUN --radio "$RADIO" --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
+$RUN --radio "$RADIO" $RELARG --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
 SIM=$!
 up=0
 for i in $(seq 1 90); do

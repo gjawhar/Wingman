@@ -199,8 +199,15 @@ if [ "$(basename "$APP")" = "Wingman" ] && grep -q 'local st = storage.read("wmA
   sed -i 's/sensors\[k\] = { src = nil, on = true, filled = false }/sensors[k] = { src = "QA fixture", on = true, filled = false }/' "$ST/scripts/Wingman/wm_host.lua"
   note "fixture diff: $(diff "$APP/wm_host.lua" "$ST/scripts/Wingman/wm_host.lua" | tr "\n" " " | head -c 700)"
   $RUN reload all --port $PORT > /dev/null 2>&1
-  $RUN wait 3000 --port $PORT > /dev/null 2>&1
+  # 4.2.0 hunt: the firmware-level "attempt to call a number value" starts somewhere after this
+  # reload (X20RS, not every run); keep the log lines from here on, before the flood pushes them out
+  $RUN wait 1500 --port $PORT > /dev/null 2>&1
+  $RUN getLog --port $PORT > "$OUT/log-after-reload.json" 2>&1
+  note "log 1.5 s after the fixture reload: $(tr -d '\n' < "$OUT/log-after-reload.json" | head -c 3000)"
+  $RUN wait 1500 --port $PORT > /dev/null 2>&1
   dismiss
+  $RUN getLog --port $PORT > "$OUT/log-after-dismiss.json" 2>&1
+  note "log after the dismiss: $(tr -d '\n' < "$OUT/log-after-dismiss.json" | head -c 2500)"
   for LAYOUT in full_screen full_screen_borderless; do
     python3 - "$OUT/model-full.json" "$OUT/model-fx-$LAYOUT.json" "$LAYOUT" <<'PY'
 import json, sys

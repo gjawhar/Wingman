@@ -62,6 +62,21 @@ if [ $up = 0 ]; then
   exit 1
 fi
 note "started: $(tr -d '\n' < "$OUT/status.json" | head -c 200)"
+# Whole log, polled (getLog alone gives the last 50 lines; the buffer keeps 1,000): QA's hunt
+# for the firmware-level "attempt to call a number value" (2026-12-24). Notes the lines before
+# the first one at the end of the run.
+( nx=1; while kill -0 $SIM 2>/dev/null; do
+    $RUN getLog $nx --port $PORT > "$OUT/.lp.json" 2>/dev/null || { sleep 2; continue; }
+    n2=$(python3 -c 'import json,sys
+try:
+  d=json.load(open(sys.argv[1]))
+  open(sys.argv[2],"a").write("\n".join(d.get("lines",[]))+("\n" if d.get("lines") else ""))
+  print(d.get("next",sys.argv[3]))
+except Exception: print(sys.argv[3])' "$OUT/.lp.json" "$OUT/log-all.txt" "$nx")
+    [ "$n2" = "$nx" ] && sleep 2; nx=$n2
+    grep -q "attempt to call" "$OUT/log-all.txt" 2>/dev/null && [ $(grep -c "attempt to call" "$OUT/log-all.txt") -gt 400 ] && sleep 10
+  done ) &
+LOGPOLL=$!
 $RUN getInformation --port $PORT > "$OUT/info.json" 2>&1
 note "info: $(tr -d '\n' < "$OUT/info.json" | head -c 300)"
 sleep 5
@@ -319,6 +334,10 @@ print("count=%d" % len(m), "last=" + (t[max(0,m[-1].start()-12):m[-1].start()+60
   cp "$APP/wm_host.lua" "$ST/scripts/Wingman/wm_host.lua"
 fi
 
+note "first firmware Lua error in the whole log: $(python3 -c 'import sys
+L=open(sys.argv[1],errors="replace").read().splitlines()
+i=next((k for k,l in enumerate(L) if "attempt to" in l or "stack traceback" in l),None)
+print("none in %d lines" % len(L) if i is None else "line %d of %d, total %d: " % (i,len(L),sum("attempt to" in l for l in L)) + " / ".join(L[max(0,i-45):i+3]))' "$OUT/log-all.txt" 2>&1 | tail -c 3800)"
 step "probe again with the widget placed"
 $RUN startMacro /macros/qa_probe.lua 120000 --port $PORT > "$OUT/macro2.json" 2>&1
 $RUN getLog --port $PORT > "$OUT/log2.json" 2>&1

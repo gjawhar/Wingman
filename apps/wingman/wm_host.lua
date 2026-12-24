@@ -1669,6 +1669,8 @@ function wm.phase() return M.wmph and M.wmph.phase() or nil end
 function wm.live() return F.live() end
 -- From the flight's report until the next engine start (W-23, Gihad 2026-12-21).
 function wm.afterFlight() return S.afterFlight == true end
+-- 4.1.1: the counter has logged this flight (the phase hands a timer-started Flight over only then)
+function wm.flightCounted() return counted() end
 function wm.rows() return H.rows() end     -- harness only
 function wm.state() return F.state() end
 

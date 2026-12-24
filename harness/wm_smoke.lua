@@ -839,6 +839,53 @@ if DIST_MODE then
       check("W-25 fuel: after the engine stopped in the Report, the next run starts at zero", wm.phase() == "flight" and (PH.P.fuelUsed or 0) < 5, PH.P.fuelUsed)
       TM.run, TM.v = false, 300 step(0.25, 2)
     end
+    -- radio 2026-12-24 (Gihad's bench): the count trigger came on with the timer and went
+    -- off within a second (an aborted takeoff to the tracker); Flight must stay
+    do
+      SW.kill = false step(0.25, 2)
+      SW.lowidle = false step(0.25, 2) SW.lowidle = true step(0.25, 2)
+      local cc = core.cfg()
+      local kd, ko = cc.delay, cc.onePerCycle
+      cc.delay, cc.onePerCycle = 180, false          -- the count needs the trigger held 3 min
+      SW.trigger = false step(0.25, 4)                 -- the counter sees its switch off first
+      SW.trigger, TM.run = true, true
+      step(0.25, 2)
+      local mid = tostring(wm.state())
+      SW.trigger = false
+      step(0.25, 8)
+      cc.delay, cc.onePerCycle = kd, ko
+      check("W-25 bench: the tracker saw the takeoff signal (test setup)", mid == "flight", mid)
+      check("W-25 bench: a count trigger on and off with the timer keeps Flight", wm.phase() == "flight", wm.phase())
+      TM.run, TM.v = false, 300 step(0.25, 2)
+      check("W-25 bench: then the reset timer goes back to Start", wm.phase() == "start", wm.phase())
+    end
+    -- radio 2026-12-24, the real setup (AJ Slick): the timer and the count trigger are one
+    -- latched logic switch, the plane is off (no telemetry at all), delay 180 s. The tracker
+    -- drops its flight at once (telemetry "lost" > 10 s); Flight must stay until the count
+    do
+      local cc = core.cfg()
+      local kd, ko = cc.delay, cc.onePerCycle
+      cc.delay, cc.onePerCycle = 180, false
+      local realTel = telSrc.state
+      telSrc.state = function() return false end
+      app.wmph.P.telSeen = nil
+      SW.trigger = false
+      SW.kill = false step(0.5, 30)                    -- 15 s on the bench with the plane off
+      SW.lowidle = false step(0.25, 2) SW.lowidle = true step(0.25, 2)
+      check("W-25 bench (no telemetry): low idle shows Warm-up", wm.phase() == "warm", wm.phase())
+      local trig = core.cfg().switch
+      SW.trigger, TM.run = true, true                  -- one switch: the timer and the count
+      step(0.25, 4)
+      local early = wm.phase()
+      step(0.5, 40)                                    -- 20 s
+      check("W-25 bench (no telemetry): the shared timer/count switch keeps Flight", early == "flight" and wm.phase() == "flight", early .. " " .. wm.phase())
+      TM.run, TM.v = false, 300 SW.trigger = false
+      step(0.25, 4)
+      check("W-25 bench (no telemetry): the reset timer ends it, back to Start", wm.phase() == "start", wm.phase())
+      telSrc.state = realTel
+      cc.delay, cc.onePerCycle = kd, ko
+      step(0.25, 4)
+    end
     -- a radio without Timer:running(): the value moving decides, and a timer already
     -- running when first read is not a start
     c.timer = 0 step(0.25, 2)

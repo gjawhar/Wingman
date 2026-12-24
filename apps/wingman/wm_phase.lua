@@ -183,14 +183,14 @@ function ph.tick(now)
   local p = P.phase
   if p == "report" and not eng then P.engOffInReport = true end
   if p == "start" then
-    if fst == "flight" then setPhase("flight", "takeoff")
-    elseif useTimer and tEdge then setPhase("flight", "timer")
+    if useTimer and tEdge then setPhase("flight", "timer")      -- first: the timer owns this Flight
+    elseif fst == "flight" then setPhase("flight", "takeoff")
     elseif useLi then
       if liEdge and ign ~= false then toWarm("low idle") end
     elseif eng and ign ~= false then toWarm("engine") end
   elseif p == "warm" then
-    if fst == "flight" then setPhase("flight", "takeoff")
-    elseif useTimer and tEdge then setPhase("flight", "timer")
+    if useTimer and tEdge then setPhase("flight", "timer")
+    elseif fst == "flight" then setPhase("flight", "takeoff")
     elseif useLi then
       if ign == false then setPhase("start", "ignition off") end
     elseif ign == false and fst ~= "flight" then setPhase("start", "ignition off")
@@ -200,7 +200,10 @@ function ph.tick(now)
       -- entered by the timer and no flight counted yet (a bench run, PM W-25): no report;
       -- Flight holds through a pause and ends on the ignition off, a reset timer or
       -- telemetry (that was there) lost 10 s. A counted flight takes over the usual rules.
-      if fst == "flight" then P.byTimer = false
+      -- Only a flight the counter has logged takes over (radio, 2026-12-24: the count trigger
+      -- came on with the timer and went off within a second, an aborted takeoff to the
+      -- tracker, which sent this Flight back to Start)
+      if fst == "flight" and wm.flightCounted() then P.byTimer = false
       elseif ign == false then setPhase("start", "ignition off")
       elseif treset then setPhase("start", "timer reset")
       elseif telGone then setPhase("start", "telemetry lost") end
@@ -209,12 +212,13 @@ function ph.tick(now)
       -- the trigger went off before the counter's delay ran out (an aborted takeoff),
       -- or the flight was never counted: no report, back to the ground
       if wm.afterFlight() then setPhase("report", "report")
+      elseif trun then P.byTimer = true            -- the timer still runs: Flight stays, as a bench run
       elseif eng then setPhase("warm", "aborted")
       else setPhase("start", "aborted") end
     end
   elseif p == "report" then
-    if fst == "flight" then setPhase("flight", "takeoff")
-    elseif useTimer and tEdge then setPhase("flight", "timer")
+    if useTimer and tEdge then setPhase("flight", "timer")
+    elseif fst == "flight" then setPhase("flight", "takeoff")
     elseif ignEdge then setPhase("start", "ignition")
     elseif useLi then
       if liEdge and ign ~= false then toWarm("low idle") end

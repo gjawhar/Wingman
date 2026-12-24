@@ -77,7 +77,7 @@ LIMITS = [  # (result key, limit, what)
 # Wingman memory limits, KB (Gihad 2026-12-22: about 10% above 4.0.0's 580/1,304 and 676/1,561).
 # (held after boot, peak in a flight). report_worst has a small history; it is held to the Gihad-shaped figures.
 MEM_LIMITS = {"shaped_like_gihad": (650, 1450), "report_worst": (650, 1450),
-              "big (1,000 flights, 599-row history)": (750, 1700)}
+              "big (1,000 flights, 599-row history)": (750, 1750)}   # peak 1,750: Gihad 2026-12-24 (4.2.0)
 SETS = {"shaped_like_gihad": dataset("shaped_like_gihad"), "report_worst": dataset("report_worst"),
         "big (1,000 flights, 599-row history)": big()}
 fails = 0

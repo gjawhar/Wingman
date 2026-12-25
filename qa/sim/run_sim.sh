@@ -295,6 +295,19 @@ PY
     $RUN getLog --port $PORT > "$OUT/log-flight.json" 2>&1
     $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-after.json" 2>&1
     FB=$(grep -o ',flight,' "$OUT/wm-before.json" | wc -l); FA=$(grep -o ',flight,' "$OUT/wm-after.json" | wc -l)
+    # 4.3.0: the graph pages themselves. "Show details" on the pop-up opens the changed reading;
+    # then the run-up page (bars, no graph) and full-throttle RPM, tapped in the Report's table.
+    $RUN press ENTER --port $PORT > /dev/null 2>&1; $RUN wait 4000 --port $PORT > /dev/null 2>&1; shot "16-detail-from-popup"
+    $RUN press RTN --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1; shot "16b-report"
+    $RUN touch 300 272 --port $PORT > /dev/null 2>&1; $RUN wait 4000 --port $PORT > /dev/null 2>&1; shot "17-detail-runup"
+    $RUN press RTN --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1
+    $RUN touch 300 302 --port $PORT > /dev/null 2>&1; $RUN wait 4000 --port $PORT > /dev/null 2>&1; shot "18-detail-ftrpm"
+    $RUN getLog --port $PORT > "$OUT/log-detail.json" 2>&1
+    note "detail loads in the log: $(grep -o 'loadFile([^)]*wm_detail[^)]*)' "$OUT/log-detail.json" "$OUT/sim.log" | sort | uniq -c | tr '\n' ' ')"
+    grep -qE '(attempt to|stack traceback|\.lua:[0-9]+:|Max instructions|Wingman failed to load)' "$OUT/log-detail.json" && FAILS="$FAILS detail-lua-error"
+    python3 -c 'import sys
+s = [open(p, "rb").read() for p in sys.argv[1:]]
+sys.exit(0 if len(set(s)) == len(s) else 1)' "$OUT/16-detail-from-popup.png" "$OUT/16b-report.png" "$OUT/17-detail-runup.png" "$OUT/18-detail-ftrpm.png" || FAILS="$FAILS detail-pages-not-opened"
     note "in-flight run: ${FSECS} s replay, M1_wm.csv flight rows $FB -> $FA"
     note "in-flight new rows: $(python3 -c 'import json,sys
 def rows(p):

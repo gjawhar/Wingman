@@ -788,6 +788,34 @@ if DIST_MODE then
     check("4.2.1: a page of another size never draws the old size's layout", hasT("Loading...") and not hasT("Plane power"))
     step(0.05, 6) paint()
     check("4.2.1: and shows Start laid out for its own size next", hasT("Plane power") and PH.sl.h == 480)
+    -- the independent tester's cases (2026-12-25): two pages of different sizes, the page
+    -- sliding out painted once more after the new one; a repaint only when it was asked for
+    local a, b, asked = widget, registered.create(), nil
+    local inv = lcd.invalidate
+    local function show(x, ww, hh) WIN_W, WIN_H = ww, hh asked = false return x == a and paint() or registered.paint(x) end
+    local function idle(x, ww, hh, dt, n)
+      for _ = 1, n do
+        clock = clock + dt
+        lcd.invalidate = function() end registered.wakeup(x == a and b or a)
+        lcd.invalidate = function() asked = true inv() end registered.wakeup(x)
+        if asked then drawn = {} show(x, ww, hh) end
+      end
+      lcd.invalidate = inv
+    end
+    show(a, 784, 294) idle(a, 784, 294, 0.05, 40)
+    drawn = {} show(b, 800, 480) show(a, 784, 294)
+    idle(b, 800, 480, 0.05, 12)
+    check("4.2.1: the old page painted last never leaves the new one on Loading", PH.d.h == 480 and b.waitAt == nil, tostring(PH.d.h) .. " " .. tostring(b.waitAt))
+    invalidates = 0
+    idle(b, 800, 480, 0.05, 40)
+    check("4.2.1: two pages of different sizes don't fight (idle repaints)", (invalidates or 0) <= 4, invalidates)
+    show(a, 784, 294) idle(a, 784, 294, 0.3, 12)
+    check("4.2.1: far-apart wakeups still get past Loading", PH.d.h == 294 and a.waitAt == nil, tostring(PH.d.h) .. " " .. tostring(a.waitAt))
+    a.peek = { phase = "flight", at = clock }
+    idle(a, 784, 294, 0.05, 20)
+    check("4.2.1: a hidden page never takes a peeked screen away", PH.d.phase == "flight" and a.waitAt == nil, tostring(PH.d.phase))
+    a.peek = nil
+    idle(a, 784, 294, 0.05, 20)
     WIN_W, WIN_H = kw, kh
     paint() step(0.05, 6)
   end

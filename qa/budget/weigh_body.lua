@@ -61,8 +61,8 @@ R.held_kb = collectgarbage("count") - kb0
 local function paintAt(W, H)
   WIN_W, WIN_H = W, H
   clock = clock + 1.1
-  local n1 = cnt(registered.paint, w2)            -- first paint at this size (layout measured)
-  clock = clock + 1.1
+  local n1 = cnt(registered.paint, w2)
+  for _=1,8 do clock = clock + 0.05 registered.wakeup(w2) end
   local n2 = cnt(registered.paint, w2)
   return math.max(n1, n2)
 end
@@ -105,7 +105,7 @@ do  -- 4.2: Start with the engine running (temps, voltage and RPM digits; was Wa
   local wm4 = 0
   for _, sz in ipairs({ { 800, 480 }, { 784, 294 } }) do
     WIN_W, WIN_H = sz[1], sz[2]
-    for _ = 1, 2 do clock = clock + 1.1; local k = cnt(registered.paint, w2); if k > wm4 then wm4 = k end end
+    for _ = 1, 2 do for _=1,8 do clock = clock + 0.05 registered.wakeup(w2) end local k = cnt(registered.paint, w2); if k > wm4 then wm4 = k end end
   end
   R.paint_warm = wm4   -- key kept for the report's history
 end
@@ -119,7 +119,7 @@ for i = 1, 240 do
   VAL.t1 = 150 + 70 * warm; VAL.t2 = 150 + 130 * warm
   VAL.volt = (i >= 100 and i < 104) and 7.6 or 7.9
   st(0.5, 2)
-  if i % 30 == 0 then WIN_W, WIN_H = 800, 480 local k = cnt(registered.paint, w2) if k > livePaint then livePaint = k end end
+  if i % 30 == 0 then WIN_W, WIN_H = 800, 480 registered.paint(w2) for _=1,8 do clock = clock + 0.05 registered.wakeup(w2) end local k = cnt(registered.paint, w2) if k > livePaint then livePaint = k end end
 end
 SW.live = false
 SW.kill = true; st(0.05, 40)

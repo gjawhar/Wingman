@@ -157,6 +157,7 @@ local function freshBoot()
   local m = assert(loadfile("main.lua"))()
   m.init()
   CORE = m.core or (m.M and m.M.core)
+  APPM = m.M
   WM = m.M   -- the app table; its .wm appears once Wingman loads
   W = REG.create()
   REG.read(W)
@@ -177,6 +178,11 @@ local function shot(name, w, h, note)
   CW, CH = w, h
   ops = {}
   W.winW, W.winH = w, h       -- the slot's size, known from earlier frames on the radio (4.0 Detail pixels)
+  if APPM and APPM.wmph then                      -- 4.2.1: the phase screens are laid out for the size last painted
+    REG.paint(W)
+    APPM.wmph.P.prepAt = nil
+    ops = {}
+  end
   REG.wakeup(W)
   REG.paint(W)
   local bg = DARK and "#2c2c2c" or "#dcdcdc"   -- Ethos's own screen colour behind the widget

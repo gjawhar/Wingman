@@ -620,6 +620,9 @@ end
 function ph.prepare(widget, now)
   local shown = ph.shown(widget)
   if shown == "report" then return end
+  -- The prepared screen is shared, so only the widget painted last prepares it: one on a
+  -- hidden page, or made and not painted yet, would swap in its own size or phase.
+  if P.painter ~= widget then return end
   -- laid out for the size last painted (ph.paint), never for a guess: a widget Ethos has
   -- made but not painted yet has no size, and this data is shared by every widget (Gihad's
   -- X20RS, 2026-12-25: such a widget laid Start out for 800x480 and the 784x294 page drew it)
@@ -939,14 +942,16 @@ function ph.paint(widget, w, h, shown)
   draw.rect(0, 0, w, h, p.bg)
   local tall = h >= 400
   local top = strip(widget, w, tall, p, shown) + (tall and 2 or 0)
-  P.winW, P.winH = w, h                            -- ph.prepare lays out for this size
+  P.painter, P.winW, P.winH = widget, w, h         -- ph.prepare works for this widget, at this size
   local d = P.d
   -- never another size's layout: it would run off the page, and a picture drawn past the
   -- bottom edge leaves a line there that no later paint clears
-  if not d or d.phase ~= shown or d.w ~= w or d.h ~= h then
+  if not d or d.phase ~= shown or d.w ~= w or d.h ~= h or (shown == "start" and not P.sl) then
+    widget.waitAt = widget.waitAt or os.clock()    -- wm_widget asks for a repaint until this clears
     draw.text(14, top + 10, "Loading...", p.sub, "s")
     return
   end
+  widget.waitAt = nil
   if shown == "start" then paintStart(widget, w, h, p, top, d)
   else paintFlight(widget, w, h, p, top, d) end
 end

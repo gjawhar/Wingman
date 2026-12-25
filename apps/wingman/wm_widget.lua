@@ -229,9 +229,23 @@ return function(M)
     if M.wmph and widget.curView == "report" and widget.winW then M.wmph.stripLayout(widget.winW, (widget.winH or 0) >= 400) end
     -- the phase screen's readings, on a tick the tracker did not sample and no history
     -- slice ran (each is a few k; 4f)
-    if M.wmph and wms.PHASE_VIEW and wms.PHASE_VIEW[widget.curView] and wm.S.lastTick ~= nowc and not wm.S.ld then
+    -- a page left on "Loading..." for half a second is prepared on a sampling tick too: with
+    -- wakeups far apart every tick samples, and it would wait for ever (tester, 4.2.1)
+    local phaseView = M.wmph and wms.PHASE_VIEW and wms.PHASE_VIEW[widget.curView]
+    local waited = phaseView and widget.waitAt and nowc - widget.waitAt or nil
+    if phaseView and not wm.S.ld and (wm.S.lastTick ~= nowc or (waited and waited > 0.5)) then
       M.wmph.prepare(widget, os.clock())
     end
+    -- a page showing "Loading..." asks for its repaint itself, until the real screen is drawn:
+    -- another page's last paint can take the shared screen back without anything changing.
+    -- Ten times a second, then once a second after 2 s (a history that won't load).
+    if waited then
+      local gap = (waited >= 0 and waited < 2) and 0.1 or 1
+      if not widget.waitAsked or nowc < widget.waitAsked or nowc - widget.waitAsked >= gap then
+        widget.waitAsked, widget.wantPaint = nowc, true
+        lcd.invalidate()
+      end
+    elseif widget.waitAt then widget.waitAt = nil end   -- another view now
     -- the pop-up's Show details button sends every widget to the Report
     if wm.S.wantId and wm.S.wantId ~= widget.wantSeen then
       widget.wantSeen = wm.S.wantId

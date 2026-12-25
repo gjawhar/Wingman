@@ -1462,6 +1462,35 @@ if DIST_MODE then   -- 4.3 (Gihad, 2026-12-25): graphs are the flight only, and 
       step(0.5, 400)
       check("4.3: with slow wakeups the history still loads and the flight is still recovered",
         wm.S.loadedKey ~= nil and FS[DD .. "M1_wm.csv"]:find("\n" .. ts .. ",flight,0,", 1, true) ~= nil and wm.S.lastTick >= clock - 1)
+      -- the page's readings are prepared all through a recovery
+      FS[DD .. "M1_wm.csv"] = table.concat(lines, "\n") .. "\n"
+      powerCycle() wm.S.loadedKey, wm.S.orphans = nil, nil
+      do
+        local gap, since, busy = 0, 0, 0
+        for _ = 1, 200 do
+          step(0.05, 1)
+          if wm.S.orphans then
+            busy = busy + 1
+            if wm.S.lastTick ~= clock and wm.S.loadedAt ~= clock then since = 0 else since = since + 1 end
+            gap = math.max(gap, since)
+          end
+        end
+        check("4.3: the page gets its turn during a recovery", busy > 5 and gap <= 6, busy .. " ticks, longest wait " .. gap)
+      end
+      -- the history opens but every read fails, wakeups a second apart: sampling goes on
+      do
+        powerCycle() wm.S.loadedKey, wm.S.orphans = nil, nil
+        local open0 = io.open
+        io.open = function(p, m)
+          local h, e = open0(p, m)
+          if h and (m or "r") == "r" and p:find("_wm.csv", 1, true) then h.read = function() error("card") end end
+          return h, e
+        end
+        local n = 0
+        for _ = 1, 20 do step(1, 1) if wm.S.lastTick == clock then n = n + 1 end end
+        io.open = open0
+        check("4.3: an unreadable history and slow wakeups never stop the sampling", n >= 9, n .. " of 20")
+      end
       FS[DD .. "M1_wm.csv"], FS[DD .. "M1_tidx.csv"] = hist, tidx
       powerCycle() wm.S.loadedKey = nil step(0.05, 60)
     end

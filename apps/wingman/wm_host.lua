@@ -1446,7 +1446,8 @@ function wm.wakeup(now)
   -- far apart the wakeups are; the page's own preparation waits too (S.loadedAt).
   local due = not (S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC)
   local sliceTurn = not (due and S.sliced)
-  S.sliced = false
+  local pageTurn = S.sampled and not due         -- the tick after a sample is the page's: its readings stay live
+  S.sliced, S.sampled = false, false
   if k and k ~= S.loadedKey and dir() then
     if S.resetKey ~= k then                       -- a new model: the tracker starts over, once
       resetTracker()
@@ -1463,7 +1464,7 @@ function wm.wakeup(now)
       -- history whose file predates the full-throttle rule)
       if not S.ld then S.lastTick, S.loadedAt = now, now end
       return
-    elseif not S.ld then
+    elseif not S.ld and sliceTurn then           -- a file that never reads must not take the sampling's turns
       local t = os.time()
       if S.loadTriedAt ~= t then                  -- a failing load is retried once a second, not 22 times
         S.loadTriedAt = t
@@ -1480,7 +1481,7 @@ function wm.wakeup(now)
   if not S.ld and k and S.loadedKey == k and (S.sj or S.setupKey ~= k) then setupStep() end
   if S.orphans and not S.ld then
     if S.orphans[1].key ~= nil and S.orphans[1].key ~= k then S.orphans = nil
-    elseif sliceTurn then
+    elseif sliceTurn and not pageTurn then
       orphanStep()
       S.sliced, S.loadedAt = true, now
       return
@@ -1490,7 +1491,7 @@ function wm.wakeup(now)
     if S.find and wm.cfg().on then findStep() end   -- a running sensor search uses the ticks between samples
     return
   end
-  S.lastTick = now
+  S.lastTick, S.sampled = now, true
   if S.oldFolder == nil then wm.oldFolderPresent() end      -- two stats, once per power-up, never in paint
   local c = wm.cfg()
   local t = os.time()

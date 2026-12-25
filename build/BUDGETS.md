@@ -16,8 +16,8 @@ steady and 10k for any tick, paint 10k, event 3k, settings page 8k. The older fi
 | --- | --- | --- | --- | --- |
 | Wingman | 650 KB | 1,450 KB | history shaped like the pilot's | `qa/budget/wm_4f.py` (Wingman repo) |
 | Wingman | 750 KB | 1,750 KB (was 1,700; Gihad 2026-12-24 for 4.2.0) | 1,000-flight log | same |
-| Flight Count | 225 KB | 325 KB (power-up, log read, other app's row, paints) | 220-flight made-up log | `qa/fc_mem.py` (Gihad 2026-12-23) |
-| Flight Count | 350 KB | 620 KB | 1,000-flight made-up log | same |
+| Flight Count | 225 KB | 380 KB (power-up, log read, other app's row, paints, a counted flight; was 325, Gihad 2026-12-25) | 220-flight made-up log | `qa/fc_mem.py` (Gihad 2026-12-23) |
+| Flight Count | 350 KB | 710 KB (was 620, Gihad 2026-12-25) | 1,000-flight made-up log | same |
 
 Wingman 4.1.1 measured 625/1,395 (pilot-shaped) and 721/1,690 (1,000 flights), held and
 peak after a settings and Compare visit (the check opens both before it measures). 10 KB of
@@ -30,8 +30,8 @@ flight peak rose about 2.8 KB for each KB held more (41 KB of padding added 114 
 third of the peak room it needs. Wingman 4.2.0 measured 628/1,419 and 724/1,710.
 
 Flight Count 4.0.1 measured 203/272 and 312/551. A run that also counts a flight peaks at
-343 KB (220) and 642 KB (1,000), mostly garbage from the append and re-read: reported by
-`qa/fc_mem.py`, not gated until a limit for it is approved.
+343 KB (220) and 642 KB (1,000), mostly garbage from the append and re-read. Since
+2026-12-25 (Gihad) the peak limits 380 / 710 KB cover that run too, and `qa/fc_mem.py` gates it.
 
 ## Instruction limits per callback
 

@@ -3,7 +3,7 @@
 # On simulated 26.2.2 Wingman sometimes stayed blank, with "create() error: attempt to call a
 # number value" on every frame. Runs a list of steps and counts those lines after each one.
 #   qa/sim/restart_check.sh <ethos-tools> <radio> <tag> "<folder=source ...>" "<widget keys>" "<steps>" [dataset]
-# Steps: place (put the widgets on the home screen), probe / measure / empty (run a macro),
+# Steps: place (put the widgets on the home screen), clear (take them off), probe / measure / empty (run a macro),
 #        reload (as after a power cycle), scripts (reload scripts), restart (stop and start the simulator),
 #        wait. Exit 1 when any step logs the fault. The full log is printed at the end.
 set -u
@@ -57,10 +57,13 @@ import json, sys
 m = json.load(open(sys.argv[1])); m = m.get("model", m); m["name"] = "QA PLANE"
 m["screens"] = [{"key": "full_screen", "widgets": [{"key": k, "title": False}]} for k in sys.argv[3:]]
 json.dump(m, open(sys.argv[2], "w"))
+m["screens"] = [{"key": "full_screen", "widgets": []}]
+json.dump(m, open(sys.argv[2].replace("placed", "cleared"), "w"))
 PY
 for s in $STEPS; do
   case $s in
     place) r applyModelJson "$OUT/placed.json" > /dev/null 2>&1 ;;
+    clear) r applyModelJson "$OUT/cleared.json" > /dev/null 2>&1 ;;
     probe|measure) r startMacro /macros/qa_$s.lua 60000 > /dev/null 2>&1 ;;
     empty) r startMacro /macros/empty.lua 60000 > /dev/null 2>&1 ;;
     reload) r reload all > /dev/null 2>&1 ;;

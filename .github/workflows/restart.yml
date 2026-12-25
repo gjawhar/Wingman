@@ -18,16 +18,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { tag: wm-plain,     apps: "Wingman=dist/Wingman", keys: flcnt20, steps: "place reload reload reload reload" }
-          - { tag: wm-macro,     apps: "Wingman=dist/Wingman", keys: flcnt20, steps: "place measure reload measure reload probe reload reload" }
-          - { tag: wm-data,      apps: "Wingman=dist/Wingman", keys: flcnt20, steps: "place measure reload measure reload probe reload reload", seed: qa/datasets/out/shaped_like_gihad }
-          - { tag: wm-macro-old, apps: "Wingman=dist/Wingman", keys: flcnt20, steps: "place measure reload measure reload probe reload reload", fw: "26.2.1" }
-          - { tag: wm-restart,   apps: "Wingman=dist/Wingman", keys: flcnt20, steps: "place measure restart restart measure restart" }
-          - { tag: tiny-plain,   apps: "QATiny=qa/sim/tiny", keys: qatiny, steps: "place reload reload reload reload" }
-          - { tag: tiny-macro,   apps: "QATiny=qa/sim/tiny", keys: qatiny, steps: "place empty reload empty reload measure reload reload" }
-          - { tag: fc-macro,     apps: "FlightCount4=qa/fixtures/FlightCount-4.0.0", keys: flcnt40, steps: "place measure reload measure reload empty reload reload" }
-          - { tag: tt-macro,     apps: "ThrowTrn=../tt/ThrowTrn", keys: thrwtrn, steps: "place measure reload measure reload empty reload reload" }
-          - { tag: nf-macro,     apps: "NiceFlt=../nf/NiceFlt", keys: niceflt, steps: "place measure reload measure reload empty reload reload" }
+          - { tag: tiny-reload-26.2.1, apps: "QATiny=qa/sim/tiny", keys: "qatiny", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.1" }
+          - { tag: wm-reload-26.2.1, apps: "Wingman=dist/Wingman", keys: "flcnt20", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.1" }
+          - { tag: fc-reload-26.2.1, apps: "FlightCount4=qa/fixtures/FlightCount-4.0.0", keys: "flcnt40", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.1" }
+          - { tag: tt-reload-26.2.1, apps: "ThrowTrn=../tt/ThrowTrn", keys: "thrwtrn", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.1" }
+          - { tag: nf-reload-26.2.1, apps: "NiceFlt=../nf/NiceFlt", keys: "niceflt", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.1" }
+          - { tag: tiny-reload-26.2.2, apps: "QATiny=qa/sim/tiny", keys: "qatiny", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.2" }
+          - { tag: wm-reload-26.2.2, apps: "Wingman=dist/Wingman", keys: "flcnt20", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.2" }
+          - { tag: fc-reload-26.2.2, apps: "FlightCount4=qa/fixtures/FlightCount-4.0.0", keys: "flcnt40", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.2" }
+          - { tag: tt-reload-26.2.2, apps: "ThrowTrn=../tt/ThrowTrn", keys: "thrwtrn", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.2" }
+          - { tag: nf-reload-26.2.2, apps: "NiceFlt=../nf/NiceFlt", keys: "niceflt", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.2" }
+          - { tag: all-tt-nf-reload-26.2.1, apps: "Wingman=dist/Wingman FlightCount4=qa/fixtures/FlightCount-4.0.0 ThrowTrn=../tt/ThrowTrn NiceFlt=../nf/NiceFlt", keys: "flcnt20 flcnt40 thrwtrn niceflt", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.1" }
+          - { tag: all-tt-nf-reload-26.2.2, apps: "Wingman=dist/Wingman FlightCount4=qa/fixtures/FlightCount-4.0.0 ThrowTrn=../tt/ThrowTrn NiceFlt=../nf/NiceFlt", keys: "flcnt20 flcnt40 thrwtrn niceflt", steps: "place reload reload reload reload reload reload reload reload", fw: "26.2.2" }
+          - { tag: tiny-restart-26.2.2, apps: "QATiny=qa/sim/tiny", keys: "qatiny", steps: "place restart restart restart restart restart restart", fw: "26.2.2" }
+          - { tag: tt-restart-26.2.2, apps: "ThrowTrn=../tt/ThrowTrn", keys: "thrwtrn", steps: "place restart restart restart restart restart restart", fw: "26.2.2" }
+          - { tag: wm-restart-26.2.2, apps: "Wingman=dist/Wingman", keys: "flcnt20", steps: "place restart restart restart restart restart restart", fw: "26.2.2" }
+          - { tag: tiny-clear-26.2.2, apps: "QATiny=qa/sim/tiny", keys: "qatiny", steps: "place clear reload place clear reload place clear reload place clear reload place", fw: "26.2.2" }
+          - { tag: tiny-scripts-26.2.2, apps: "QATiny=qa/sim/tiny", keys: "qatiny", steps: "place scripts scripts scripts scripts scripts scripts", fw: "26.2.2" }
     env:
       TZ: UTC
       GITHUB_TOKEN: ${{ github.token }}
@@ -39,9 +46,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: git clone -q --depth 1 https://github.com/FrSkyRC/ethos-tools.git ../ethos-tools
-      - if: startsWith(matrix.tag, 'tt')
+      - if: contains(matrix.tag, 'tt')
         run: git clone -q --depth 1 https://github.com/gjawhar/DLGThrowTrainer.git ../tt
-      - if: startsWith(matrix.tag, 'nf')
+      - if: contains(matrix.tag, 'nf')
         run: git clone -q --depth 1 https://github.com/gjawhar/NiceFlight.git ../nf
       - uses: actions/cache@v4
         with:
@@ -49,3 +56,10 @@ jobs:
           key: ethos-sim-X20RS-restart-${{ matrix.fw || '26.2.2' }}
       - run: pip install -q -r tools/requirements.txt && python3 tools/build.py wingman && python3 qa/datasets/gen.py
       - run: qa/sim/restart_check.sh ../ethos-tools X20RS "${{ matrix.tag }}" "${{ matrix.apps }}" "${{ matrix.keys }}" "${{ matrix.steps }}" ${{ matrix.seed }}
+  releases:
+    name: Restart, releases on offer
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -s -H "Authorization: Bearer ${{ github.token }}" "https://api.github.com/repos/FrSkyRC/ETHOS-Feedback-Community/releases?per_page=12" \
+            | python3 -c 'import json,sys; [print("REL", r["tag_name"], r["published_at"], "pre" if r["prerelease"] else "", "\n", r["body"][:3500]) for r in json.load(sys.stdin) if r["tag_name"].startswith("26.")]'

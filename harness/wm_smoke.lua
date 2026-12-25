@@ -773,6 +773,24 @@ if DIST_MODE then
   VAL.rpm = 0
   step(0.25, 24)
   check("4.1: the engine stopping on the ground goes back to Start", wm.phase() == "start", wm.phase())
+  do  -- 4.2.1 (Gihad's X20RS, 2026-12-25): a widget Ethos has made but not painted yet never
+      -- lays the shared Start out for a size nobody asked for
+    local PH = app.wmph.P
+    local kw, kh = WIN_W, WIN_H
+    WIN_W, WIN_H = 784, 294
+    paint() step(0.05, 6) paint()
+    local fresh = registered.create()
+    for _ = 1, 8 do clock = clock + 0.05 registered.wakeup(fresh) end
+    check("4.2.1: a widget not painted yet leaves the layout at the painted size", PH.sl and PH.sl.w == 784 and PH.sl.h == 294,
+      PH.sl and (PH.sl.w .. "x" .. PH.sl.h))
+    WIN_W, WIN_H = 800, 480
+    paint()
+    check("4.2.1: a page of another size never draws the old size's layout", hasT("Loading...") and not hasT("Plane power"))
+    step(0.05, 6) paint()
+    check("4.2.1: and shows Start laid out for its own size next", hasT("Plane power") and PH.sl.h == 480)
+    WIN_W, WIN_H = kw, kh
+    paint() step(0.05, 6)
+  end
   -- fuel from a flow sensor (ml/min) is added up in every phase, a peek at another phase
   -- doesn't pause it, and a new engine run starts at zero (build review, 4.1)
   -- 4.1.1 (W-25, Gihad 2026-12-23): the low idle switch and the picked timer move the

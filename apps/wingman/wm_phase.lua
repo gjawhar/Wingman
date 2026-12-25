@@ -620,9 +620,14 @@ end
 function ph.prepare(widget, now)
   local shown = ph.shown(widget)
   if shown == "report" then return end
+  -- laid out for the size last painted (ph.paint), never for a guess: a widget Ethos has
+  -- made but not painted yet has no size, and this data is shared by every widget (Gihad's
+  -- X20RS, 2026-12-25: such a widget laid Start out for 800x480 and the 784x294 page drew it)
+  local w, h = P.winW, P.winH
+  if not (w and h) then return end
   local t = os.clock()
-  if P.prepAt and t >= P.prepAt and t - P.prepAt < PREP_SEC and P.prepPhase == shown and P.prepW == widget.winW then return end
-  P.prepAt, P.prepPhase, P.prepW = t, shown, widget.winW
+  if P.prepAt and t >= P.prepAt and t - P.prepAt < PREP_SEC and P.prepPhase == shown and P.prepW == w and P.prepH == h then return end
+  P.prepAt, P.prepPhase, P.prepW, P.prepH = t, shown, w, h
   local c = wm.cfg()
   local lv = wm.live() or {}
   local has = wm.has()
@@ -640,7 +645,7 @@ function ph.prepare(widget, now)
   -- (yellow), under 7.4 V very low (red)
   d.rxLevel = d.rxv ~= nil and (d.rxv < 7.4 and "vlow" or d.rxv < 7.6 and "low") or nil
   d.rxLow = d.rxLevel ~= nil
-  local w, h = widget.winW or 800, widget.winH or 480
+  d.w, d.h = w, h
   local tall = h >= 400
   ph.stripLayout(w, tall)
   local top = (tall and 34 or 26) + (tall and 10 or 8)
@@ -741,7 +746,7 @@ function ph.prepare(widget, now)
   same(5, d.txv and math.floor(d.txv * 10 + 0.5)) same(6, d.rpm and math.floor(d.rpm / 100))
   same(7, d.t1 and math.floor(d.t1 + 0.5)) same(8, d.t2 and math.floor(d.t2 + 0.5)) same(9, d.big)
   same(10, d.label) same(11, d.sub) same(12, d.mode) same(13, d.msg) same(14, P.pic ~= nil) same(15, P.name)
-  same(16, widget.winW) same(17, d.state) same(18, d.rxLevel) same(19, d.cyl) same(20, widget.winH)
+  same(16, w) same(17, d.state) same(18, d.rxLevel) same(19, d.cyl) same(20, h)
   if changed then P.dver = (P.dver or 0) + 1 end
 end
 
@@ -934,8 +939,11 @@ function ph.paint(widget, w, h, shown)
   draw.rect(0, 0, w, h, p.bg)
   local tall = h >= 400
   local top = strip(widget, w, tall, p, shown) + (tall and 2 or 0)
+  P.winW, P.winH = w, h                            -- ph.prepare lays out for this size
   local d = P.d
-  if not d or d.phase ~= shown then
+  -- never another size's layout: it would run off the page, and a picture drawn past the
+  -- bottom edge leaves a line there that no later paint clears
+  if not d or d.phase ~= shown or d.w ~= w or d.h ~= h then
     draw.text(14, top + 10, "Loading...", p.sub, "s")
     return
   end

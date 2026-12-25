@@ -5,6 +5,7 @@ on:
   push:
     branches-ignore: [main]
     paths:
+      - "qa/sim/macros/qa_picture.lua"
       - "apps/wingman/wm_phase.lua"
       - "apps/wingman/wm_widget.lua"
       - "qa/sim/page_check.sh"
@@ -44,8 +45,8 @@ jobs:
       - name: Page away and back
         run: qa/sim/run_page_check.sh ../ethos-tools X20RS ../wm/dist/Wingman ${{ matrix.tag }}
       - if: always()
-        run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-other-page-away-0.png pg-${{ matrix.tag }}-other-page-moved.png
+        run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-other-page-a-0.png pg-${{ matrix.tag }}-other-page-b-0.png
       - if: always()
-        run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-other-page-early-2-1.png pg-${{ matrix.tag }}-other-page-settled-2.png
+        run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-other-page-a-early-2-1.png pg-${{ matrix.tag }}-other-page-b-early-2-1.png
       - if: always()
-        run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-two-wingman-early-2-1.png pg-${{ matrix.tag }}-two-wingman-settled-2.png
+        run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-two-wingman-a-early-2-1.png pg-${{ matrix.tag }}-two-wingman-b-early-2-1.png

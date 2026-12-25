@@ -4,7 +4,7 @@
 # Start too big for a moment on coming back and left a line under the plane's picture.
 # Uses a made-up picture and model. The simulator must be running (called by the upgrade run).
 #   qa/sim/page_check.sh <ethos-tools> <port> <radio root> <model.json> <out dir> <tag>
-# Prints one line per layout set; exit 1 when a settled screen differs from the first one.
+# Prints one line per layout set; exit 1 when a settled page differs from its first time.
 set -u
 ET="$1"; PORT="$2"; ST="$3"; MODEL="$4"; OUT="$5"; TAG="$6"
 RUN="node $ET/simulation/run_wasm.js"
@@ -32,58 +32,50 @@ m["screens"] = [first, {"key": "full_screen", "widgets": [dict(wm)]}]
 json.dump(m, open(sys.argv[2], "w"))
 PY
   $RUN applyModelJson "$OUT/model-page-$SET.json" --port $PORT > "$OUT/apply-page.json" 2>&1
-  $RUN wait 6000 --port $PORT > /dev/null 2>&1
-  grab() { $RUN screenshot "$OUT/pg-$TAG-$SET-$1.png" --port $PORT > /dev/null 2>&1; }
-  same() { python3 - "$OUT/pg-$TAG-$SET-$1.png" "$OUT/pg-$TAG-$SET-$2.png" <<'PY'
+  $RUN wait 3000 --port $PORT > /dev/null 2>&1
+  # Wingman looks for the picture once: restart it now that the model has one
+  $RUN reload all --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1
+  $RUN press ENTER --port $PORT > /dev/null 2>&1; sleep 1; $RUN press RTN --port $PORT > /dev/null 2>&1; sleep 1
+  $RUN wait 9000 --port $PORT > /dev/null 2>&1
+  grab() { $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; $RUN screenshot "$OUT/pg-$TAG-$SET-$1.png" --port $PORT > /dev/null 2>&1; }
+  differ() { python3 - "$OUT/pg-$TAG-$SET-$1.png" "$OUT/pg-$TAG-$SET-$2.png" <<'PY'
 import sys
 from PIL import Image, ImageChops
 a, b = [Image.open(f).convert("L") for f in sys.argv[1:]]
-w, h = a.size; box = (0, int(h * 0.17), w, int(h * 0.87))
+w, h = a.size; box = (0, int(h * 0.17), w, int(h * 0.87))      # without the clock and the top bar
 d = ImageChops.difference(a.crop(box), b.crop(box)).point(lambda v: 255 if v > 24 else 0)
-sys.exit(0 if d.histogram()[255] <= 2000 else 1)
+print(d.histogram()[255])
 PY
   }
-  page() { $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1
-           case "$KEY" in swipe*) $RUN $KEY --port $PORT ;; *) $RUN press $KEY --port $PORT ;; esac > "$OUT/page-key.txt" 2>&1; }
-  # the key that turns the page is not the same on every simulator: use the first that moves it
-  TRIED=""; $RUN wait 4000 --port $PORT > /dev/null 2>&1; grab away-0
-  for KEY in PAGE_DOWN PAGE_UP PAGE_DN PAGEDN PAGE_NEXT PAGE_PREV RIGHT PAGE "swipe 700 240 100 240"; do
-    page; $RUN wait 2500 --port $PORT > /dev/null 2>&1; grab moved
-    same away-0 moved || break
-    TRIED="$TRIED [$KEY: $(tr '\n' ' ' < "$OUT/page-key.txt" | tail -c 160)]"; KEY=""
+  go() { $RUN $1 --port $PORT > "$OUT/page-key.txt" 2>&1; }
+  if [ $SET = other-page ]; then
+    mkdir -p "$ST/macros"; cp qa/sim/macros/qa_picture.lua "$ST/macros/"
+    $RUN startMacro /macros/qa_picture.lua 10000 --port $PORT > "$OUT/pic.json" 2>&1
+    echo "$(grep -oE 'QA PICTURE[^"]*' "$OUT/pic.json" | tail -1)"
+  fi
+  # a = the page shown first, b = the other one. Use the first way that turns the page and back.
+  grab a-0; KEY=""; TRIED=""
+  for PAIR in "press PAGE 100|press PAGE 100" "press PAGE 100|press PAGE 700" "press PAGE 700|press PAGE 100" \
+              "swipe 100 240 700 240|swipe 700 240 100 240" "swipe 700 240 100 240|swipe 100 240 700 240" \
+              "swipe 20 300 780 300|swipe 780 300 20 300" "swipe 780 300 20 300|swipe 20 300 780 300"; do
+    grab a-0; go "${PAIR%|*}"; R1=$(tr '\n' ' ' < "$OUT/page-key.txt" | head -c 200)
+    $RUN wait 5000 --port $PORT > /dev/null 2>&1; grab b-0; D1=$(differ a-0 b-0)
+    go "${PAIR#*|}"; $RUN wait 5000 --port $PORT > /dev/null 2>&1; grab back; D2=$(differ b-0 back)
+    TRIED="$TRIED [$PAIR: $D1, $D2 px, $R1]"
+    [ "${D1:-0}" -gt 2000 ] && [ "${D2:-0}" -gt 2000 ] && { KEY="$PAIR"; break; }
   done
-  echo "$TAG $SET: page key '$KEY'"
-  [ -n "$KEY" ] || { echo "$TAG $SET: no key turns the page; tried$TRIED; cli: $($RUN --help 2>&1 | grep -iE 'press|key|swipe|drag|page' | tr '\n' ' ' | head -c 700); src: $(grep -ohE "['\"]?[A-Z_]*PAGE[A-Z_]*['\"]?" $ET/simulation/*.js $ET/simulation/tests/*.py 2>/dev/null | sort -u | tr '\n' ' ' | head -c 300)"; BAD=1; continue; }
-  $RUN wait 4000 --port $PORT > /dev/null 2>&1; $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; grab settled-0
+  [ -n "$KEY" ] || { echo "$TAG $SET: nothing turns the page; tried$TRIED"; BAD=1; continue; }
+  A=""; B=""; E=""; WORST=0
   for i in 1 2 3 4; do
-    page; $RUN wait 1500 --port $PORT > /dev/null 2>&1
-    [ $i = 1 ] && grab away-1
-    page
-    for k in 1 2 3 4 5; do grab "early-$i-$k"; done
-    $RUN wait 4000 --port $PORT > /dev/null 2>&1; $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; grab "settled-$i"
+    for side in b a; do
+      [ $side = b ] && go "${KEY%|*}" || go "${KEY#*|}"
+      for k in 1 2 3; do grab "$side-early-$i-$k"; E="$E $(differ $side-0 $side-early-$i-$k)"; done
+      $RUN wait 5000 --port $PORT > /dev/null 2>&1; grab "$side-$i"; D=$(differ $side-0 $side-$i)
+      [ $side = a ] && A="$A $D" || B="$B $D"
+      [ "${D:-99999}" -gt "$WORST" ] && WORST=${D:-99999}
+    done
   done
-  python3 - "$OUT" "$TAG" "$SET" <<'PY' || BAD=1
-import glob, sys
-from PIL import Image, ImageChops
-out, tag, st = sys.argv[1:]
-def load(n):
-    im = Image.open("%s/pg-%s-%s-%s.png" % (out, tag, st, n)).convert("RGB")
-    w, h = im.size
-    return im.crop((0, int(h * 0.17), w, int(h * 0.87)))     # without the clock and the top bar
-def diff(a, b):
-    d = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 24 else 0)
-    return d.histogram()[255], d.getbbox()
-try:
-    ref = load("settled-0")
-    away, _ = diff(ref, load("away-0"))
-    res = [diff(ref, load("settled-%d" % i)) for i in range(1, 5)]
-    early = [diff(ref, load("early-%d-%d" % (i, k)))[0] for i in range(1, 5) for k in range(1, 6)]
-except Exception as e:
-    print("%s %s: no result (%s)" % (tag, st, e)); sys.exit(1)
-moved = away > 2000                                       # the page really changed
-print("%s %s: page moved %s; settled differs from the first by %s px; early frames differ by %s px"
-      % (tag, st, moved, [r[0] for r in res], early), "where", [r[1] for r in res if r[0]][:2])
-sys.exit(0 if moved and max(r[0] for r in res) <= 20 else 1)
-PY
+  echo "$TAG $SET: page turned by '$KEY'; settled pages differ from the first time by: a$A, b$B px; right after turning (b, a, three frames each):$E px"
+  [ "$WORST" -le 20 ] || BAD=1
 done
 exit $BAD

@@ -216,10 +216,10 @@ jobs:
         run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py u2-from-after-settings.png u4-to-after-settings.png
       - name: Screenshots as notes, paging (4.2.1), the old build and this one
         if: always()
-        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py pg-from-other-page-settled-2.png pg-to-other-page-settled-2.png
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py pg-from-two-wingman-b-2.png pg-to-two-wingman-b-2.png
       - name: Screenshots as notes, paging with two Wingman pages (4.2.1)
         if: always()
-        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py pg-from-two-wingman-early-2-1.png pg-to-two-wingman-early-2-1.png
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py pg-from-two-wingman-a-early-2-1.png pg-to-two-wingman-a-early-2-1.png
       - name: Screenshots as notes, bench phases 1 (4.1.1)
         if: always()
         run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py b1-low-idle-on.png b2-timer-running.png

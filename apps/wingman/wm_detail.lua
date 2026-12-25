@@ -32,10 +32,20 @@ local function changeNote(d)
   return now .. (steady and " Moving this way for 3 flights." or " In and out over the last 3 flights.")
 end
 
+-- An alarm limit reached colours both cylinders (and the sag, for the voltage) red, whatever
+-- the usual range says: the words name the limit, not the range.
+local function limitNote(d)
+  if d.key == "sag" then return "The voltage reached its limit in this flight." end
+  if d.limit and d.raw and d.raw >= d.limit then return "Reached the temperature limit." end
+  if d.limit and d.other and d.other >= d.limit then return "The other cylinder reached the temperature limit." end
+  return "The temperature limit was reached in this flight."
+end
+
 -- What this flight's colour means, in words, for every status (Gihad, 2026-12-25: a colour
 -- means nothing to anyone without them). Worked out once, with the plot, in wakeup.
 local function statusNote(d)
   if d.hint then return d.hint, true end
+  if d.word == "Limit reached" then return limitNote(d), true end
   if d.colour == "yellow" or d.colour == "red" then return changeNote(d), true end
   if d.colour == "green" then
     if not (d.raw and d.range) then return nil end
@@ -99,7 +109,7 @@ function D.paint(widget, w, h, p)
   end
   local flagged = d.colour == "yellow" or d.colour == "red"
   local head = d.label .. ", flight " .. tostring(d.number) .. ": " .. d.value
-  if d.range then head = head .. (d.learnN and ", so far " or ", usual ") .. d.usual end
+  if d.range then head = head .. (d.learning and ", so far " or ", usual ") .. d.usual end
   -- the numbers are the point of the title: a smaller font before it is cut (design);
   -- measured once per size and kept on the cached detail, like the label widths
   local tf = d.titleFont
@@ -129,7 +139,7 @@ function D.paint(widget, w, h, p)
       local yBot = py + ph - plot.band[1] * ph
       draw.rect(px, yTop, pw, math.max(2, yBot - yTop), p.tile)
       draw.text(px + pw + 12, yTop - 2, d.usual, p.sub, "xs")
-      draw.text(px + pw + 12, yTop + 14, d.learnN and "Range so far" or "Usual range", p.sub, "xs")
+      draw.text(px + pw + 12, yTop + 14, d.learning and "Range so far" or "Usual range", p.sub, "xs")
     end
     if plot.limitF then
       local ly = py + ph - plot.limitF * ph
@@ -204,11 +214,11 @@ function D.paint(widget, w, h, p)
     if rng then
       -- the usual range edges in green, over the bars, so they read as the normal lines;
       -- grey while learning: nothing is judged against them yet
-      local edge = d.learnN and p.sub or p.acc
+      local edge = d.learning and p.sub or p.acc
       draw.rect(px, g0, pw, 2, edge)
       draw.rect(px, g1 - 1, pw, 2, edge)
       draw.text(px + pw + 12, g0 - 4, d.usual, edge, "xsb")
-      draw.text(px + pw + 12, g0 + 12, d.learnN and "Range so far" or "Usual range", p.sub, "xs")
+      draw.text(px + pw + 12, g0 + 12, d.learning and "Range so far" or "Usual range", p.sub, "xs")
     end
   elseif d.noBars then
     -- where the bars would be: one line, at the "Last N flights" size, no range lines (design)
@@ -251,6 +261,10 @@ local PLOT_SEGMENTS = 150
 function D.preparePlot(d)
   local n, of = string.match(d.word or "", "^Learning (%d+) of (%d+)$")
   d.learnN, d.learnOf = tonumber(n), tonumber(of)
+  -- still learning whatever this flight's own word is (no run-up, a limit, no data, a flight
+  -- cut short): fewer than H.LEARNING flights before it, and it was not compared
+  local compared = d.colour == "green" or string.find(d.word or "", "^Up ") or string.find(d.word or "", "^Down ")
+  d.learning = d.learnN ~= nil or (not compared and d.seen ~= nil and d.seen < H.LEARNING)
   d.note, d.noteStrong = statusNote(d)
   local T, V, np = d.pt or {}, d.pv or {}, d.np or 0
   d.pointCount = np

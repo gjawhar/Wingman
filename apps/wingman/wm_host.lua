@@ -574,6 +574,7 @@ local function pickSlot()
 end
 
 local function startTrace(now)
+  if S.loadedKey ~= key() then scanSlots() end   -- the history can't be read: the files still say what they hold
   S.slot = pickSlot()
   S.traceLines, S.countedMarked = 0, false
   local path = tracePath(S.slot)
@@ -795,9 +796,16 @@ local function slotFor(ts)
   -- flight's time): take the trace whose engine start is the latest one within the hour
   -- before the count, which is this flight's.
   scanSlots()
+  -- a marker that names another flight on record makes the file that flight's: never show
+  -- it here (this flight's own file may be missing). The latest rows are enough.
+  local taken, rows = {}, H.rows()
+  for i = #rows, math.max(1, #rows - 40), -1 do
+    if rows[i].kind == "flight" then taken[rows[i].ts] = true end
+  end
   local best, bestTs = nil, nil
   for slot = 1, wm.SLOTS do
     local start = S.slotTs[slot]
+    if taken[S.slotMarker[slot] or 0] then start = nil end
     if start and start > 0 and start <= ts and ts - start <= 3600 and (bestTs == nil or start > bestTs) then
       best, bestTs = slot, start
     end
@@ -1822,7 +1830,8 @@ function wm.buildReport()
   -- ranges as they were before this flight: the row index minus one, one pass for all metrics
   local idx = nil
   for i, r in ipairs(H.rows()) do if r == row then idx = i break end end
-  local before = idx and H.rangesAll(idx - 1) or {}
+  local before, seen = {}, {}
+  if idx then before, seen = H.rangesAll(idx - 1) end
   local v = core.view()
   for _, m in ipairs(H.METRICS) do
     local k = m.key
@@ -1838,7 +1847,7 @@ function wm.buildReport()
       local rng = before[k]
       local label = rowLabel(m, cyl, has)
       rows[#rows + 1] = { key = k, label = label, value = wm.fmtValue(k, row.v[k]), usual = wm.fmtRange(k, rng),
-                          word = st.word, colour = st.colour, raw = row.v[k], range = rng }
+                          word = st.word, colour = st.colour, raw = row.v[k], range = rng, seen = seen[k] or 0 }
       if st.colour == "yellow" or st.colour == "red" then changes[#changes + 1] = k end
     end
   end
@@ -1879,7 +1888,9 @@ local function flightFrom(tc, rep)
   if not tr or tr.n < 1 or tc.air then return 1 end
   local T, from = tr.t, nil
   if rep.complete and (rep.dur or 0) > 0 then from = (T[tr.n] or 0) - rep.dur
-  elseif tc.countedIn then from = tc.countedIn - (tonumber(core.cfg().delay) or 0) end
+    if from < -10 then from = nil end            -- a file cut at its row limit ends before the flight did
+  end
+  if not from and tc.countedIn then from = tc.countedIn - (tonumber(core.cfg().delay) or 0) end
   if not from then return 1 end
   local lo, hi = 1, tr.n                       -- times only grow: halve, don't walk
   while lo < hi do
@@ -1924,8 +1935,13 @@ function wm.buildDetail(k, rep)
       if a and b then np = np + 1 pt[np] = T[i] pv[np] = (b > a) and (b - a) or (a - b) end
     end
   end
-  local limit = nil
-  if k == "t1max" or k == "t2max" then limit = rep.tempLimit end
+  local limit, other = nil, nil
+  if k == "t1max" or k == "t2max" then
+    limit = rep.tempLimit
+    for _, r in ipairs(rep.rows) do                  -- the other cylinder: a limit it reached colours both
+      if (r.key == "t1max" or r.key == "t2max") and r.key ~= k then other = r.raw end
+    end
+  end
   if k == "sag" then limit = rep.voltLimit end
   local idx = 0
   for i, c in ipairs(rep.changes) do if c == k then idx = i end end
@@ -1960,6 +1976,7 @@ function wm.buildDetail(k, rep)
   end
   local d = { key = k, label = info.label, hint = hint, value = info.value, usual = info.usual, word = info.word, colour = info.colour,
            range = info.range, pt = pt, pv = pv, np = np, limit = limit, trend = trend, noBars = noBars, raw = info.raw,
+           seen = info.seen, other = other,
            changeIndex = idx, changeCount = #rep.changes, changes = rep.changes, number = rep.number, complete = rep.complete }
   if wm.preparePlot then wm.preparePlot(d) end   -- the screen's plot, built here so paint only draws
   return d

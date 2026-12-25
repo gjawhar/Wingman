@@ -1391,6 +1391,76 @@ if DIST_MODE then   -- 4.3 (Gihad, 2026-12-25): graphs are the flight only, and 
     { "Not compared: this flight was not recorded to the end.", { word = "Not compared", colour = "grey", complete = false } },
     { "Not compared: no reading for this flight.", { word = "Not compared", colour = "grey" } },
   }
+  -- a limit names the limit, whatever the usual range says (tester, 2026-12-25)
+  for _, c in ipairs({
+    { "Reached the temperature limit.", { key = "t2max", word = "Limit reached", colour = "red", raw = 390, limit = 375, other = 220, range = R, trend = tr(390, 390, 390, 390) } },
+    { "The other cylinder reached the temperature limit.", { key = "t1max", word = "Limit reached", colour = "red", raw = 15, limit = 375, other = 390, range = R, trend = tr(15, 15, 15, 15) } },
+    { "The temperature limit was reached in this flight.", { key = "t1max", word = "Limit reached", colour = "red", raw = 15, limit = 375, range = R } },
+    { "The voltage reached its limit in this flight.", { key = "sag", word = "Limit reached", colour = "red", raw = 15, range = R } },
+  }) do cases[#cases + 1] = c end
+  -- still learning, whatever this flight's own word is: nothing on its page is green
+  for _, c in ipairs({ { "No run-up", "grey" }, { "Not compared", "grey" }, { "Limit reached", "red" }, { "No data", "yellow" } }) do
+    local x = { word = c[1], colour = c[2], range = R, seen = 3 }
+    note(x)
+    local y = { word = c[1], colour = c[2], range = R, seen = 5 }
+    note(y)
+    check("4.3: " .. c[1] .. " while learning: range so far, not usual", x.learning == true and y.learning == false, tostring(x.learning) .. " " .. tostring(y.learning))
+  end
+  do  -- a compared flight is never drawn as learning
+    local x = { word = "Normal", colour = "green", raw = 12, range = R, seen = 3 }
+    note(x)
+    check("4.3: a compared flight keeps its usual range", x.learning == false, tostring(x.learning))
+  end
+  -- on the real page: a limit reached two flights in: the range is so far, not usual
+  do
+    local rep = wm.report()
+    local row for _, r in ipairs(rep.rows) do if r.key == "t2max" then row = r end end
+    local keep = { row.word, row.colour, row.raw, row.seen }
+    row.word, row.colour, row.raw, row.seen = "Limit reached", "red", row.raw, 2
+    wm.S.detailCache = nil
+    widget.detailKey = "t2max"
+    step(0.05, 80) paint() step(0.05, 6) paint()     -- its timeline is read back first
+    check("4.3: a limit on an early flight: the page says so far", drew("Range so far") and not drew("Usual range"), wms.view(widget) .. ": " .. table.concat(drawn, " / "))
+    row.word, row.colour, row.raw, row.seen = keep[1], keep[2], keep[3], keep[4]
+    wm.S.detailCache = nil
+  end
+  -- the last flight's own file is gone: another flight's graph is not shown in its place
+  do
+    local ts = wm.report().ts
+    local gone, at
+    for i = 1, 6 do
+      local t = FS[DD .. "M1_t" .. i .. ".csv"]
+      if t and t:find("#counted," .. ts, 1, true) then gone, at = t, i end
+    end
+    check("4.3: the last flight has its file", at ~= nil)
+    FS[DD .. "M1_t" .. at .. ".csv"] = nil
+    powerCycle() step(0.05, 60)
+    local tr = wm.traceFor(ts)
+    check("4.3: a missing file shows no graph, never another flight's", tr == nil, tr and tr.n)
+    -- the history can't be read since power-up: a bench run still finds a slot that is no flight's
+    local before = {}
+    for i = 1, 6 do before[i] = FS[DD .. "M1_t" .. i .. ".csv"] end
+    FS[DD .. "M1_t" .. at .. ".csv"] = gone
+    before[at] = gone
+    powerCycle() step(0.05, 60)
+    ground()                                       -- the engine runs; then the card forgets what it holds
+    wm.S.loadedKey, wm.S.slotTs, wm.S.slotMarker = nil, {}, {}
+    local open0 = io.open
+    io.open = function(p, m) if (m or "r") == "r" and p:find("_wm.csv", 1, true) then return nil, "unreadable" end return open0(p, m) end
+    local oldest, oldestTs
+    for i = 1, 6 do local t = before[i] and tonumber(before[i]:match("^#flight,(%d+)")) if t and (not oldestTs or t < oldestTs) then oldest, oldestTs = i, t end end
+    core.cfg().delay = 60
+    SW.trigger = true step(0.5, 20) SW.trigger = false step(0.05, 40)
+    SW.kill = true step(0.05, 40) VAL.rpm = 0 step(0.5, 20)
+    io.open = open0
+    core.cfg().delay = delay0
+    local lost = {}
+    for i = 1, 6 do if before[i] and FS[DD .. "M1_t" .. i .. ".csv"] ~= before[i] then lost[#lost + 1] = i end end
+    check("4.3: history unreadable: a bench run takes the spare or the oldest, never a newer flight's file",
+      #lost == 0 or (#lost == 1 and (lost[1] == oldest or not before[lost[1]]:find("#counted,", 1, true))), table.concat(lost, ",") .. " oldest " .. tostring(oldest))
+    SW.kill = false
+    powerCycle() step(0.05, 60)
+  end
   for _, c in ipairs(cases) do
     local got = note(c[2])
     check("4.3: words for " .. c[2].colour .. " / " .. c[2].word .. ": " .. c[1], got == c[1], got)

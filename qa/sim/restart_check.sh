@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Restart check (2026-12-25): does a placed widget come back after Ethos restarts?
-# On simulated 26.2.2 Wingman sometimes stayed blank, with "create() error: attempt to call a
-# number value" on every frame. Runs a list of steps and counts those lines after each one.
+# On simulated 26.2.2 (a pre-release) a widget that is on screen while Ethos reloads can come back
+# blank, with "attempt to call a number value" on every frame, until the next reload or restart.
+# Measured 2026-12-25: 17 of 76 reloads on 26.2.2, in Wingman, Flight Count, Nice Flight!, Throw
+# Trainer and a five-line widget; 0 of 52 on 26.2.1; 0 of 21 cold starts and 0 of 4 reloads with no
+# widget placed on 26.2.2. So the fault is Ethos's: it appears to release the callbacks of the
+# widgets just registered (26.2.2's notes say functions given to the Lua API are now released).
+# Runs a list of steps and counts those lines after each one.
 #   qa/sim/restart_check.sh <ethos-tools> <radio> <tag> "<folder=source ...>" "<widget keys>" "<steps>" [dataset]
 # Steps: place (put the widgets on the home screen), clear (take them off), probe / measure / empty (run a macro),
 #        reload (as after a power cycle), scripts (reload scripts), restart (stop and start the simulator),

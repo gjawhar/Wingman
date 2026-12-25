@@ -22,7 +22,14 @@ import json, sys
 from PIL import Image, ImageDraw
 im = Image.new("RGB", (480, 480), (60, 150, 255)); d = ImageDraw.Draw(im)
 d.rectangle((220, 20, 260, 460), fill=(20, 30, 90)); d.rectangle((40, 160, 440, 230), fill=(230, 40, 40))
-d.rectangle((130, 330, 350, 470), fill=(255, 160, 40)); im.save(sys.argv[4])
+d.rectangle((130, 330, 350, 470), fill=(255, 160, 40)); 
+# written as Ethos keeps a model's picture: 16 bits a pixel, 565, bottom row first
+import struct
+w, h = im.size; px = im.load()
+raw = b"".join(struct.pack("<%dH" % w, *[(r >> 3) << 11 | (g >> 2) << 5 | b >> 3 for r, g, b in (px[x, y] for x in range(w))])
+               for y in range(h - 1, -1, -1))
+open(sys.argv[4], "wb").write(b"BM" + struct.pack("<IHHI", 66 + len(raw), 0, 0, 66)
+    + struct.pack("<IiiHHIIiiII", 40, w, h, 1, 16, 3, len(raw), 14524, 14524, 0, 0) + struct.pack("<III", 0xF800, 0x7E0, 0x1F) + raw)
 m = json.load(open(sys.argv[1])); m = m.get("model", m)
 m["bitmap"] = "qaplane.bmp"
 wm = {"key": "flcnt20", "title": False}
@@ -48,10 +55,11 @@ print(d.histogram()[255])
 PY
   }
   go() { $RUN $1 --port $PORT > "$OUT/page-key.txt" 2>&1; }
-  if [ $SET = other-page ]; then
+  if [ $SET = other-page ]; then      # without the picture the check would prove little: red
     mkdir -p "$ST/macros"; cp qa/sim/macros/qa_picture.lua "$ST/macros/"
     $RUN startMacro /macros/qa_picture.lua 10000 --port $PORT > "$OUT/pic.json" 2>&1
     echo "$(grep -oE 'QA PICTURE[^"]*' "$OUT/pic.json" | tail -1)"
+    grep -oE 'QA PICTURE[^"]*' "$OUT/pic.json" | grep -q 'file,480' || { echo "$TAG: the picture did not load"; BAD=1; }
   fi
   # a = the page shown first, b = the other one. Use the first way that turns the page and back.
   grab a-0; KEY=""; TRIED=""

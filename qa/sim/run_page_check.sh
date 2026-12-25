@@ -41,5 +41,8 @@ for i in range(0, min(len(t), 9000), 3000):
     print("::notice title=paging %s %d::%s" % (sys.argv[2], i // 3000 + 1, t[i:i + 3000]))
 PY
 # the old build is expected to fail: it proves that the check sees the fault
-if [ "$TAG" = old ]; then exit 0; fi
+if [ "$TAG" = old ]; then
+  [ $CODE -ne 0 ] && exit 0
+  echo "::error title=paging old::the check passes on 4.2.0, so it proves nothing"; exit 1
+fi
 exit $CODE

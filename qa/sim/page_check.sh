@@ -85,5 +85,21 @@ PY
   done
   echo "$TAG $SET: page turned by '$KEY'; settled pages differ from the first time by: a$A, b$B px; right after turning (b, a, three frames each):$E px"
   [ "$WORST" -le 20 ] || BAD=1
+  # the full screen page must be laid out for the full screen: 4.2.0 left its lower part empty,
+  # because the smaller page's layout was drawn on it
+  if [ $SET = two-wingman ]; then
+    python3 - "$OUT" "$TAG" <<'PY' || BAD=1
+import sys
+from PIL import Image
+out, tag = sys.argv[1:]; low = []
+for n in ["b-0"] + ["b-%d" % i for i in range(1, 5)] + ["b-early-%d-1" % i for i in range(1, 5)]:
+    im = Image.open("%s/pg-%s-two-wingman-%s.png" % (out, tag, n)).convert("L")
+    w, h = im.size
+    band = im.crop((0, int(h * 0.70), w, int(h * 0.80))); bg = im.getpixel((w - 2, h - 2))
+    low.append(round(100 * sum(abs(v - bg) > 8 for v in band.getdata()) / (band.size[0] * band.size[1])))
+print("%s two-wingman: lower part of the full screen page in use: %s %%" % (tag, low))
+sys.exit(0 if min(low) >= 40 else 1)
+PY
+  fi
 done
 exit $BAD

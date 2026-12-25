@@ -234,7 +234,7 @@ return function(M)
     local phaseView = M.wmph and wms.PHASE_VIEW and wms.PHASE_VIEW[widget.curView]
     local waited = phaseView and widget.waitAt and nowc - widget.waitAt or nil
     if phaseView then M.wmph.here(widget, nowc) end
-    if phaseView and not wm.S.ld and (wm.S.lastTick ~= nowc or (waited and (waited < 0 or waited > 0.5))) then
+    if phaseView and not wm.S.ld and wm.S.loadedAt ~= nowc and (wm.S.lastTick ~= nowc or (waited and (waited < 0 or waited > 0.5))) then
       M.wmph.prepare(widget, os.clock())
     end
     -- a page showing "Loading..." asks for its repaint itself, until the real screen is drawn:

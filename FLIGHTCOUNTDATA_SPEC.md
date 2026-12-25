@@ -1,5 +1,7 @@
 # FlightCountData spec
 
+**spec 1.2** (2026-12-25): Wingman's flight traces hold the flight only and use six files
+instead of five (section 7). Flight Count never reads them, and every 1.1 reader keeps working.
 **spec 1.1** (2026-12-21): spec 1.0 (the formats Wingman 3.1.0 and Flight Count 4.0.0 write,
 frozen) plus plane setups (section 7a): a new file and a new row kind, so every 1.0 reader keeps working.
 
@@ -22,7 +24,7 @@ Spec 1.0 describes what Wingman 3.1.0 and Flight Count 4.0.0 do today. Anything 
 | Append to `M<n>.csv`, `diag.csv` | yes | yes |
 | Rewrite `models.csv` (section 4 rules) | yes | yes |
 | Trim `diag.csv` (section 6) | yes | yes |
-| Write `M<n>_wm.csv`, `M<n>_t1..t5.csv`, `M<n>_tidx.csv`, `M<n>_eng.csv` | **never** | yes |
+| Write `M<n>_wm.csv`, `M<n>_t1..t6.csv`, `M<n>_tidx.csv`, `M<n>_eng.csv` | **never** | yes |
 | Read the Wingman files | may, never required | yes |
 | Delete or replace the folder or any file in it | **never** | **never**, except its own trace ring and its history trim (section 7) |
 | List a data file in an install ZIP | **never** | **never** |
@@ -127,7 +129,7 @@ ts,model,code,detail,app
 | File | Rows |
 | --- | --- |
 | `M<n>_wm.csv` | `flight`: `ts,flight,complete,dur,t1max,t2max,spread,runup,ftRpm,sag,vfr24,vfr9,rssi24,rssi9,flags,limits,reason,ftSec,dropouts,status` (**exactly 20 fields, never more**: Wingman 3.1.0 drops a flight row with more fields as a glued half line); `fsetup` (1.1): `ts,fsetup,id`, section 7a; `shown`: `ts,shown`; `adopt`: `ts,adopt,metric;metric`; `sensor`: `ts,sensor,metric,name` |
-| `M<n>_t1.csv` ... `_t5.csv` | ring of five flight traces: `#flight,<os.time>,<clock>,<sensor>=<name>;...` then 2 s samples; Wingman removes and rewrites the oldest slot |
+| `M<n>_t1.csv` ... `_t6.csv` | flight traces, one flight per file: `#flight,<os.time>,<clock>,<sensor>=<name>;...`, then 2 s samples, and `#counted,<os.time>` where the flight was counted (its flight row's time, usually about 3 minutes after takeoff). **Since Wingman 4.3.0** the file starts at takeoff, says so with a `#takeoff` line right after `#flight`, and holds the flight only; files without that line start at the engine start. Six slots: the last five counted flights and one spare. A new flight takes an empty slot, else one with no `#counted` line, else the oldest. Wingman 4.2.1 and older read and rewrite slots 1 to 5 only |
 | `M<n>_tidx.csv` | `slot,start,counted` per trace marker |
 | `M<n>_setups.csv` (1.1) | plane setups, section 7a |
 

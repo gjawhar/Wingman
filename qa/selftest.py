@@ -38,7 +38,7 @@ PLANTS = [
      "Wingman/wm_history.lua",
      'key = "t2max",  label = "Cylinder 2 max temp", yellow = 15,   red = 25,',
      'key = "t2max",  label = "Cylinder 2 max temp", yellow = 150,  red = 250,',
-     ["harness/wm_replay.py"]),
+     ["harness/wm_replay.py", "--ref"]),
     ("a screen that changed without a sign-off",
      "Wingman/screen.lua", 'draw.tile(8, 8, 124, h - 16, "Today"', 'draw.tile(8, 8, 124, h - 16, "Tday"',
      ["harness/render.py", "&&", "qa/render_extra.py", "&&", "qa/snapshot_check.py"]),
@@ -61,6 +61,18 @@ PLANTS = [
      "qa/datasets/gen.py", "    m.flight(NOW - 3600)                    # two today\n",
      "    m.flight(NOW - 3600)                    # two today\n    m.rows.append(\"%d,%s,f,1,\" % (NOW - 900, date(NOW - 900)))\n",
      ["qa/datasets/gen.py", "&&", "qa/datasets/verify.py"]),
+    ("a run that was never counted replaces a flight's graph (4.3)",
+     "apps/wingman/wm_host.lua", "    if S.slotMarker[slot] == nil then return slot end\n", "",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("the ground run is kept in the flight's graph (4.3)",
+     "apps/wingman/wm_flight.lua",
+     'and S.state ~= "flight" then\n    S.win, S.winAt = {}, inp.now            -- on the ground: no timeline (4.3), only the running maxima\n'
+     '  elseif inp.now - S.winAt >= F.CFG.window then\n    local row = { t = inp.now - fl.countedAt,',
+     'and false then\n  elseif inp.now - S.winAt >= F.CFG.window then\n    local row = { t = inp.now - (fl.countedAt or fl.startAt),',
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("a status colour without its reason in words (4.3)",
+     "apps/wingman/wm_detail.lua", '    return "Just outside the usual range, still normal."', '    return ""',
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
 ]
 
 
@@ -88,7 +100,7 @@ def main():
     bad = 0
     for name, rel, find, repl, cmd in PLANTS:
         tmp = tempfile.mkdtemp(prefix="selftest-")
-        for d in ("Wingman", "harness", "qa", "tools", "template", "copy", "design", ".tools"):
+        for d in ("Wingman", "apps", "shared", "build", "harness", "qa", "tools", "template", "copy", "design", ".tools"):
             if os.path.isdir(os.path.join(ROOT, d)):
                 shutil.copytree(os.path.join(ROOT, d), os.path.join(tmp, d),
                                 ignore=shutil.ignore_patterns("out", "logs", "__pycache__", "luals"))

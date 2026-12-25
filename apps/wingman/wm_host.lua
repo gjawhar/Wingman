@@ -1433,6 +1433,10 @@ function wm.wakeup(now)
       -- together were 14k on the boot tick). The history waits a tick or two.
     elseif S.ld then
       loadSlice()
+      -- the last slice is a tick of its own: the sensors and the page's own preparation
+      -- (which builds the Report) wait (4f: together they were 10,068 on an 80-flight
+      -- history whose file predates the full-throttle rule)
+      if not S.ld then S.lastTick, S.loadedAt = now, now return end
     else
       local t = os.time()
       if S.loadTriedAt ~= t then                  -- a failing load is retried once a second, not 22 times

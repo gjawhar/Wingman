@@ -12,22 +12,43 @@ local colour, button, inside = scr.colour, scr.button, scr.inside
 local D = {}
 
 
-local function trendNote(d)
+-- Yellow and red: how far out, and whether it is new.
+local function changeNote(d)
+  if d.raw == nil then return "No data from this sensor in this flight." end
+  local far = d.colour == "red" and "far outside" or "outside"
   local tr = d.trend or {}
-  if #tr < 4 or not d.range then return nil end
-  local prev = {}
+  local now = "This flight is " .. far .. " the usual range."
+  if #tr < 4 or not d.range then return now end
+  local inRange, prev = 0, {}
   for i = #tr - 3, #tr - 1 do prev[#prev + 1] = tr[i].value end
-  local inside = 0
-  for _, v in ipairs(prev) do if v >= d.range.lo and v <= d.range.hi then inside = inside + 1 end end
-  if inside == 3 then return "First flight outside the usual range." end
-  local up = d.raw and d.raw > d.range.hi
+  for _, v in ipairs(prev) do if v >= d.range.lo and v <= d.range.hi then inRange = inRange + 1 end end
+  if inRange == 3 then return "First flight " .. far .. " the usual range." end
+  local up = d.raw > d.range.hi
   local steady = true
   for i = 2, #prev do
     if up and prev[i] < prev[i - 1] then steady = false end
     if not up and prev[i] > prev[i - 1] then steady = false end
   end
-  if steady then return "Moving this way for 3 flights." end
-  return "In and out over the last 3 flights."
+  return now .. (steady and " Moving this way for 3 flights." or " In and out over the last 3 flights.")
+end
+
+-- What this flight's colour means, in words, for every status (Gihad, 2026-12-25: a colour
+-- means nothing to anyone without them). Worked out once, with the plot, in wakeup.
+local function statusNote(d)
+  if d.hint then return d.hint, true end
+  if d.colour == "yellow" or d.colour == "red" then return changeNote(d), true end
+  if d.colour == "green" then
+    if not (d.raw and d.range) then return nil end
+    if d.raw >= d.range.lo and d.raw <= d.range.hi then return "Within the usual range." end
+    return "Just outside the usual range, still normal."
+  end
+  if d.learnN then
+    if d.learnN >= d.learnOf then return "Learning, flight " .. d.learnN .. " of " .. d.learnOf .. ". Comparing starts with the next flight.", true end
+    return "Learning, flight " .. d.learnN .. " of " .. d.learnOf .. ". Comparing starts after " .. d.learnOf .. " flights.", true
+  end
+  if d.word == "Adopted" then return "You set this as the new normal.", true end
+  if not d.complete then return "Not compared: this flight was not recorded to the end.", true end
+  return "Not compared: no reading for this flight.", true
 end
 
 -- A bar's value label: the number only (the header and the range label carry the unit).
@@ -56,7 +77,8 @@ end
 
 -- The Detail (W-14, redrawn for 4.0, mockup section 8): this flight's timeline across
 -- the full width, then the last flights as bars of their real values against the usual
--- range (green lines), this flight's bar in its status colour.
+-- range (green lines; grey while learning), this flight's bar in its status colour, and
+-- what that colour means in words. Ground run-up: bars only (4.3), in the graph's room.
 -- The Detail's plot area: shared by paint and the wakeup that turns the plot into pixels.
 local function plotBox(w, h)
   local full = h >= 400
@@ -77,7 +99,7 @@ function D.paint(widget, w, h, p)
   end
   local flagged = d.colour == "yellow" or d.colour == "red"
   local head = d.label .. ", flight " .. tostring(d.number) .. ": " .. d.value
-  if d.range then head = head .. ", usual " .. d.usual end
+  if d.range then head = head .. (d.learnN and ", so far " or ", usual ") .. d.usual end
   -- the numbers are the point of the title: a smaller font before it is cut (design);
   -- measured once per size and kept on the cached detail, like the label widths
   local tf = d.titleFont
@@ -99,32 +121,20 @@ function D.paint(widget, w, h, p)
   -- 1. timeline: everything was worked out in wakeup (scr.preparePlot); this only draws
   local px, py, pw, ph = plotBox(w, h)
   local plot = d.plot
-  if plot then
+  local tall = d.key == "runup"
+  if tall then                                  -- no graph of the ground (Gihad, 2026-12-25)
+  elseif plot then
     if plot.band then
       local yTop = py + ph - plot.band[2] * ph
       local yBot = py + ph - plot.band[1] * ph
       draw.rect(px, yTop, pw, math.max(2, yBot - yTop), p.tile)
       draw.text(px + pw + 12, yTop - 2, d.usual, p.sub, "xs")
-      draw.text(px + pw + 12, yTop + 14, "Usual range", p.sub, "xs")
+      draw.text(px + pw + 12, yTop + 14, d.learnN and "Range so far" or "Usual range", p.sub, "xs")
     end
     if plot.limitF then
       local ly = py + ph - plot.limitF * ph
       draw.dotted(px, ly, px + pw, ly, p.grid)
       draw.text(px + pw + 12, ly - 7, "Limit", p.sub, "xs")
-    end
-    -- "Takeoff" under its line; an end label it would run into is left out (4c, design)
-    local showStart, showEnd = true, true
-    if plot.takeoffF then
-      local cx = px + plot.takeoffF * pw
-      draw.dotted(cx, py, cx, py + ph, p.grid)
-      draw.textCenter(cx, py + ph + 6, "Takeoff", p.sub, "xs")
-      local lw = d.labelW
-      if not lw then
-        lw = { draw.measure("xs", "Takeoff"), draw.measure("xs", "Engine start"), draw.measure("xs", "Ignition off") }
-        d.labelW = lw
-      end
-      showStart = cx - lw[1] / 2 > px + lw[2] + 8
-      showEnd = cx + lw[1] / 2 < px + pw - lw[3] - 8
     end
     draw.rect(px, py + ph, pw, 1, p.grid)
     -- pixels worked out in wakeup for this size (scr.plotPixels); until then the line waits a tick
@@ -143,8 +153,8 @@ function D.paint(widget, w, h, p)
         lx, ly = x, y
       end
     end
-    if showStart then draw.text(px, py + ph + 6, "Engine start", p.sub, "xs") end
-    if showEnd then draw.textRight(px + pw, py + ph + 6, "Ignition off", p.sub, "xs") end
+    draw.text(px, py + ph + 6, "Takeoff", p.sub, "xs")
+    draw.textRight(px + pw, py + ph + 6, "Ignition off", p.sub, "xs")
   else
     draw.rect(px, py + ph, pw, 1, p.grid)
     draw.text(px, py + math.floor(ph / 2) - 8, "No timeline kept for this flight", p.sub, "s")
@@ -152,10 +162,15 @@ function D.paint(widget, w, h, p)
   -- 2. last flights: each bar is that flight's value; green lines = usual range
   local tr = d.trend or {}
   local n = #tr
+  local ty = tall and (full and 58 or 38) or (py + ph + (full and 34 or 26))
+  local by = ty + (full and 40 or 18)
+  local bh = full and 136 or 62
+  if tall then
+    by = ty + (full and 44 or 38)
+    bh = (full and 408 or 224) - by             -- down to where the bars always end
+  end
   if n > 0 then
-    local ty = py + ph + (full and 34 or 26)
     draw.text(18, ty, "Last " .. n .. " flights", p.sub, "xs")     -- copy D10
-    local by, bh = ty + (full and 40 or 18), full and 136 or 62
     local rng = d.range
     local lo, hi = tr[1].value, tr[1].value
     for i = 2, n do local v = tr[i].value if v < lo then lo = v end if v > hi then hi = v end end
@@ -179,33 +194,32 @@ function D.paint(widget, w, h, p)
       local y = math.floor(Y(t.value) + 0.5)
       draw.rect(x, y, barW, math.max(1, by + bh - y), mine and colour(p, d.colour) or p.bar)
       local cx = x + barW / 2
-      if full or last then
+      if full or tall or last then
         draw.textCenter(cx, by - 18, barLabel(d.key, t.value), mine and p.text or p.sub, mine and "xsb" or "xs")
       end
-      if (full or i == 1 or last) and t.num then
+      if (full or tall or i == 1 or last) and t.num then
         draw.textCenter(cx, by + bh + 4, tostring(t.num), p.sub, "xs")
       end
     end
     if rng then
-      -- the usual range edges in green, over the bars, so they read as the normal lines
-      draw.rect(px, g0, pw, 2, p.acc)
-      draw.rect(px, g1 - 1, pw, 2, p.acc)
-      draw.text(px + pw + 12, g0 - 4, d.usual, p.acc, "xsb")
-      draw.text(px + pw + 12, g0 + 12, "Usual range", p.sub, "xs")
+      -- the usual range edges in green, over the bars, so they read as the normal lines;
+      -- grey while learning: nothing is judged against them yet
+      local edge = d.learnN and p.sub or p.acc
+      draw.rect(px, g0, pw, 2, edge)
+      draw.rect(px, g1 - 1, pw, 2, edge)
+      draw.text(px + pw + 12, g0 - 4, d.usual, edge, "xsb")
+      draw.text(px + pw + 12, g0 + 12, d.learnN and "Range so far" or "Usual range", p.sub, "xs")
     end
   elseif d.noBars then
     -- where the bars would be: one line, at the "Last N flights" size, no range lines (design)
-    local ty = py + ph + (full and 34 or 26)
-    local by, bh = ty + (full and 40 or 18), full and 136 or 62
     draw.text(px, math.floor(ty + (by + bh - ty) / 2) - (full and 13 or 9), d.noBars, p.sub, full and "std" or "s", w - 36)
   end
   -- 3. note and buttons
-  local note = d.hint or (flagged and trendNote(d)) or (d.colour == "green" and d.raw and d.range and d.raw >= d.range.lo and d.raw <= d.range.hi
-    and "Within the usual range.") or nil   -- copy D11 (only when the number really is inside)
+  local note = d.note
   local hasNext = d.changeCount > 1 and d.changeIndex > 0
   if note then
     local nw = (hasNext and widget.dNext.x or widget.dBack.x) - 30
-    local ink = (flagged or d.hint) and p.text or p.sub
+    local ink = d.noteStrong and p.text or p.sub
     local l1, l2 = noteLines(d, note, nw)
     if l2 then
       local y1 = full and (yb - 4) or (yb - 12)     -- clear of the bars' flight numbers (design)
@@ -232,9 +246,12 @@ local BANDABLE = { t1max = true, t2max = true, spread = true, vfr24 = true, vfr9
 local PLOT_SEGMENTS = 150
 
 -- Turns d.pt/d.pv (times, values) into at most PLOT_SEGMENTS + 1 normalised points (0..1 in both
--- axes) plus the band, limit and takeoff positions, so a paint is one plain
+-- axes) plus the band and limit positions, so a paint is one plain
 -- drawLine loop well inside the 1.6 radio's budget. Called from wm.buildDetail.
 function D.preparePlot(d)
+  local n, of = string.match(d.word or "", "^Learning (%d+) of (%d+)$")
+  d.learnN, d.learnOf = tonumber(n), tonumber(of)
+  d.note, d.noteStrong = statusNote(d)
   local T, V, np = d.pt or {}, d.pv or {}, d.np or 0
   d.pointCount = np
   d.pt, d.pv = nil, nil                -- the plot is all the Detail keeps
@@ -269,10 +286,6 @@ function D.preparePlot(d)
   local plot = { n = n, fx = fx, fy = fy, out = out }
   if rng then plot.band = { (rng.lo - lo) / vspan, (rng.hi - lo) / vspan } end
   if d.limit and d.limit > lo and d.limit < hi then plot.limitF = (d.limit - lo) / vspan end
-  if d.counted then
-    local f = (d.counted - t0) / span
-    if f > 0 and f < 1 then plot.takeoffF = f end
-  end
   d.plot = plot
 end
 

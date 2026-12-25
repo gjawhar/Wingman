@@ -15,9 +15,10 @@ return function(M)
 local core, F, H = M.core, M.wmf, M.wmh
 local wm = {}
 
-wm.SLOTS = 5                       -- trace files kept per model
+wm.SLOTS = 6                       -- trace files per model: the last 5 flights and one spare, so a run
+                                   -- that is never counted replaces only another such run (4.3)
 local TRACE_LINE_CAP = 2000        -- about 66 minutes at one row per 2 s
-local GROUND_LINE_CAP = 600        -- rows a ground run may write before the takeoff (20 min)
+local GROUND_LINE_CAP = 600        -- ground rows at the start of a file written before 4.3 (20 min)
 local DETAIL_KEEP = 3              -- details cached at once (one per screen that can show one)
 local REPLAY_FILES = { "SCRIPTS:/Wingman/replay.csv", "SCRIPTS:/FlightCount2/replay.csv",
                        "/scripts/Wingman/replay.csv", "/scripts/FlightCount2/replay.csv" }
@@ -499,7 +500,8 @@ function wm.flush()
 end
 
 
--- First line of each trace file: "#flight,<os.time>,<clock>". Oldest slot is reused.
+-- First line of each trace file: "#flight,<os.time>,<clock>"; since 4.3 a "#takeoff" line
+-- follows it: the file holds the flight only, from the takeoff. pickSlot says which is reused.
 local markerIn   -- defined below
 
 -- Start time and counted marker of every trace slot, once per model load; onTrace
@@ -555,11 +557,17 @@ local function scanSlots()
   end
 end
 
+-- An empty slot, else a run that was never counted, else the oldest flight.
 local function pickSlot()
   local best, bestTs = 1, nil
   for slot = 1, wm.SLOTS do
+    if S.slotTs[slot] == nil then return slot end
+  end
+  for slot = 1, wm.SLOTS do
+    if S.slotMarker[slot] == nil then return slot end
+  end
+  for slot = 1, wm.SLOTS do
     local ts = S.slotTs[slot]
-    if ts == nil then return slot end
     if bestTs == nil or ts < bestTs then best, bestTs = slot, ts end
   end
   return best
@@ -567,13 +575,13 @@ end
 
 local function startTrace(now)
   S.slot = pickSlot()
-  S.traceLines, S.countedMarked, S.flightLines = 0, false, false
+  S.traceLines, S.countedMarked = 0, false
   local path = tracePath(S.slot)
   pcall(os.remove, path)
   local names = {}
   local c = wm.cfg()
   for _, k in ipairs(wm.SENSORS) do names[#names + 1] = k .. "=" .. (srcName(c.sensors[k].src) or "") end
-  appendLine(path, "#flight," .. os.time() .. "," .. string.format("%.2f", now) .. "," .. table.concat(names, ";"))
+  appendLine(path, "#flight," .. os.time() .. "," .. string.format("%.2f", now) .. "," .. table.concat(names, ";") .. "\n#takeoff")
   S.slotTs[S.slot] = os.time()
   S.slotMarker[S.slot] = nil
 end
@@ -584,29 +592,26 @@ local function fmt(v)
   return string.format("%.2f", v)
 end
 
+local function markCounted()
+  if S.countedMarked or not S.slot then return end
+  local last = core.lastFlight()
+  if last and last.ts then
+    appendLine(tracePath(S.slot), "#counted," .. tostring(math.floor(last.ts)))
+    S.countedMarked = true
+    noteMarker(S.slot, math.floor(last.ts))
+  end
+end
+
 local function onTrace(row)
   if not (dir() and key()) then return end
   local fl = F.current()
-  if fl and fl.traceN == 1 then startTrace(os.clock()) end   -- first sample of a new flight buffer
+  if fl and fl.traceN == 1 then startTrace(os.clock()) end   -- the first sample after a takeoff
   if not S.slot then return end
-  if fl and not fl.countedAt then S.flightLines = false end   -- an aborted takeoff is ground time again
-  if fl and fl.countedAt and not S.flightLines then
-    S.flightLines, S.traceLines = true, 0            -- the flight itself gets the whole cap
-  elseif fl and not fl.countedAt and S.traceLines >= GROUND_LINE_CAP then
-    return                                           -- a long ground day cannot use up the flight's rows
-  end
   -- The "#counted" marker names the flight row this trace belongs to, so it can
   -- only be written once the counter has logged the flight (its delay runs for
   -- minutes after the takeoff that starts the tracker's flight). Written at the
   -- takeoff it carried the PREVIOUS flight's time (radio, 2026-11-22 flights).
-  if fl and fl.countedAt and not S.countedMarked and counted() then
-    local last = core.lastFlight()
-    if last and last.ts then
-      appendLine(tracePath(S.slot), "#counted," .. tostring(math.floor(last.ts)))
-      S.countedMarked = true
-      noteMarker(S.slot, math.floor(last.ts))
-    end
-  end
+  if fl and fl.countedAt and counted() then markCounted() end
   if S.traceLines >= TRACE_LINE_CAP then return end
   local line = table.concat({ fmt(row.t), fmt(row.rpm), fmt(row.t1), fmt(row.t2), fmt(row.volt), fmt(row.vfr24),
                               fmt(row.vfr9), fmt(row.rssi24), fmt(row.rssi9), fmt(row.thr), fmt(row.tel), fmt(row.eng) }, ",")
@@ -650,7 +655,7 @@ end
 -- so the Detail of an older flight fills over a few wakeups instead of one ~14k tick.
 -- wm.readTrace runs the same job to the end for the callers that need it at once.
 local TRACE_CHUNKS = 1              -- chunks per wakeup
-local TRACE_CHUNK = 1024             -- bytes: a short flight keeps every row (~300 instr each, 2 fields), so 2 KB was 11.7k (4f)
+local TRACE_CHUNK = 640              -- bytes: a short flight keeps every row (~430 instr each, all fields); 1 KB of short rows was 12.9k (4f)
 
 local function traceClose(job)
   if job and job.f then pcall(function() job.f:close() end) job.f = nil end
@@ -678,6 +683,7 @@ local function traceLineIn(job, line)
   if string.sub(line, 1, 1) == "#" then
     local out = job.out
     if string.sub(line, 1, 8) == "#flight," then out.ts = tonumber(string.match(line, "^#flight,(%d+)"))
+    elseif line == "#takeoff" then out.air = true
     elseif string.sub(line, 1, 9) == "#counted," then out.counted = tonumber(string.match(line, "^#counted,(%d+)")) end
   else
     job.lineNo = job.lineNo + 1
@@ -836,8 +842,9 @@ local function traceTick(ts)
     return true
   end
   if res == "more" then return false end
-  local o = job.out                             -- the takeoff mark, as seconds into the timeline
-  S.trJob, S.traceCache = nil, { ts = ts, trace = o.trace, counted = (o.counted and o.ts) and (o.counted - o.ts) or nil }
+  local o = job.out
+  S.trJob, S.traceCache = nil, { ts = ts, trace = o.trace, air = o.air,
+                                 countedIn = (o.counted and o.ts) and (o.counted - o.ts) or nil }
   return false                                  -- build the Detail next tick (keeps this one light)
 end
 
@@ -1132,6 +1139,9 @@ local function finishLoad(ld)
       do
         local counted = S.slotMarker[slot]
         if counted and newest and counted < newest.ts then counted = nil end
+        -- a flight the counter no longer has (erased by an older version, which leaves the
+        -- sixth file behind) is not a lost one
+        if counted and not newest and not core.flightNumberAt(counted) then counted = nil end
         if counted then
           local known = false
           for _, r in ipairs(H.rows()) do
@@ -1491,6 +1501,7 @@ function wm.onFlightClosed(sum)
   end
   local last = core.lastFlight()
   sum.ts = math.floor((last and last.ts) or os.time())
+  markCounted()                  -- counted since the last timeline row: an unmarked file would be reused (4.3)
   -- settings left while this widget was off screen leave the edit uncommitted (no paint
   -- came to say the form closed); a flight means the form is long closed (build, step 5)
   if S.setupEditing then S.formOpen = false setupCommit() end
@@ -1522,7 +1533,7 @@ function wm.judge(sum)
   S.lastRow = H.addRow(line)
   writeFsetup(sum.ts, sum.setupId)
   S.lastResult, S.lastSummary = res, sum
-  if sum.trace then S.traceCache = { ts = sum.ts, trace = sum.trace } end  -- the one timeline kept in memory
+  if sum.trace then S.traceCache = { ts = sum.ts, trace = sum.trace, air = true } end  -- the one timeline kept in memory
   sum.trace = nil
   F.setNeedsPopup(sum, res.popup and not S.formOpen)
   -- Every widget shows the Report of this flight next, change or no change; Return
@@ -1845,7 +1856,7 @@ function wm.detail(k)
   if cache and cache[k] then return cache[k] end
   if S.inPaint then return nil end          -- in a paint or an event: the wakeup's precompute fills it
   if not M.wmdet then return nil end        -- 4.1.1: the Detail's file plans the plot; wakeup loads it first
-  if rep.ts and not traceTick(rep.ts) then return nil end   -- the timeline is still being read ("Loading...")
+  if rep.ts and k ~= "runup" and not traceTick(rep.ts) then return nil end   -- the timeline is still being read ("Loading...")
   local d = wm.buildDetail(k, rep)
   if not cache then cache = { order = {} } S.detailCache = cache end
   cache[k] = d
@@ -1855,35 +1866,56 @@ function wm.detail(k)
   return d
 end
 
+-- The first timeline row of the flight itself (4.3). Files written before 4.3 begin at the
+-- engine start: the flight is their last `dur` seconds. ("#counted" is when the counter
+-- logged it, its delay after the takeoff, so it can't be the takeoff.) A flight cut short
+-- by a power loss has no such length: there it is the count less the delay in the settings.
+local function flightFrom(tc, rep)
+  local tr = tc.trace
+  if not tr or tr.n < 1 or tc.air then return 1 end
+  local T, from = tr.t, nil
+  if rep.complete and (rep.dur or 0) > 0 then from = (T[tr.n] or 0) - rep.dur
+  elseif tc.countedIn then from = tc.countedIn - (tonumber(core.cfg().delay) or 0) end
+  if not from then return 1 end
+  local lo, hi = 1, tr.n                       -- times only grow: halve, don't walk
+  while lo < hi do
+    local mid = math.floor((lo + hi) / 2)
+    if (T[mid] or 0) < from then lo = mid + 1 else hi = mid end
+  end
+  return lo
+end
+
 function wm.buildDetail(k, rep)
   local info
   for _, r in ipairs(rep.rows) do if r.key == k then info = r end end
   if not info then return nil end
   -- one timeline in memory at a time: the flight just flown (all columns), or the
   -- one read from its file (only the columns the Detail draws)
-  local field = ({ t1max = "t1", t2max = "t2", spread = nil, runup = "rpm", ftRpm = "rpm", sag = "volt",
+  local field = ({ t1max = "t1", t2max = "t2", spread = nil, ftRpm = "rpm", sag = "volt",
                    vfr24 = "vfr24", vfr9 = "vfr9", rssi24 = "rssi24", rssi9 = "rssi9" })[k]
   -- every column is read the first time (300 rows x 10 columns is small), so the
   -- next metric of the same flight costs no file access at all
   -- the timeline comes only from S.traceCache, filled in slices by traceTick (wm.detail);
   -- no cache = not read yet ("Loading..."); a harness fills it with wm.traceFor itself
   local tc = S.traceCache
-  if not (tc and tc.ts == rep.ts) then
+  if k == "runup" then tc = { trace = false }        -- a ground reading: bars only, no graph (4.3)
+  elseif not (tc and tc.ts == rep.ts) then
     if rep.ts then return nil end
     tc = { trace = false }
   end
   local trace = tc.trace or nil
+  local first = flightFrom(tc, rep)
   -- two plain arrays, no table per point (a long flight's Detail was a ~10k tick, 4f)
   local pt, pv, np = {}, {}, 0
   if trace and field then
     local T, V = trace.t, trace[field]
-    for i = 1, trace.n do
+    for i = first, trace.n do
       local v = V[i]
       if v then np = np + 1 pt[np] = T[i] pv[np] = v end
     end
   elseif trace and k == "spread" then
     local T, A, B = trace.t, trace.t1, trace.t2
-    for i = 1, trace.n do
+    for i = first, trace.n do
       local a, b = A[i], B[i]
       if a and b then np = np + 1 pt[np] = T[i] pv[np] = (b > a) and (b - a) or (a - b) end
     end
@@ -1915,7 +1947,8 @@ function wm.buildDetail(k, rep)
   local noBars = nil
   if #trend == 0 then
     if trend.stop == FT_NAME then noBars = "Relearning. Bars start with the next flight."
-    elseif trend.stop then noBars = "Sensor changed. Bars start with the next flight." end
+    elseif trend.stop then noBars = "Sensor changed. Bars start with the next flight."
+    elseif k == "runup" then noBars = "No run-ups recorded yet." end
   end
   for _, t in ipairs(trend) do
     t.num = core.flightNumberAt(t.ts)
@@ -1923,9 +1956,7 @@ function wm.buildDetail(k, rep)
   end
   local d = { key = k, label = info.label, hint = hint, value = info.value, usual = info.usual, word = info.word, colour = info.colour,
            range = info.range, pt = pt, pv = pv, np = np, limit = limit, trend = trend, noBars = noBars, raw = info.raw,
-           changeIndex = idx, changeCount = #rep.changes, changes = rep.changes, number = rep.number,
-           counted = (S.lastSummary and S.lastSummary.ts == rep.ts and S.lastSummary.countedAt and
-                     (S.lastSummary.countedAt - S.lastSummary.startAt)) or tc.counted or nil }
+           changeIndex = idx, changeCount = #rep.changes, changes = rep.changes, number = rep.number, complete = rep.complete }
   if wm.preparePlot then wm.preparePlot(d) end   -- the screen's plot, built here so paint only draws
   return d
 end

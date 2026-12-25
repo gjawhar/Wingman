@@ -5,7 +5,7 @@
   "folder": "Wingman",
   "zipName": "Wingman",
   "prefix": "wm_",
-  "version": "4.2.1",
+  "version": "4.3.0",
   "tagPrefix": "wingman-v",
   "releasesUrl": "https://github.com/gjawhar/Wingman/releases",
   "introduction": "Plane health for gas models: spoken limits, a live pre-flight screen, a flight report against the plane's usual range, plane and setup comparison, and a built-in flight counter. Shares its counts with Flight Count.",

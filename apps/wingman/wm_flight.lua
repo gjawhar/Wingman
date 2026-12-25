@@ -139,6 +139,13 @@ function F.current() return S.flight end
 -- One step of the timeline thinning started in sampleWindow: keeps every second row,
 -- `cols` columns at a time; tr.n drops to the new length once every column is done.
 local THIN_COLS = 2
+-- 4.3: the timeline is the flight only (Gihad, 2026-12-25): it starts empty at the takeoff
+-- and its times count from there. A ground run keeps none.
+local function takeoff(fl, now)
+  fl.countedAt = now
+  fl.trace, fl.traceN, fl.traceEvery, fl.thin = newTrace(), 0, 1, nil
+end
+
 local function thinStep(fl, cols)
   local th, tr = fl.thin, fl.trace
   for _ = 1, cols do
@@ -395,8 +402,10 @@ local function sampleWindow(inp, usable)
     if w.t1 then fl.t1max = maxOf(fl.t1max, w.t1) end
     if w.t2 then fl.t2max = maxOf(fl.t2max, w.t2) end
   end
-  if inp.now - S.winAt >= F.CFG.window then
-    local row = { t = inp.now - fl.startAt, rpm = w.rpm, t1 = w.t1, t2 = w.t2, volt = w.volt,
+  if inp.now - S.winAt >= F.CFG.window and S.state ~= "flight" then
+    S.win, S.winAt = {}, inp.now            -- on the ground: no timeline (4.3), only the running maxima
+  elseif inp.now - S.winAt >= F.CFG.window then
+    local row = { t = inp.now - fl.countedAt, rpm = w.rpm, t1 = w.t1, t2 = w.t2, volt = w.volt,
                   vfr24 = w.vfr24, vfr9 = w.vfr9, rssi24 = w.rssi24, rssi9 = w.rssi9, thr = w.thr,
                   tel = usable and 1 or 0, eng = S.engine and 1 or 0 }
     -- The in-memory timeline stays under traceKeep rows: past that it keeps every
@@ -421,7 +430,7 @@ local function sampleWindow(inp, usable)
     end
     local ok, e = pcall(F.env.appendTrace, row)
     if not ok then pcall(F.env.log, "appendTrace: " .. tostring(e)) end
-    if S.state == "flight" then
+    do
       if w.volt then
         -- bounded like the timeline: past voltKeep windows keep every second one and
         -- record every other window (a bench run with the trigger on must not grow this)
@@ -583,12 +592,12 @@ function F.wakeup(inp)
     elseif airborne and not S.airPrev then
       -- takeoff signal without an engine signal (no RPM sensor, or an electric test): start anyway
       S.flight = S.flight or newFlight(now)
-      S.flight.countedAt = now
+      takeoff(S.flight, now)
       S.state = "flight"
     end
   elseif st == "ground" then
     if airborne and not S.airPrev then
-      S.flight.countedAt = now            -- the takeoff: the counter's trigger went on
+      takeoff(S.flight, now)              -- the counter's trigger went on
       S.thrFullSince, S.runupReadings, S.runupLastAt = nil, nil, nil   -- a hold still running is the takeoff roll
       settleRunup(S.flight, now)
       S.state = "flight"

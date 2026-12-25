@@ -1251,6 +1251,154 @@ do
 end
 check("trace index file names the slot of the last flight", (FS["SCRIPTS:/FlightCountData/M1_tidx.csv"] or ""):find("^%d+,%d+,%d+") ~= nil or (FS["SCRIPTS:/FlightCountData/M1_tidx.csv"] or ""):find("\n%d+,%d+,%d+") ~= nil)
 
+if DIST_MODE then   -- 4.3 (Gihad, 2026-12-25): graphs are the flight only, and only a counted flight keeps one
+  local DD = "SCRIPTS:/FlightCountData/"
+  local function files()
+    local n, marked, all = 0, 0, {}
+    for i = 1, 9 do
+      local t = FS[DD .. "M1_t" .. i .. ".csv"]
+      if t then n = n + 1 all[i] = t if t:find("#counted,", 1, true) then marked = marked + 1 end end
+    end
+    return n, marked, all
+  end
+  powerCycle(); flight(281, 6700)
+  local n0, m0, before = files()
+  check("4.3: six timeline files at most, all of counted flights here", n0 == 6 and m0 == 6, n0 .. "/" .. m0)
+  local newest = wm.S.lastSummary.ts
+  local file
+  for _, t in pairs(before) do if t:find("#counted," .. newest, 1, true) then file = t end end
+  local t1 = file and file:match("^#flight,[^\n]*\n#takeoff\n") and tonumber(file:match("\n([%d.]+),"))
+  check("4.3: the timeline file starts at the takeoff", t1 and t1 <= 2.6, file and file:sub(1, 200))
+
+  -- a ground run: engine and full throttle, no takeoff
+  local function ground()
+    powerCycle()
+    SW.trigger, SW.kill = false, false
+    VAL.rpm, VAL.thr = 0, -1024
+    step(0.05, 40)
+    VAL.rpm = 1500 step(0.05, 60)
+    VAL.thr, VAL.rpm = 1000, 6400 step(0.05, 120)
+    VAL.thr, VAL.rpm = -1024, 1500 step(0.05, 200)
+  end
+  ground()
+  check("4.3: a ground run keeps nothing in memory", app.M.wmf.current() ~= nil and app.M.wmf.current().trace.n == 0)
+  SW.kill = true step(0.05, 40) VAL.rpm = 0 step(0.5, 20)
+  local _, _, after = files()
+  local same = true
+  for i = 1, 9 do if before[i] ~= after[i] then same = false end end
+  check("4.3: a ground run touches no timeline file", same)
+
+  -- bench runs with the takeoff switch on, but off again before the count
+  local delay0 = core.cfg().delay
+  core.cfg().delay = 60
+  for run = 1, 4 do
+    ground()
+    SW.trigger = true
+    step(0.5, 40)                              -- 20 s of "flight"
+    SW.trigger = false
+    step(0.05, 40)
+    SW.kill = true step(0.05, 40) VAL.rpm = 0 step(0.5, 20)
+  end
+  core.cfg().delay = delay0
+  local n1, m1, bench = files()
+  check("4.3: four uncounted bench runs leave the last 5 flights' timelines", n1 == 6 and m1 == 5, n1 .. "/" .. m1)
+  local kept = false
+  for _, t in pairs(bench) do if t == file then kept = true end end
+  check("4.3: the last flight's timeline is still there after them", kept)
+  -- and after the restart the Detail still draws that flight
+  powerCycle()
+  step(0.05, 200)
+  widget.view, widget.detailKey, widget.detailSel = "detail", "sag", nil
+  step(0.05, 60)
+  local d = wm.detail("sag")
+  check("4.3: after a restart the graph is read back from its file", d and d.plot and d.pointCount > 100, d and d.pointCount)
+  local sagN = d and d.pointCount or 0
+  paint()
+  local function drew(t) for _, x in ipairs(drawn) do if tostring(x) == t then return true end end return false end
+  check("4.3: the graph runs from Takeoff to Ignition off", drew("Takeoff") and drew("Ignition off") and not drew("Engine start"))
+
+  -- a file written before 4.3: engine start first, "#counted" at the count, minutes after the takeoff
+  local slot
+  for i, t in pairs(bench) do if t == file then slot = i end end
+  local ts = wm.report().ts
+  local dur = wm.report().dur
+  local old = { "#flight," .. (ts - 250) .. ",50.00,rpm=ENGINE RPM" }
+  local total = 70 + dur
+  for t = 0, total, 2 do
+    if t == 250 then old[#old + 1] = "#counted," .. ts end
+    old[#old + 1] = string.format("%d,%d,150,160,%s,99,99,70,70,0,1,1", t, 3000, t < 70 and "8.40" or "7.90")
+  end
+  FS[DD .. "M1_t" .. slot .. ".csv"] = table.concat(old, "\n") .. "\n"
+  wm.S.detailCache = nil wm.dropTrace()
+  step(0.05, 100)
+  local seen = nil
+  local pp = wm.preparePlot
+  wm.preparePlot = function(x) seen = { n = x.np, t0 = x.pt[1], v0 = x.pv[1], t1 = x.pt[x.np] } return pp(x) end
+  wm.S.detailCache = nil
+  step(0.05, 20)
+  wm.detail("sag")
+  wm.preparePlot = pp
+  check("4.3: an older file's graph starts at the real takeoff, not the engine start or the count",
+    seen and seen.t0 >= 68 and seen.t0 <= 74 and seen.t1 >= total - 2, seen and (seen.t0 .. ".." .. seen.t1 .. " v0 " .. seen.v0))
+  -- the same file for a flight cut short by a power loss: the count less the delay
+  local rep = wm.report()
+  rep.complete = false
+  core.cfg().delay = 180
+  seen = nil
+  wm.preparePlot = function(x) seen = { t0 = x.pt[1] } return pp(x) end
+  wm.S.detailCache = nil
+  wm.detail("sag")
+  wm.preparePlot = pp
+  rep.complete = true
+  core.cfg().delay = delay0
+  check("4.3: a power-loss flight in an older file starts at the count less the delay", seen and seen.t0 >= 68 and seen.t0 <= 74, seen and seen.t0)
+  FS[DD .. "M1_t" .. slot .. ".csv"] = file
+  wm.S.detailCache = nil wm.dropTrace()
+
+  -- the run-up page: bars only
+  widget.detailKey = "runup"
+  step(0.05, 6)
+  for _, sz in ipairs({ { 784, 294 }, { 800, 480 } }) do
+    local w0, h0 = WIN_W, WIN_H
+    WIN_W, WIN_H = sz[1], sz[2]
+    paint() step(0.05, 6) paint()
+    check("4.3: run-up page has no graph at " .. sz[1] .. "x" .. sz[2], errorsDrawn() == nil and wm.detail("runup").plot == nil and not drew("Takeoff") and not drew("No timeline kept for this flight") and not drew("Loading..."))
+    WIN_W, WIN_H = w0, h0
+    paint() step(0.05, 6) paint()
+  end
+
+  -- every colour is explained in words
+  local function note(x)
+    x.key, x.pt, x.pv, x.np = x.key or "sag", {}, {}, 0
+    if x.complete == nil then x.complete = true end
+    app.M.wmdet.preparePlot(x)
+    return x.note
+  end
+  local R = { lo = 10, hi = 20 }
+  local function tr(...) local o = {} for _, v in ipairs({ ... }) do o[#o + 1] = { value = v } end return o end
+  local cases = {
+    { "Learning, flight 4 of 5. Comparing starts after 5 flights.", { word = "Learning 4 of 5", colour = "grey", raw = 12, range = R } },
+    { "Learning, flight 5 of 5. Comparing starts with the next flight.", { word = "Learning 5 of 5", colour = "grey", raw = 12, range = R } },
+    { "Within the usual range.", { word = "Normal", colour = "green", raw = 12, range = R } },
+    { "Just outside the usual range, still normal.", { word = "Normal", colour = "green", raw = 9, range = R } },
+    { "First flight outside the usual range.", { word = "Up 5", colour = "yellow", raw = 25, range = R, trend = tr(12, 13, 14, 25) } },
+    { "First flight far outside the usual range.", { word = "Up 9", colour = "red", raw = 29, range = R, trend = tr(12, 13, 14, 29) } },
+    { "This flight is outside the usual range. Moving this way for 3 flights.", { word = "Up 5", colour = "yellow", raw = 25, range = R, trend = tr(19, 21, 22, 25) } },
+    { "This flight is outside the usual range. In and out over the last 3 flights.", { word = "Up 5", colour = "yellow", raw = 25, range = R, trend = tr(22, 15, 22, 25) } },
+    { "This flight is far outside the usual range.", { word = "Up 9", colour = "red", raw = 29, range = R, trend = tr(12, 29) } },
+    { "No data from this sensor in this flight.", { word = "No data", colour = "yellow", range = R, trend = tr(12, 13, 14, 15) } },
+    { "You set this as the new normal.", { word = "Adopted", colour = "grey", raw = 25, range = R } },
+    { "Not compared: this flight was not recorded to the end.", { word = "Not compared", colour = "grey", complete = false } },
+    { "Not compared: no reading for this flight.", { word = "Not compared", colour = "grey" } },
+  }
+  for _, c in ipairs(cases) do
+    local got = note(c[2])
+    check("4.3: words for " .. c[2].colour .. " / " .. c[2].word .. ": " .. c[1], got == c[1], got)
+  end
+  widget.view, widget.detailKey = "home", nil
+  step(0.05, 40)
+end
+
 -- a long hot flight (300+ timeline rows, flagged): its Detail paint must stay well inside the budget
 powerCycle()
 flight(305, 6700, 700)

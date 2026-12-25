@@ -1,0 +1,46 @@
+# Does a placed widget come back after Ethos reloads, eight times, and after a cold start?
+# The tiny widget has no app code: when it fails beside Wingman, the fault is in Ethos.
+name: Restart
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - "qa/sim/tiny/**"
+      - "template/main.lua.in"
+      - "apps/wingman/wm_widget.lua"
+      - "qa/sim/restart_check.sh"
+      - ".github/workflows/restart.yml"
+permissions:
+  contents: read
+jobs:
+  restart:
+    name: Restart, ${{ matrix.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # newest reports only: 26.2.2 breaks widgets on a reload, the tiny one too (see restart_check.sh)
+    continue-on-error: ${{ matrix.fw == 'newest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { tag: tiny-26.2.1, apps: "QATiny=qa/sim/tiny", keys: "qatiny", steps: "place reload reload reload reload reload reload reload reload restart", fw: "26.2.1" }
+          - { tag: tiny-newest, apps: "QATiny=qa/sim/tiny", keys: "qatiny", steps: "place reload reload reload reload reload reload reload reload restart", fw: "newest" }
+          - { tag: wingman-26.2.1, apps: "Wingman=dist/Wingman", keys: "flcnt20", steps: "place reload reload reload reload reload reload reload reload restart", fw: "26.2.1" }
+          - { tag: wingman-newest, apps: "Wingman=dist/Wingman", keys: "flcnt20", steps: "place reload reload reload reload reload reload reload reload restart", fw: "newest" }
+    env:
+      TZ: UTC
+      GITHUB_TOKEN: ${{ github.token }}
+      ETHOS_RELEASE: ${{ matrix.fw }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: git clone -q --depth 1 https://github.com/FrSkyRC/ethos-tools.git ../ethos-tools
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ethos-tools
+          key: ethos-sim-X20RS-restart-${{ matrix.fw }}
+      - run: pip install -q -r tools/requirements.txt && python3 tools/build.py wingman && python3 qa/datasets/gen.py
+      - run: qa/sim/restart_check.sh ../ethos-tools X20RS "${{ matrix.tag }}" "${{ matrix.apps }}" "${{ matrix.keys }}" "${{ matrix.steps }}" ${{ matrix.seed }}

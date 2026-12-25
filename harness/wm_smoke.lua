@@ -816,6 +816,28 @@ if DIST_MODE then
     check("4.2.1: a hidden page never takes a peeked screen away", PH.d.phase == "flight" and a.waitAt == nil, tostring(PH.d.phase))
     a.peek = nil
     idle(a, 784, 294, 0.05, 20)
+    -- second round: the page painted last is removed; the one on screen must keep updating
+    local kv = VAL.volt
+    registered.paint(b) show(a, 784, 294)
+    local gone = registered.create()
+    registered.paint(gone)                           -- the outgoing page's last frame, then removed
+    b = { }                                          -- b's wakeups stop too
+    local function alone(dt, n)
+      for _ = 1, n do
+        clock = clock + dt
+        asked = false
+        lcd.invalidate = function() asked = true inv() end registered.wakeup(a) lcd.invalidate = inv
+        if asked then paint() end
+      end
+    end
+    VAL.volt = 7.1
+    alone(0.05, 40)
+    check("4.2.1: the page on screen keeps updating after the one painted last is gone", PH.painter == a and PH.d.rxv == 7.1, tostring(PH.d.rxv))
+    clock = clock - 60
+    WIN_W, WIN_H = 800, 480 paint() alone(0.25, 12)
+    check("4.2.1: a clock stepping back never leaves Loading up", a.waitAt == nil and PH.d.h == 480, tostring(a.waitAt))
+    clock = clock + 60
+    VAL.volt = kv
     WIN_W, WIN_H = kw, kh
     paint() step(0.05, 6)
   end

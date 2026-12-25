@@ -622,7 +622,16 @@ function ph.prepare(widget, now)
   if shown == "report" then return end
   -- The prepared screen is shared, so only the widget painted last prepares it: one on a
   -- hidden page, or made and not painted yet, would swap in its own size or phase.
-  if P.painter ~= widget then return end
+  -- When that widget has not been here for a second (Ethos removed it, or it shows another
+  -- view), a painted one takes over: the page on screen must never stop updating. If a hidden
+  -- one gets there first, its change makes the page on screen repaint and take it back.
+  local seen = os.clock()
+  if P.painter ~= widget then
+    if not (widget.full and widget.winW and widget.winH) then return end
+    if P.ownerAt and seen >= P.ownerAt and seen - P.ownerAt < 1 then return end
+    P.painter, P.winW, P.winH = widget, widget.winW, widget.winH
+  end
+  P.ownerAt = seen
   -- laid out for the size last painted (ph.paint), never for a guess: a widget Ethos has
   -- made but not painted yet has no size, and this data is shared by every widget (Gihad's
   -- X20RS, 2026-12-25: such a widget laid Start out for 800x480 and the 784x294 page drew it)
@@ -943,6 +952,7 @@ function ph.paint(widget, w, h, shown)
   local tall = h >= 400
   local top = strip(widget, w, tall, p, shown) + (tall and 2 or 0)
   P.painter, P.winW, P.winH = widget, w, h         -- ph.prepare works for this widget, at this size
+  P.ownerAt = os.clock()
   local d = P.d
   -- never another size's layout: it would run off the page, and a picture drawn past the
   -- bottom edge leaves a line there that no later paint clears

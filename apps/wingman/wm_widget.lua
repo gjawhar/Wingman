@@ -233,6 +233,7 @@ return function(M)
     -- wakeups far apart every tick samples, and it would wait for ever (tester, 4.2.1)
     local phaseView = M.wmph and wms.PHASE_VIEW and wms.PHASE_VIEW[widget.curView]
     local waited = phaseView and widget.waitAt and nowc - widget.waitAt or nil
+    if phaseView then M.wmph.here(widget, nowc) end
     if phaseView and not wm.S.ld and (wm.S.lastTick ~= nowc or (waited and (waited < 0 or waited > 0.5))) then
       M.wmph.prepare(widget, os.clock())
     end

@@ -616,19 +616,25 @@ local function buttonValue(slot, b, tall, num, unit, level)
   return g
 end
 
+-- The widget painted last is still here (wm_widget, every wakeup on a phase screen): when
+-- wakeups come slowly every tick samples and it cannot prepare, but no hidden page may take
+-- the screen from it for that (it flashed "Loading...": tester, 4.2.1).
+local OWNER_SEC = 2
+function ph.here(widget, now) if P.painter == widget then P.ownerAt = now end end
+
 -- Everything the phase screens show, read five times a second while one is shown.
 function ph.prepare(widget, now)
   local shown = ph.shown(widget)
   if shown == "report" then return end
   -- The prepared screen is shared, so only the widget painted last prepares it: one on a
   -- hidden page, or made and not painted yet, would swap in its own size or phase.
-  -- When that widget has not been here for a second (Ethos removed it, or it shows another
+  -- When that widget has been silent for 2 s (Ethos removed it, or it shows another
   -- view), a painted one takes over: the page on screen must never stop updating. If a hidden
   -- one gets there first, its change makes the page on screen repaint and take it back.
   local seen = os.clock()
   if P.painter ~= widget then
     if not (widget.full and widget.winW and widget.winH) then return end
-    if P.ownerAt and seen >= P.ownerAt and seen - P.ownerAt < 1 then return end
+    if P.ownerAt and seen >= P.ownerAt and seen - P.ownerAt < OWNER_SEC then return end
     P.painter, P.winW, P.winH = widget, widget.winW, widget.winH
   end
   P.ownerAt = seen

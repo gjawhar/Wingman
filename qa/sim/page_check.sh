@@ -10,6 +10,12 @@ ET="$1"; PORT="$2"; ST="$3"; MODEL="$4"; OUT="$5"; TAG="$6"
 RUN="node $ET/simulation/run_wasm.js"
 mkdir -p "$ST/bitmaps/models"
 BAD=0
+python3 - "$MODEL" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1])); m = m.get("model", m)
+print("model keys: %s; picture field: %s" % (" ".join(sorted(m))[:500],
+      {k: v for k, v in m.items() if any(x in k.lower() for x in ("bitmap", "image", "pict", "icon"))}))
+PY
 for SET in other-page two-wingman; do
   python3 - "$MODEL" "$OUT/model-page-$SET.json" "$SET" "$ST/bitmaps/models/qaplane.bmp" <<'PY'
 import json, sys
@@ -20,7 +26,7 @@ d.rectangle((130, 330, 350, 470), fill=(255, 160, 40)); im.save(sys.argv[4])
 m = json.load(open(sys.argv[1])); m = m.get("model", m)
 m["bitmap"] = "qaplane.bmp"
 wm = {"key": "flcnt20", "title": False}
-first = ({"key": "full_screen", "widgets": [{"key": "channels", "title": False}]} if sys.argv[3] == "other-page"
+first = ({"key": "full_screen", "widgets": []} if sys.argv[3] == "other-page"
          else {"key": "full_screen_borderless", "widgets": [wm]})
 m["screens"] = [first, {"key": "full_screen", "widgets": [dict(wm)]}]
 json.dump(m, open(sys.argv[2], "w"))
@@ -28,8 +34,27 @@ PY
   $RUN applyModelJson "$OUT/model-page-$SET.json" --port $PORT > "$OUT/apply-page.json" 2>&1
   $RUN wait 6000 --port $PORT > /dev/null 2>&1
   grab() { $RUN screenshot "$OUT/pg-$TAG-$SET-$1.png" --port $PORT > /dev/null 2>&1; }
-  page() { $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; $RUN press PAGE --port $PORT > /dev/null 2>&1; }
-  grab away-0; page; $RUN wait 4000 --port $PORT > /dev/null 2>&1; $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; grab settled-0
+  same() { python3 - "$OUT/pg-$TAG-$SET-$1.png" "$OUT/pg-$TAG-$SET-$2.png" <<'PY'
+import sys
+from PIL import Image, ImageChops
+a, b = [Image.open(f).convert("L") for f in sys.argv[1:]]
+w, h = a.size; box = (0, int(h * 0.17), w, int(h * 0.87))
+d = ImageChops.difference(a.crop(box), b.crop(box)).point(lambda v: 255 if v > 24 else 0)
+sys.exit(0 if d.histogram()[255] <= 2000 else 1)
+PY
+  }
+  page() { $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1
+           case "$KEY" in swipe*) $RUN $KEY --port $PORT ;; *) $RUN press $KEY --port $PORT ;; esac > "$OUT/page-key.txt" 2>&1; }
+  # the key that turns the page is not the same on every simulator: use the first that moves it
+  TRIED=""; $RUN wait 4000 --port $PORT > /dev/null 2>&1; grab away-0
+  for KEY in PAGE_DOWN PAGE_UP PAGE_DN PAGEDN PAGE_NEXT PAGE_PREV RIGHT PAGE "swipe 700 240 100 240"; do
+    page; $RUN wait 2500 --port $PORT > /dev/null 2>&1; grab moved
+    same away-0 moved || break
+    TRIED="$TRIED [$KEY: $(tr '\n' ' ' < "$OUT/page-key.txt" | tail -c 160)]"; KEY=""
+  done
+  echo "$TAG $SET: page key '$KEY'"
+  [ -n "$KEY" ] || { echo "$TAG $SET: no key turns the page; tried$TRIED; cli: $($RUN --help 2>&1 | grep -iE 'press|key|swipe|drag|page' | tr '\n' ' ' | head -c 700); src: $(grep -ohE "['\"]?[A-Z_]*PAGE[A-Z_]*['\"]?" $ET/simulation/*.js $ET/simulation/tests/*.py 2>/dev/null | sort -u | tr '\n' ' ' | head -c 300)"; BAD=1; continue; }
+  $RUN wait 4000 --port $PORT > /dev/null 2>&1; $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; grab settled-0
   for i in 1 2 3 4; do
     page; $RUN wait 1500 --port $PORT > /dev/null 2>&1
     [ $i = 1 ] && grab away-1

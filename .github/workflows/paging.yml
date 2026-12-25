@@ -1,0 +1,51 @@
+# Paging away from Wingman and back on the firmware simulator (4.2.1): a few minutes, only when
+# the phase screens or this check change. The full run in qa.yml has the same check.
+name: Paging
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - "apps/wingman/wm_phase.lua"
+      - "apps/wingman/wm_widget.lua"
+      - "qa/sim/page_check.sh"
+      - "qa/sim/run_page_check.sh"
+      - ".github/workflows/paging.yml"
+permissions:
+  contents: read
+jobs:
+  paging:
+    name: Paging, ${{ matrix.tag }} build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [old, new]
+    env:
+      TZ: UTC
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: git clone --depth 1 https://github.com/FrSkyRC/ethos-tools.git ../ethos-tools && pip install -q -r ../ethos-tools/simulation/tests/requirements.txt pillow
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ethos-tools
+          key: ethos-sim-X20RS-v1
+      - name: Build (old is 4.2.0, d525edd)
+        run: |
+          pip install -q -r tools/requirements.txt pillow
+          if [ "${{ matrix.tag }}" = old ]; then git worktree add ../wm d525edd; else git worktree add ../wm HEAD; fi
+          ( cd ../wm && python3 tools/build.py wingman )
+      - name: Page away and back
+        run: qa/sim/run_page_check.sh ../ethos-tools X20RS ../wm/dist/Wingman ${{ matrix.tag }}
+      - if: always()
+        run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-other-page-away-0.png pg-${{ matrix.tag }}-other-page-moved.png
+      - if: always()
+        run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-other-page-early-2-1.png pg-${{ matrix.tag }}-other-page-settled-2.png
+      - if: always()
+        run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-two-wingman-early-2-1.png pg-${{ matrix.tag }}-two-wingman-settled-2.png

@@ -831,8 +831,22 @@ if DIST_MODE then
       end
     end
     VAL.volt = 7.1
-    alone(0.05, 40)
+    alone(0.05, 50)
     check("4.2.1: the page on screen keeps updating after the one painted last is gone", PH.painter == a and PH.d.rxv == 7.1, tostring(PH.d.rxv))
+    VAL.volt = kv
+    -- third round: slow wakeups and a hidden page of another size; the page on screen keeps the screen
+    b = registered.create()
+    show(b, 800, 480)
+    show(a, 784, 294)
+    alone(0.05, 20)
+    local lost = 0
+    for _ = 1, 40 do
+      clock = clock + 0.25
+      registered.wakeup(a) registered.wakeup(b)
+      if PH.painter ~= a then lost = lost + 1 end
+    end
+    check("4.2.1: with slow wakeups a hidden page never takes the screen", lost == 0, tostring(lost))
+    b = { }
     clock = clock - 60
     WIN_W, WIN_H = 800, 480 paint() alone(0.25, 12)
     check("4.2.1: a clock stepping back never leaves Loading up", a.waitAt == nil and PH.d.h == 480, tostring(a.waitAt))

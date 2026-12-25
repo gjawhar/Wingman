@@ -220,7 +220,7 @@ return function(M)
       if not M.wmcmp then
         local ok, err = pcall(M.need, "wm_compare.lua")
         if not ok or not M.wmcmp then pcall(core.diag, "wm_loaderr", tostring(err)) widget.view = "home" end
-      elseif M.wmcmp then
+      elseif M.wmcmp and not wm.S.orphans then   -- a power-loss flight still being read: one file job at a time (4f)
         local ok, err = pcall(M.wmcmp.wakeup, widget)
         if not ok then pcall(core.diag, "wm_cmperr", tostring(err)) widget.view, widget.cmp = "home", nil end
       end

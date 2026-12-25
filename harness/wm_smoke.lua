@@ -2044,7 +2044,7 @@ if DIST_MODE then
   step(0.05, 3); settle(); step(0.05, 4)
   widget.view = "compare"
   local worst = 0
-  for _ = 1, 200 do
+  for _ = 1, 900 do
     step(0.05, 1)
     if lastWakeup > worst then worst = lastWakeup end
     if widget.cmp and widget.cmp.built then break end

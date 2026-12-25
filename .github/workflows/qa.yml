@@ -173,11 +173,11 @@ jobs:
     if: needs.sim-gate.outputs.run == 'yes'
     name: Upgrade from Wingman ${{ matrix.from }} (firmware simulator)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        from: ["8ea33ad", "03cf1c0"]   # 4.0 (radio until 2026-12-23) and 4.1.1 rc3 (on the radio); move with each install
+        from: ["8ea33ad", "d525edd"]   # 4.0 and 4.2.0 (on the radio since 2026-12-25); move with each install
     env:
       WM_FROM: ${{ matrix.from }}
     steps:
@@ -214,6 +214,12 @@ jobs:
       - name: Screenshots as notes, 2
         if: always()
         run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py u2-from-after-settings.png u4-to-after-settings.png
+      - name: Screenshots as notes, paging (4.2.1), the old build and this one
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py pg-from-other-page-settled-2.png pg-to-other-page-settled-2.png
+      - name: Screenshots as notes, paging with two Wingman pages (4.2.1)
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py pg-from-two-wingman-early-2-1.png pg-to-two-wingman-early-2-1.png
       - name: Screenshots as notes, bench phases 1 (4.1.1)
         if: always()
         run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py b1-low-idle-on.png b2-timer-running.png

@@ -84,6 +84,11 @@ shot "u2-from-after-settings"
 sums > "$OUT/sums-before.txt"
 $RUN getLog --port $PORT > "$OUT/log-from.json" 2>&1
 
+# 4.2.1: paging away and back on the old build, report only (4.2.0 is known to fail)
+note "paging, from: $(qa/sim/page_check.sh "$ET" $PORT "$ST" "$OUT/model-full.json" "$OUT" from 2>&1 | tail -4 | tr '\n' ' ')"
+$RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1; $RUN wait 6000 --port $PORT > /dev/null 2>&1
+sums > "$OUT/sums-before.txt"
+
 # the install: TO replaces scripts/Wingman, data and model untouched
 rm -rf "$ST/scripts/Wingman"; cp -r "$TO" "$ST/scripts/Wingman"
 $RUN reload all --port $PORT > /dev/null 2>&1
@@ -202,11 +207,15 @@ if [ -n "$BENCH" ]; then
   note "bench, Lua errors: $(grep -oE "[^\"]{0,120}$LUAERR[^\"]{0,160}" "$OUT/log-bench.json" | head -5 | tr '\n' ' ' | head -c 900)"
   grep -qE "$LUAERR" "$OUT/log-bench.json" && FAILS="$FAILS lua-error-on-bench"
 fi
+qa/sim/page_check.sh "$ET" $PORT "$ST" "$OUT/model-full.json" "$OUT" to > "$OUT/page-to.txt" 2>&1 || FAILS="$FAILS paging-leaves-marks"
+note "paging, to: $(tail -4 "$OUT/page-to.txt" | tr '\n' ' ')"
+$RUN getLog --port $PORT > "$OUT/log-page.json" 2>&1
+grep -qE "$LUAERR" "$OUT/log-page.json" && FAILS="$FAILS lua-error-while-paging"
 $RUN quit --port $PORT > /dev/null 2>&1; wait $SIM 2>/dev/null
 python3 - "$OUT/summary.txt" "$RADIO" <<'PY'
 import sys
 t = open(sys.argv[1]).read().replace("\n", " || ")
-for i in range(0, min(len(t), 9000), 3000):
+for i in range(0, min(len(t), 15000), 3000):
     print("::notice title=upgrade %s %d::%s" % (sys.argv[2], i // 3000 + 1, t[i:i + 3000]))
 PY
 [ -z "$FAILS" ] || { echo "failed:$FAILS"; echo "::error title=upgrade $RADIO::failed:$FAILS"; exit 1; }

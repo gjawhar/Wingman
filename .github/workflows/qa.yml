@@ -96,9 +96,11 @@ jobs:
   simulator:
     needs: sim-gate
     if: needs.sim-gate.outputs.run == 'yes'
-    name: Ethos firmware simulator (${{ matrix.radio }}${{ matrix.flight && ', whole flight' || '' }})
+    name: Ethos firmware simulator (${{ matrix.radio }}${{ matrix.flight && ', whole flight' || '' }}${{ matrix.fw && ', newest firmware, report only' || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # signed against the pinned 26.2.1; the newest release runs beside it and never blocks (QA 2026-12-24)
+    continue-on-error: ${{ matrix.fw == 'newest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +108,7 @@ jobs:
           - { radio: X20RS, flight: "" }
           - { radio: X20S, flight: "" }
           - { radio: X20RS, flight: "1" }
+          - { radio: X20RS, flight: "", fw: newest }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -128,23 +131,30 @@ jobs:
           TZ: UTC
           WM_FLIGHT: ${{ matrix.flight }}     # a whole replayed flight on real firmware
           WM_SKIP_OCR: ${{ matrix.flight }}   # the flight job skips the screen tests (the other jobs run them)
+          ETHOS_RELEASE: ${{ matrix.fw == 'newest' && 'newest' || '26.2.1' }}
         run: |
           python3 qa/datasets/gen.py
           pip install -q -r tools/requirements.txt && python3 tools/build.py wingman
           qa/sim/run_sim.sh ../ethos-tools ${{ matrix.radio }} dist/Wingman qa/datasets/out/shaped_like_gihad
       - name: Screenshots as notes, 1 (the cloud QA session can't download artifacts)
-        if: always() && matrix.radio == 'X20RS' && !matrix.flight
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
         run: |
           cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 10-report-home-full_screen.png 10-report-home-full_screen_borderless.png
       - name: Screenshots as notes, 2
-        if: always() && matrix.radio == 'X20RS' && !matrix.flight
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 13-live-full_screen.png 13-live-full_screen_borderless.png
       - name: Screenshots as notes, 3
-        if: always() && matrix.radio == 'X20RS' && !matrix.flight
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-07-compare-wheel-after-tap1.png s4-07-compare-wheel-after-tap2.png
       - name: Screenshots as notes, 4
-        if: always() && matrix.radio == 'X20RS' && !matrix.flight
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-06-compare-tap3.png s4-05-compare-next1.png
+      - name: Screenshots as notes, smaller slot (4.2.0 wm_small)
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py $(ls | grep -E '^0[0-9]-wingman-2x1\.png$' | head -1) 05-wingman-full_screen_borderless.png
+      - name: Screenshots as notes, 4.1.1 reopen (the Detail, twice)
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py r-detail-1.png r-detail-2.png
       - name: Screenshots as notes, 5 (in-flight run)
         if: always() && matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 14-in-flight.png 15-after-flight.png
@@ -155,17 +165,21 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: simulator-${{ matrix.radio }}${{ matrix.flight && '-flight' || '' }}
+          name: simulator-${{ matrix.radio }}${{ matrix.flight && '-flight' || '' }}${{ matrix.fw && '-newest' || '' }}
           path: qa-sim-out/
 
   simulator-upgrade:
     needs: sim-gate
     if: needs.sim-gate.outputs.run == 'yes'
-    name: Upgrade from the Wingman build on Gihad's radio (firmware simulator)
+    name: Upgrade from Wingman ${{ matrix.from }} (firmware simulator)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ["8ea33ad", "03cf1c0"]   # 4.0 (radio until 2026-12-23) and 4.1.1 rc3 (on the radio); move with each install
     env:
-      WM_FROM: "8ea33ad"     # the build on Gihad's radio (2026-12-23); move it with each install
+      WM_FROM: ${{ matrix.from }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -200,6 +214,12 @@ jobs:
       - name: Screenshots as notes, 2
         if: always()
         run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py u2-from-after-settings.png u4-to-after-settings.png
+      - name: Screenshots as notes, bench phases 1 (4.1.1)
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py b1-low-idle-on.png b2-timer-running.png
+      - name: Screenshots as notes, bench phases 2 (4.1.1)
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py b3-timer-reset.png b5-ignition-off.png
 
   simulator-flightcount:
     needs: sim-gate

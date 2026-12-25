@@ -9,6 +9,9 @@ ET="${1:?ethos-tools dir}"; RADIO="${2:-X20RS}"; APP="${3:-Wingman}"; SEED="${4:
 # SEED: a generated dataset (qa/datasets/out/<name>) whose model M1 is re-filed to the
 # simulator's first model (model00.bin), so the assistant has a flight history to report.
 RUN="node $ET/simulation/run_wasm.js"
+# Pinned firmware (QA 2026-12-24): run_wasm takes the NEWEST release by default, and 26.2.2
+# arriving mid-cycle looked like an app fault. ETHOS_RELEASE= (empty) runs the newest.
+REL="${ETHOS_RELEASE-26.2.1}"; [ "$REL" = newest ] && REL=""; RELARG=""; [ -n "$REL" ] && RELARG="--release $REL"
 OUT="qa-sim-out/$RADIO"; ST="qa-sim-radio/$RADIO"
 rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/macros"
 cp -r "$APP" "$ST/scripts/"
@@ -45,11 +48,11 @@ shot() { $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; $RUN wait 2500 
          $RUN screenshot "$OUT/$1.png" --port $PORT > /dev/null 2>&1; }
 
 step "simulators on offer"
-$RUN --list-simulators --radio '*' > "$OUT/simulators.json" 2>&1 || true
+$RUN --list-simulators --radio '*' $RELARG > "$OUT/simulators.json" 2>&1 || true
 head -c 600 "$OUT/simulators.json"; echo
 
 step "start $RADIO"
-$RUN --radio "$RADIO" --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
+$RUN --radio "$RADIO" $RELARG --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
 SIM=$!
 up=0
 for i in $(seq 1 90); do
@@ -62,6 +65,21 @@ if [ $up = 0 ]; then
   exit 1
 fi
 note "started: $(tr -d '\n' < "$OUT/status.json" | head -c 200)"
+# Whole log, polled (getLog alone gives the last 50 lines; the buffer keeps 1,000): QA's hunt
+# for the firmware-level "attempt to call a number value" (2026-12-24). Notes the lines before
+# the first one at the end of the run.
+( nx=1; while kill -0 $SIM 2>/dev/null; do
+    $RUN getLog $nx --port $PORT > "$OUT/.lp.json" 2>/dev/null || { sleep 2; continue; }
+    n2=$(python3 -c 'import json,sys
+try:
+  d=json.load(open(sys.argv[1]))
+  open(sys.argv[2],"a").write("\n".join(d.get("lines",[]))+("\n" if d.get("lines") else ""))
+  print(d.get("next",sys.argv[3]))
+except Exception: print(sys.argv[3])' "$OUT/.lp.json" "$OUT/log-all.txt" "$nx")
+    [ "$n2" = "$nx" ] && sleep 2; nx=$n2
+    grep -q "attempt to call" "$OUT/log-all.txt" 2>/dev/null && [ $(grep -c "attempt to call" "$OUT/log-all.txt") -gt 400 ] && sleep 10
+  done ) &
+LOGPOLL=$!
 $RUN getInformation --port $PORT > "$OUT/info.json" 2>&1
 note "info: $(tr -d '\n' < "$OUT/info.json" | head -c 300)"
 sleep 5
@@ -169,7 +187,7 @@ elif [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
   if grep -q 'wm_unload' "$APP/wm_widget.lua" 2>/dev/null; then
     ( cd "$ET/simulation" && timeout 900 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr-reopen" wingman_reopen ) > "$OUT/ocr-reopen.txt" 2>&1
     RO=$?; [ $RO -eq 0 ] || FAILS="$FAILS reopen-test"
-    note "reopen exit $RO: $(grep -E 'QA OCR (compare-|after compare|detail|after detail)|FAIL|PASS' "$OUT/ocr-reopen.txt" | tr '\n' ' ' | head -c 2600)"
+    note "reopen exit $RO: $(grep -E 'QA OCR (compare-[12]:|after compare|report [12]|detail|after detail|detail skipped)|FAIL|PASS' "$OUT/ocr-reopen.txt" | cut -c1-230 | tr '\n' ' ' | head -c 3000)"
     find "$OUT/ocr-reopen" -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
     $RUN readFile /scripts/FlightCountData/diag.csv --port $PORT > "$OUT/diag-reopen.json" 2>&1
     note "load/unload rows: $(python3 -c 'import sys,re; t=open(sys.argv[1]).read().replace("\\n","\n"); print(" | ".join(re.findall(r"(?:wm_unload|wm_replay|wm_load)[^,\n]*,[^,\n]*", t)[-14:]))' "$OUT/diag-reopen.json")"
@@ -199,8 +217,15 @@ if [ "$(basename "$APP")" = "Wingman" ] && grep -q 'local st = storage.read("wmA
   sed -i 's/sensors\[k\] = { src = nil, on = true, filled = false }/sensors[k] = { src = "QA fixture", on = true, filled = false }/' "$ST/scripts/Wingman/wm_host.lua"
   note "fixture diff: $(diff "$APP/wm_host.lua" "$ST/scripts/Wingman/wm_host.lua" | tr "\n" " " | head -c 700)"
   $RUN reload all --port $PORT > /dev/null 2>&1
-  $RUN wait 3000 --port $PORT > /dev/null 2>&1
+  # 4.2.0 hunt: the firmware-level "attempt to call a number value" starts somewhere after this
+  # reload (X20RS, not every run); keep the log lines from here on, before the flood pushes them out
+  $RUN wait 1500 --port $PORT > /dev/null 2>&1
+  $RUN getLog --port $PORT > "$OUT/log-after-reload.json" 2>&1
+  note "log 1.5 s after the fixture reload: $(tr -d '\n' < "$OUT/log-after-reload.json" | head -c 3000)"
+  $RUN wait 1500 --port $PORT > /dev/null 2>&1
   dismiss
+  $RUN getLog --port $PORT > "$OUT/log-after-dismiss.json" 2>&1
+  note "log after the dismiss: $(tr -d '\n' < "$OUT/log-after-dismiss.json" | head -c 2500)"
   for LAYOUT in full_screen full_screen_borderless; do
     python3 - "$OUT/model-full.json" "$OUT/model-fx-$LAYOUT.json" "$LAYOUT" <<'PY'
 import json, sys
@@ -298,10 +323,24 @@ print(" | ".join(out[-10:]))' "$OUT/diag-flight.json")
   [ -s "$OUT/10-report-home-full_screen_borderless.png" ] || FAILS="$FAILS no-report-shot"
   [ -s "$OUT/13-live-full_screen_borderless.png" ] || FAILS="$FAILS no-live-shot"
   note "fixture log, Lua errors: $(grep -oE "[^\"]{0,120}$LUAERR[^\"]{0,160}" "$OUT/log-fx.json" | head -5 | tr '\n' ' ' | head -c 900)"
+  # 4.2.0 run: firmware-level errors with no file name; show what the log says just before the
+  # first one, how many there are, and when the last one was (is it every frame, or a burst?)
+  note "fixture log, first Lua error in context: $(python3 -c 'import json,re,sys
+t=open(sys.argv[1]).read()
+try: t=json.loads(t); t=t if isinstance(t,str) else json.dumps(t)
+except Exception: pass
+t=t.replace("\\n","\n")
+m=[x for x in re.finditer(r"attempt to|stack traceback|\.lua:[0-9]+:", t)]
+print("count=%d" % len(m), "last=" + (t[max(0,m[-1].start()-12):m[-1].start()+60].replace("\n"," / ") if m else "-"),
+      "BEFORE FIRST: " + (t[max(0,m[0].start()-1200):m[0].start()+200].replace("\n"," / ") if m else "-"))' "$OUT/log-fx.json" 2>&1 | head -c 1900)"
   note "fixture log, other errors: $(grep -oiE '[^"]{0,100}error[^"]{0,100}' "$OUT/log-fx.json" | head -3 | tr '\n' ' ' | head -c 500)"
   cp "$APP/wm_host.lua" "$ST/scripts/Wingman/wm_host.lua"
 fi
 
+note "first firmware Lua error in the whole log: $(python3 -c 'import sys
+L=open(sys.argv[1],errors="replace").read().splitlines()
+i=next((k for k,l in enumerate(L) if "attempt to" in l or "stack traceback" in l),None)
+print("none in %d lines" % len(L) if i is None else "line %d of %d, total %d: " % (i,len(L),sum("attempt to" in l for l in L)) + " / ".join(L[max(0,i-45):i+3]))' "$OUT/log-all.txt" 2>&1 | tail -c 3800)"
 step "probe again with the widget placed"
 $RUN startMacro /macros/qa_probe.lua 120000 --port $PORT > "$OUT/macro2.json" 2>&1
 $RUN getLog --port $PORT > "$OUT/log2.json" 2>&1

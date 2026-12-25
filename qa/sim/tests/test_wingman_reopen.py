@@ -42,26 +42,45 @@ class WingmanReopen(WingmanSettings4):
         """Settings (second time) -> Compare planes -> Compare again"""
         self.to_compare("compare-2")
 
+    # Keys reach a widget only once it has focus (a touch); a fresh home screen has none, so
+    # these steps use touches, as a pilot would on the screen.
     def leave_compare(self):
-        """RTN out of Compare, then wait past the 1 s let-go"""
-        self.press("RTN")
-        self.wait(4)
-        self.reset_backlight_timer()
-        self.said("after compare", strict=True)
+        """A tap below the heading leaves Compare (W-24); then wait past the 1 s let-go"""
+        w, h = self.display[0] or 800, self.display[1] or 480
+        for i in range(3):
+            self.touch(w * 100 // 800, h * 400 // 480)
+            self.wait(3)
+            self.reset_backlight_timer()
+            texts = self.said("after compare", strict=True)
+            if not any("Difference" in t for t in texts):
+                return
+        self.fail("Compare still shown after three taps")
 
     def detail_twice(self):
-        """The Report (tap its tab on the strip), then a Detail opened twice"""
-        if self.find_text("Report", timeout=2, required=False):
+        """The Report (its tab on the strip), then a Detail opened twice (a tap on a row)"""
+        w, h = self.display[0] or 800, self.display[1] or 480
+        for n in (1, 2):
+            if not self.find_text("Report", timeout=4, required=False):
+                self.fail("no Report tab on the strip (detail %d)" % n)
             self.touch_text("Report")
             self.wait(2)
-        for n in (1, 2):
-            self.turn_rotary_encoder(1)
-            self.wait(1)
-            self.press("ENTER")
+            self.reset_backlight_timer()
+            rep = self.said("report %d" % n, strict=True)
+            if any("No sensors chosen" in t for t in rep):
+                # this card has no sensors at this point (the fixture comes later in run_sim.sh),
+                # so the Report has no rows to open: the firmware Detail check is report-only
+                print("QA OCR detail skipped: the Report has no rows on this card")
+                return
+            self.touch(w * 450 // 800, h * 250 // 480)      # a row of the Report table
             self.wait(4)
             self.reset_backlight_timer()
             self.screenshot("r-detail-%d" % n)
-            self.said("detail %d" % n, strict=True)
-            self.press("RTN")
+            texts = self.said("detail %d" % n, strict=True)
+            if not any(m in " ".join(texts) for m in ("Usual range", "Back", "Nothing to show", "Last N flights")):
+                self.fail("the Detail did not open (detail %d)" % n)
+            if self.find_text("Back", timeout=2, required=False):
+                self.touch_text("Back")
+            else:
+                self.press("RTN")
             self.wait(4)
             self.said("after detail %d" % n, strict=True)

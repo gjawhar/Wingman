@@ -1437,6 +1437,34 @@ if DIST_MODE then   -- 4.3 (Gihad, 2026-12-25): graphs are the flight only, and 
     powerCycle() step(0.05, 60)
     local tr = wm.traceFor(ts)
     check("4.3: a missing file shows no graph, never another flight's", tr == nil, tr and tr.n)
+    -- the files can't be read at power-up but can be a moment later: the graph is there
+    FS[DD .. "M1_t" .. at .. ".csv"] = gone
+    powerCycle() step(0.05, 60)
+    wm.S.slotTs, wm.S.slotMarker = {}, {}
+    check("4.3: files unreadable at power-up only: the flight's own graph is found", wm.traceFor(ts) ~= nil)
+    -- a power-loss flight on 12 flights of history: its recovery and the sampling take turns
+    do
+      local hist, tidx = FS[DD .. "M1_wm.csv"], FS[DD .. "M1_tidx.csv"]
+      local lines, keepN = {}, 0
+      for l in hist:gmatch("[^\n]+") do if not l:find("^" .. ts .. ",") then lines[#lines + 1] = l end end
+      FS[DD .. "M1_wm.csv"] = table.concat(lines, "\n") .. "\n"
+      powerCycle() wm.S.loadedKey, wm.S.orphans = nil, nil
+      local peak0 = maxWakeup
+      maxWakeup = 0
+      step(0.05, 200)
+      local peak = maxWakeup
+      maxWakeup = math.max(peak, peak0)
+      check("4.3: recovering a power-loss flight stays under 10k a wakeup, and writes its row",
+        peak < 10000 and FS[DD .. "M1_wm.csv"]:find("\n" .. ts .. ",flight,0,", 1, true) ~= nil, peak)
+      -- wakeups slower than the sampling: neither waits for ever
+      FS[DD .. "M1_wm.csv"] = table.concat(lines, "\n") .. "\n"
+      powerCycle() wm.S.loadedKey, wm.S.orphans = nil, nil
+      step(0.5, 400)
+      check("4.3: with slow wakeups the history still loads and the flight is still recovered",
+        wm.S.loadedKey ~= nil and FS[DD .. "M1_wm.csv"]:find("\n" .. ts .. ",flight,0,", 1, true) ~= nil and wm.S.lastTick >= clock - 1)
+      FS[DD .. "M1_wm.csv"], FS[DD .. "M1_tidx.csv"] = hist, tidx
+      powerCycle() wm.S.loadedKey = nil step(0.05, 60)
+    end
     -- the history can't be read since power-up: a bench run still finds a slot that is no flight's
     local before = {}
     for i = 1, 6 do before[i] = FS[DD .. "M1_t" .. i .. ".csv"] end

@@ -796,6 +796,9 @@ local function slotFor(ts)
   -- flight's time): take the trace whose engine start is the latest one within the hour
   -- before the count, which is this flight's.
   scanSlots()
+  for slot = 1, wm.SLOTS do                    -- the files may have been unreadable at power-up
+    if S.slotMarker[slot] == ts then return slot end
+  end
   -- a marker that names another flight on record makes the file that flight's: never show
   -- it here (this flight's own file may be missing). The latest rows are enough.
   local taken, rows = {}, H.rows()
@@ -829,6 +832,7 @@ wm.dropTrace = dropTrace
 local function traceTick(ts)
   local tc = S.traceCache
   if tc and tc.ts == ts then return true end
+  if S.orphans then return false end            -- a power-loss flight is being read: one file job at a time (4f)
   local job = S.trJob
   if job and job.ts ~= ts then traceClose(job) job = nil S.trJob = nil end
   if not job then
@@ -1181,11 +1185,7 @@ end
 
 -- A flight whose power was lost mid-air (a counted marker, no flight row): its trace is
 -- read in slices like the Detail's, then the incomplete row is written (once per boot).
-local function orphanWrite(o, tr)
-  if hasFlightRow(o.counted) then
-    core.diag("wm_dupe", tostring(o.counted) .. " incomplete")
-    return
-  end
+local function orphanSum(o, tr)
   local sum = { ts = o.counted, complete = false, endReason = "incomplete", dur = 0, seen = {} }
   if tr and tr.n > 0 then
     sum.dur = math.floor((tr.t[tr.n] or 0) - (tr.t[1] or 0) + 0.5)
@@ -1194,6 +1194,14 @@ local function orphanWrite(o, tr)
       if a then sum.t1max = math.max(sum.t1max or a, a) end
       if b then sum.t2max = math.max(sum.t2max or b, b) end
     end
+  end
+  return sum
+end
+
+local function orphanWrite(o, sum)
+  if hasFlightRow(o.counted) then
+    core.diag("wm_dupe", tostring(o.counted) .. " incomplete")
+    return
   end
   local res = H.evaluate(sum, { has = hasTable(), cylinders = wm.cylinders() })
   local line = H.flightLine(sum, res)
@@ -1206,20 +1214,22 @@ end
 
 local function orphanStep()
   local o = S.orphans[1]
-  if not o.job then
+  if not o.job and not o.read then
     o.job = traceBegin(o.slot, { "t1", "t2" }) or false
     if o.job then return end
   end
-  local tr = nil
   if o.job then
     local ok, res = pcall(traceStep, o.job, TRACE_CHUNKS)
     if ok and res == "more" then return end
     traceClose(o.job)
-    if ok then tr = o.job.out.trace end
+    o.tr, o.job = ok and o.job.out.trace or nil, false
+    o.read = true
+    return                                      -- its figures, then its row: a turn each (4f)
   end
+  if not o.sum then o.sum, o.tr = orphanSum(o, o.tr), nil return end
   table.remove(S.orphans, 1)
   if #S.orphans == 0 then S.orphans = nil end
-  orphanWrite(o, tr)
+  orphanWrite(o, o.sum)
 end
 
 local function loadStep()
@@ -1427,10 +1437,16 @@ function wm.wakeup(now)
   -- fifteen source reads through the firmware (measured 20 ms a tick on the X20RS,
   -- 2026-11-25, a third of the processor all day). The tracker measures everything in
   -- seconds, with 2-second windows, and the replay harness proves it at 0.27 s spacing.
-  -- The history load runs a slice on every tick (not only sampling ticks), so it is
-  -- done in a fraction of a second; a model switch mid-load starts over.
+  -- The history load runs a slice on the ticks between samples, so it is done in a
+  -- fraction of a second; a model switch mid-load starts over.
   local k = key()
   if S.ld and S.ld.key ~= k then closeLoad() end
+  -- A file slice (the history, or a power-loss flight) and a sample never share a tick
+  -- (4f: 10.8k and 11.6k, tester 2026-12-25). They take turns, so neither starves however
+  -- far apart the wakeups are; the page's own preparation waits too (S.loadedAt).
+  local due = not (S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC)
+  local sliceTurn = not (due and S.sliced)
+  S.sliced = false
   if k and k ~= S.loadedKey and dir() then
     if S.resetKey ~= k then                       -- a new model: the tracker starts over, once
       resetTracker()
@@ -1439,25 +1455,36 @@ function wm.wakeup(now)
     if core.S.job then
       -- the counter's log is loading: one slice of that per tick is enough (4f: the two
       -- together were 14k on the boot tick). The history waits a tick or two.
-    elseif S.ld then
+    elseif S.ld and sliceTurn then
       loadSlice()
+      S.sliced = true
       -- the last slice is a tick of its own: the sensors and the page's own preparation
       -- (which builds the Report) wait (4f: together they were 10,068 on an 80-flight
       -- history whose file predates the full-throttle rule)
-      if not S.ld then S.lastTick, S.loadedAt = now, now return end
-    else
+      if not S.ld then S.lastTick, S.loadedAt = now, now end
+      return
+    elseif not S.ld then
       local t = os.time()
       if S.loadTriedAt ~= t then                  -- a failing load is retried once a second, not 22 times
         S.loadTriedAt = t
         startLoad()
-        if S.ld then loadSlice() end
+        if S.ld then
+          loadSlice()
+          S.sliced = true
+          return
+        end
       end
     end
   end
   if S.setupEditing and (not S.formOpen or S.setupEditing.key ~= k) then setupCommit() end   -- settings were left (or the model changed)
   if not S.ld and k and S.loadedKey == k and (S.sj or S.setupKey ~= k) then setupStep() end
   if S.orphans and not S.ld then
-    if S.orphans[1].key ~= nil and S.orphans[1].key ~= k then S.orphans = nil else orphanStep() end
+    if S.orphans[1].key ~= nil and S.orphans[1].key ~= k then S.orphans = nil
+    elseif sliceTurn then
+      orphanStep()
+      S.sliced, S.loadedAt = true, now
+      return
+    end
   end
   if S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC then
     if S.find and wm.cfg().on then findStep() end   -- a running sensor search uses the ticks between samples
@@ -1888,7 +1915,9 @@ local function flightFrom(tc, rep)
   if not tr or tr.n < 1 or tc.air then return 1 end
   local T, from = tr.t, nil
   if rep.complete and (rep.dur or 0) > 0 then from = (T[tr.n] or 0) - rep.dur
-    if from < -10 then from = nil end            -- a file cut at its row limit ends before the flight did
+    -- a file cut at its row limit ends before the flight did, so this lands too early:
+    -- the count less the delay is the better guide there
+    if from < -10 or (T[tr.n] or 0) >= TRACE_LINE_CAP * F.CFG.window then from = nil end
   end
   if not from and tc.countedIn then from = tc.countedIn - (tonumber(core.cfg().delay) or 0) end
   if not from then return 1 end

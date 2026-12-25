@@ -205,7 +205,7 @@ function D.paint(widget, w, h, p)
       draw.rect(x, y, barW, math.max(1, by + bh - y), mine and colour(p, d.colour) or p.bar)
       local cx = x + barW / 2
       if full or tall or last then
-        draw.textCenter(cx, by - 18, barLabel(d.key, t.value), mine and p.text or p.sub, mine and "xsb" or "xs")
+        draw.textCenter(cx, by - 18, t.label, mine and p.text or p.sub, mine and "xsb" or "xs")
       end
       if (full or tall or i == 1 or last) and t.num then
         draw.textCenter(cx, by + bh + 4, tostring(t.num), p.sub, "xs")
@@ -266,6 +266,7 @@ function D.preparePlot(d)
   local compared = d.colour == "green" or string.find(d.word or "", "^Up ") or string.find(d.word or "", "^Down ")
   d.learning = d.learnN ~= nil or (not compared and d.seen ~= nil and d.seen < H.LEARNING)
   d.note, d.noteStrong = statusNote(d)
+  for _, t in ipairs(d.trend or {}) do t.label = barLabel(d.key, t.value) end   -- made here, not per paint (4f)
   local T, V, np = d.pt or {}, d.pv or {}, d.np or 0
   d.pointCount = np
   d.pt, d.pv = nil, nil                -- the plot is all the Detail keeps

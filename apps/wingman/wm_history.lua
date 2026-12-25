@@ -255,15 +255,17 @@ function H.rows() return S.rows end
 -- excluded again (adopt only flips excluded -> counted), so a dropped entry is never
 -- needed; `total` keeps the count every entry used to give. 3.1.0 kept them all (~100 KB
 -- at 150 flights).
+local TRIM_AT = 12          -- kept entries before a trim, plus the metric's place (a trim keeps ~H.HISTORY)
 local function newFold()
   local st = {}
-  for _, k in ipairs(KEYS) do st[k] = { out = {}, first = 1, last = 0, consecutive = 0, pending = {}, total = 0, ok = 0 } end
+  -- each metric trims at its own length: together, every ten flights or so, they put ~2k
+  -- on the landing tick (4f: 10,344 at 30 flights, 2026-12-25)
+  for i, k in ipairs(KEYS) do st[k] = { out = {}, first = 1, last = 0, consecutive = 0, pending = {}, total = 0, ok = 0, trimAt = TRIM_AT + i } end
   return { st = st, at = 0 }
 end
 
 -- Drops counted-out entries from the front: out[first..last] are the kept ones. The front
 -- moves by index (no shifting per flight); the array is packed again only now and then.
-local TRIM_AT = 20          -- kept entries per metric before a trim (a trim keeps ~H.HISTORY)
 local function trimFront(m)
   local out, hist, f = m.out, H.HISTORY, m.first
   while f <= m.last and (m.ok - (out[f].excluded and 0 or 1)) >= hist do
@@ -320,7 +322,7 @@ local function feed(st, r)
         m.out[m.last] = entry
         m.total = m.total + 1
         if not entry.excluded then m.ok = m.ok + 1 end
-        if m.last - m.first >= TRIM_AT then trimFront(m) end   -- in batches: cheaper per flight (4f)
+        if m.last - m.first >= m.trimAt then trimFront(m) end   -- in batches: cheaper per flight (4f)
       end
     end
   end

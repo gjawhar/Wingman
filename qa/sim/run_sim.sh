@@ -40,6 +40,20 @@ if [ -n "$SEED" ] && [ -d "$SEED/scripts/FlightCountData" ]; then seed_data "$SE
 [ -f copy/tools/firmware_checks.lua ] && cp copy/tools/firmware_checks.lua "$ST/macros/"
 PORT=8765
 step() { echo "== $*"; }
+# Ethos 26.2.2 can break any widget that is on screen when it reloads (qa/sim/restart_check.sh
+# shows it with a five-line widget). On the newest-firmware run the widget is taken off first, so
+# the run tests Wingman and not that fault; the pinned run reloads with the widget in place.
+reload_all() {
+  if [ "${ETHOS_RELEASE:-}" = newest ] && [ -s "$OUT/model.json" ]; then
+    python3 -c 'import json,sys
+m = json.load(open(sys.argv[1])); m = m.get("model", m)
+m["screens"] = [{"key": "full_screen", "widgets": []}]
+json.dump(m, open(sys.argv[2], "w"))' "$OUT/model.json" "$OUT/model-cleared.json"
+    $RUN applyModelJson "$OUT/model-cleared.json" --port $PORT > /dev/null 2>&1; $RUN wait 1500 --port $PORT > /dev/null 2>&1
+    note "widget taken off before the reload (newest firmware run)"
+  fi
+  $RUN reload all --port $PORT
+}
 FAILS=""   # what makes this run red: the OCR test, a Lua error, a missing core or Report
 note() { echo "$*"; echo "$*" >> "$OUT/summary.txt"; }
 # a shot right after an input can catch a frame half drawn: wait, take it twice, keep the second
@@ -90,7 +104,7 @@ $RUN touch 560 282 --port $PORT > /dev/null 2>&1
 sleep 2
 shot 02-after-language
 $RUN press RTN --port $PORT > /dev/null 2>&1
-$RUN reload all --port $PORT > "$OUT/reload.json" 2>&1
+reload_all > "$OUT/reload.json" 2>&1
 note "reload all: $(tr -d '\n' < "$OUT/reload.json" | head -c 120)"
 shot 03-home
 # "Model data load" (the startup checks) waits for a key on a fresh model
@@ -176,7 +190,7 @@ elif [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
   # 4.x: plane health always on (W-01). Seed made-up setups (spec 1.1) for Compare, then the
   # settings form, the Plane rows and the Compare screen through the real UI.
   python3 qa/sim/seed_setups.py "$ST/scripts/FlightCountData" | tr '\n' ' ' | sed 's/^/setups seeded: /' >> "$OUT/summary.txt"; echo >> "$OUT/summary.txt"
-  $RUN reload all --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1; dismiss
+  reload_all > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1; dismiss
   $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1; $RUN wait 5000 --port $PORT > /dev/null 2>&1
   cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
   ( cd "$ET/simulation" && timeout 900 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr" wingman_settings4 ) > "$OUT/ocr.txt" 2>&1
@@ -216,7 +230,7 @@ if [ "$(basename "$APP")" = "Wingman" ] && grep -q 'local st = storage.read("wmA
   # every sensor "set" (a placeholder the app reads as no value), so the Report shows all rows
   sed -i 's/sensors\[k\] = { src = nil, on = true, filled = false }/sensors[k] = { src = "QA fixture", on = true, filled = false }/' "$ST/scripts/Wingman/wm_host.lua"
   note "fixture diff: $(diff "$APP/wm_host.lua" "$ST/scripts/Wingman/wm_host.lua" | tr "\n" " " | head -c 700)"
-  $RUN reload all --port $PORT > /dev/null 2>&1
+  reload_all > /dev/null 2>&1
   # 4.2.0 hunt: the firmware-level "attempt to call a number value" starts somewhere after this
   # reload (X20RS, not every run); keep the log lines from here on, before the flood pushes them out
   $RUN wait 1500 --port $PORT > /dev/null 2>&1
@@ -247,7 +261,7 @@ PY
   sed -i 's/return c.on and switchOn(c.live) == true/return c.on -- QA fixture: live switch on/' "$ST/scripts/Wingman/wm_host.lua"
   [ -f "$FIX_SEED/replay/replay.csv" ] && cp "$FIX_SEED/replay/replay.csv" "$ST/scripts/Wingman/replay.csv"
   note "live fixture lines: $(grep -c 'QA fixture' "$ST/scripts/Wingman/wm_host.lua"), replay: $(ls "$ST/scripts/Wingman/replay.csv" 2>/dev/null)"
-  $RUN reload all --port $PORT > /dev/null 2>&1
+  reload_all > /dev/null 2>&1
   $RUN wait 3000 --port $PORT > /dev/null 2>&1
   dismiss
   for LAYOUT in full_screen full_screen_borderless; do
@@ -268,7 +282,7 @@ PY
     $RUN wait 2000 --port $PORT > /dev/null 2>&1
     python3 qa/sim/make_flight_replay.py "$ST/scripts/Wingman/replay.csv" "$FSECS" > /dev/null
     $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-before.json" 2>&1
-    $RUN reload all --port $PORT > /dev/null 2>&1
+    reload_all > /dev/null 2>&1
     $RUN wait 3000 --port $PORT > /dev/null 2>&1
     dismiss
     T0=$(date +%s); HALF=$((FSECS / 2)); SHOT_MID=""
@@ -281,6 +295,20 @@ PY
     $RUN getLog --port $PORT > "$OUT/log-flight.json" 2>&1
     $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-after.json" 2>&1
     FB=$(grep -o ',flight,' "$OUT/wm-before.json" | wc -l); FA=$(grep -o ',flight,' "$OUT/wm-after.json" | wc -l)
+    # 4.3.0: the graph pages themselves. "Show details" on the pop-up closes it over the Report;
+    # then three rows of the table are tapped: the run-up page (bars, no graph), full-throttle
+    # RPM and cylinder 2. Back is tapped to leave (RTN never reaches an unfocused widget).
+    $RUN press ENTER --port $PORT > /dev/null 2>&1; $RUN wait 4000 --port $PORT > /dev/null 2>&1; shot "16-report"
+    for ROW in "17-detail-runup 272" "18-detail-ftrpm 302" "19-detail-t2max 212"; do
+      $RUN touch 300 ${ROW#* } --port $PORT > /dev/null 2>&1; $RUN wait 4000 --port $PORT > /dev/null 2>&1; shot "${ROW% *}"
+      $RUN touch 735 450 --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1
+    done
+    $RUN getLog --port $PORT > "$OUT/log-detail.json" 2>&1
+    note "detail loads in the log: $(grep -o 'loadFile([^)]*wm_detail[^)]*)' "$OUT/log-detail.json" "$OUT/sim.log" | sort | uniq -c | tr '\n' ' ')"
+    grep -qE '(attempt to|stack traceback|\.lua:[0-9]+:|Max instructions|Wingman failed to load)' "$OUT/log-detail.json" && FAILS="$FAILS detail-lua-error"
+    python3 -c 'import sys
+s = [open(p, "rb").read() for p in sys.argv[1:]]
+sys.exit(0 if len(set(s)) == len(s) else 1)' "$OUT/16-report.png" "$OUT/17-detail-runup.png" "$OUT/18-detail-ftrpm.png" "$OUT/19-detail-t2max.png" || FAILS="$FAILS detail-pages-not-opened"
     note "in-flight run: ${FSECS} s replay, M1_wm.csv flight rows $FB -> $FA"
     note "in-flight new rows: $(python3 -c 'import json,sys
 def rows(p):

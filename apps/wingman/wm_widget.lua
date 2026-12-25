@@ -220,7 +220,7 @@ return function(M)
       if not M.wmcmp then
         local ok, err = pcall(M.need, "wm_compare.lua")
         if not ok or not M.wmcmp then pcall(core.diag, "wm_loaderr", tostring(err)) widget.view = "home" end
-      elseif M.wmcmp then
+      elseif M.wmcmp and not wm.S.orphans then   -- a power-loss flight still being read: one file job at a time (4f)
         local ok, err = pcall(M.wmcmp.wakeup, widget)
         if not ok then pcall(core.diag, "wm_cmperr", tostring(err)) widget.view, widget.cmp = "home", nil end
       end
@@ -234,7 +234,7 @@ return function(M)
     local phaseView = M.wmph and wms.PHASE_VIEW and wms.PHASE_VIEW[widget.curView]
     local waited = phaseView and widget.waitAt and nowc - widget.waitAt or nil
     if phaseView then M.wmph.here(widget, nowc) end
-    if phaseView and not wm.S.ld and (wm.S.lastTick ~= nowc or (waited and (waited < 0 or waited > 0.5))) then
+    if phaseView and not wm.S.ld and wm.S.loadedAt ~= nowc and (wm.S.lastTick ~= nowc or (waited and (waited < 0 or waited > 0.5))) then
       M.wmph.prepare(widget, os.clock())
     end
     -- a page showing "Loading..." asks for its repaint itself, until the real screen is drawn:

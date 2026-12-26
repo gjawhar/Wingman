@@ -149,6 +149,40 @@ end
 
 function ph.phase() return P.phase end
 
+-- The plane battery's level: the 3.1.0 live screen's steps (Gihad 2026-12-24), under 7.6 V
+-- low (yellow), under 7.4 V very low (red). A step is taken only once the voltage has been
+-- past it for 2 s without a break, and given back only after 2 s at 0.05 V above it (the
+-- page then reads 7.7, or 7.5 for red): a voltage sitting right on the edge blinked yellow
+-- on and off (Gihad 2026-12-26, 4.3.1). Each step has its own clock, so a voltage hovering
+-- at 7.4 still turns yellow. The spoken alarm has its own limit and hold (wm_flight).
+local VOLT_HOLD, VOLT_BACK, VOLT_GONE = 2, 0.05, 5
+local LOW, VLOW = { at = 7.6, on = false }, { at = 7.4, on = false }
+ph.voltSteps = { LOW, VLOW }
+
+local function voltStep(s, v, t)
+  local want
+  if s.on then want = v < s.at + VOLT_BACK else want = v < s.at end
+  if want == s.on then s.since = nil return end
+  if not s.since or t < s.since then s.since = t end
+  if t - s.since >= VOLT_HOLD then s.on, s.since = want, nil end
+end
+
+local function voltTick(t)
+  local lv = wm.has().volt and wm.live()
+  local v = lv and lv.volt
+  if v then
+    P.voltGone = nil
+    voltStep(LOW, v, t)
+    voltStep(VLOW, v, t)
+    return
+  end
+  -- no reading: a short dropout keeps the level (no blink when it comes back); after 5 s it
+  -- is forgotten, so a fresh battery doesn't start out yellow
+  LOW.since, VLOW.since = nil, nil
+  if not P.voltGone or t < P.voltGone then P.voltGone = t end
+  if t - P.voltGone >= VOLT_GONE then LOW.on, VLOW.on = false, false end
+end
+
 -- Once per wakeup (any widget): moves the phase on.
 function ph.tick(now)
   if not P.strips then
@@ -164,8 +198,10 @@ function ph.tick(now)
     if P.key ~= nil then setPhase("start", "model") end
     P.key, P.pic, P.picTried, P.name = k, nil, nil, nil
     P.fuelUsed, P.fuelAt, P.fuelHist, P.runFresh = nil, nil, nil, nil
+    LOW.on, LOW.since, VLOW.on, VLOW.since = false, nil, false, nil
   end
   local tnow = os.clock()
+  voltTick(tnow)
   if not P.fuelTickAt or tnow < P.fuelTickAt or tnow - P.fuelTickAt >= 0.2 then
     P.fuelTickAt = tnow
     fuelTick(tnow)
@@ -659,9 +695,7 @@ function ph.prepare(widget, now)
   d.cyl = wm.cylinders()
   d.celsius = wm.tempIsCelsius()
   d.lim = wm.tempLimit()
-  -- the plane battery: the 3.1.0 live screen's levels (Gihad 2026-12-24): under 7.6 V low
-  -- (yellow), under 7.4 V very low (red)
-  d.rxLevel = d.rxv ~= nil and (d.rxv < 7.4 and "vlow" or d.rxv < 7.6 and "low") or nil
+  d.rxLevel = d.rxv ~= nil and (VLOW.on and "vlow" or LOW.on and "low") or nil   -- voltTick
   d.rxLow = d.rxLevel ~= nil
   d.w, d.h = w, h
   local tall = h >= 400

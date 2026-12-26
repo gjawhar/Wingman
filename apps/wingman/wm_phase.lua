@@ -176,10 +176,11 @@ local function voltTick(t)
     voltStep(VLOW, v, t)
     return
   end
-  -- no reading: a short dropout keeps the level (no blink when it comes back); after 5 s it
+  -- no reading: under 1 s the 2 s wait goes on (else a flickering sensor would hide a low
+  -- battery: tester); under 5 s the level is kept for when the reading is back; after that it
   -- is forgotten, so a fresh battery doesn't start out yellow
-  LOW.since, VLOW.since = nil, nil
   if not P.voltGone or t < P.voltGone then P.voltGone = t end
+  if t - P.voltGone >= 1 then LOW.since, VLOW.since = nil, nil end
   if t - P.voltGone >= VOLT_GONE then LOW.on, VLOW.on = false, false end
 end
 

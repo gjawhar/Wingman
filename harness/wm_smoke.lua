@@ -755,6 +755,13 @@ if DIST_MODE then
       check("4.3.1: and hovering at 7.4 on the way down stays yellow", n == 0 and l == "low", n .. " " .. tostring(l))
       VAL.volt = nil hold(0.05, 120) VAL.volt = 8.2 hold(0.05, 6)
       check("4.3.1: a fresh battery after 6 s without power doesn't start yellow", PH.P.d.rxLevel == nil and PH.P.d.rxv == 8.2, tostring(PH.P.d.rxLevel))
+      at(8.2)
+      for _ = 1, 3 do VAL.volt = 7.2 hold(0.05, 22) VAL.volt = nil hold(0.05, 8) end
+      VAL.volt = 7.2 hold(0.05, 6)
+      check("4.3.1: 0.4 s dropouts don't hide a very low battery", PH.P.d.rxLevel == "vlow", tostring(PH.P.d.rxLevel))
+      at(8.2)
+      VAL.volt = 7.2 hold(0.05, 30) VAL.volt = nil hold(0.05, 40) VAL.volt = 7.2 hold(0.05, 20)
+      check("4.3.1: a 2 s dropout starts the wait again", PH.P.d.rxLevel == nil, tostring(PH.P.d.rxLevel))
       at(7.2)
     end
     -- QA firmware (2026-12-24): report_worst live (cyl 1 389 over the limit, 7.0 V, 6,600 RPM)

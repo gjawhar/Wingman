@@ -704,9 +704,11 @@ if DIST_MODE then
     local kp, kv = c.power, VAL.volt
     SW.pwr = true
     c.power = switch("pwr")
+    -- the peek at Start lasts 10 s: keep it alive, or the readings stop being prepared
+    local function hold(dt, n) for _ = 1, n do if widget.peek then widget.peek.at = clock end step(dt, 1) end end
     local function at(v)
       VAL.volt = v
-      step(0.05, 6)
+      hold(0.05, 56)                                -- 2.8 s: past the 2 s hold (4.3.1)
       local g = PH.P.pwDigits
       return PH.P.d.rxLevel, g and g.word, g and g.unit
     end
@@ -720,6 +722,48 @@ if DIST_MODE then
     paint()
     check("4.2: 7.2 V is very low: a red Very low pill", l4 == "vlow" and w4 == "Very low" and hasT("Very low"), tostring(l4) .. " " .. tostring(w4))
     check("4.2: Start paint with the value and pill under 10k", lastPaint < 10000, lastPaint)
+    do  -- 4.3.1 (Gihad 2026-12-26): "It blinks on and off when it is right on the edge of being 7.6"
+      local function flips(vs, n, dt)           -- the levels seen while the voltage walks through vs
+        local last, count = PH.P.d.rxLevel, 0
+        for i = 1, n do
+          VAL.volt = vs[(i - 1) % #vs + 1]
+          hold(0.05, math.floor(dt / 0.05 + 0.5))
+          if PH.P.d.rxLevel ~= last then count, last = count + 1, PH.P.d.rxLevel end
+        end
+        return count, last
+      end
+      at(7.9)
+      local n, l = flips({ 7.59, 7.61 }, 80, 0.5)
+      check("4.3.1: 7.59 and 7.61 by turns stays plain, never blinks", n == 0 and l == nil, n .. " " .. tostring(l))
+      VAL.volt = 7.55 hold(0.05, 30)
+      check("4.3.1: 1.5 s under 7.6 is not Low yet", PH.P.d.rxLevel == nil, tostring(PH.P.d.rxLevel))
+      hold(0.05, 20)
+      check("4.3.1: 2.5 s under 7.6 is Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
+      n, l = flips({ 7.59, 7.62, 7.61 }, 40, 3)
+      check("4.3.1: once Low, slow wandering around 7.6 stays Low", n == 0 and l == "low", n .. " " .. tostring(l))
+      VAL.volt = nil hold(0.05, 30) VAL.volt = 7.59 hold(0.05, 6)
+      check("4.3.1: a short dropout keeps Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
+      VAL.volt = 7.8 hold(0.05, 30)
+      check("4.3.1: 1.5 s back up is still Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
+      hold(0.05, 20)
+      check("4.3.1: 2.5 s back up clears Low", PH.P.d.rxLevel == nil, tostring(PH.P.d.rxLevel))
+      n, l = flips({ 7.39, 7.41 }, 40, 0.5)
+      check("4.3.1: hovering at 7.4 turns yellow once and never red", n == 1 and l == "low", n .. " " .. tostring(l))
+      check("4.3.1: 7.3 V held is red, 7.42 keeps it red, 7.5 gives yellow back",
+        at(7.3) == "vlow" and at(7.42) == "vlow" and at(7.5) == "low")
+      n, l = flips({ 7.39, 7.41 }, 40, 0.5)
+      check("4.3.1: and hovering at 7.4 on the way down stays yellow", n == 0 and l == "low", n .. " " .. tostring(l))
+      VAL.volt = nil hold(0.05, 120) VAL.volt = 8.2 hold(0.05, 6)
+      check("4.3.1: a fresh battery after 6 s without power doesn't start yellow", PH.P.d.rxLevel == nil and PH.P.d.rxv == 8.2, tostring(PH.P.d.rxLevel))
+      at(8.2)
+      for _ = 1, 3 do VAL.volt = 7.2 hold(0.05, 22) VAL.volt = nil hold(0.05, 8) end
+      VAL.volt = 7.2 hold(0.05, 6)
+      check("4.3.1: 0.4 s dropouts don't hide a very low battery", PH.P.d.rxLevel == "vlow", tostring(PH.P.d.rxLevel))
+      at(8.2)
+      VAL.volt = 7.2 hold(0.05, 30) VAL.volt = nil hold(0.05, 40) VAL.volt = 7.2 hold(0.05, 20)
+      check("4.3.1: a 2 s dropout starts the wait again", PH.P.d.rxLevel == nil, tostring(PH.P.d.rxLevel))
+      at(7.2)
+    end
     -- QA firmware (2026-12-24): report_worst live (cyl 1 389 over the limit, 7.0 V, 6,600 RPM)
     do
       local kt1, kr = VAL.t1, VAL.rpm

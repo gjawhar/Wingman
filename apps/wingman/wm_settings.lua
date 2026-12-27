@@ -43,11 +43,9 @@ function set.section(widget)
   -- Ethos 26, 2026-12-09, lost every row after the first sensor). Rows still Not set
   -- are filled by the next wakeup; the pickers and live slots follow on their own.
   wm.requestFind()
-  -- 4.1 (W-26): the plane's power switch, shown on Start; the live screen switch is gone
-  -- (W-23: the phases move on by themselves)
-  local ln = line("Plane power switch")
-  form.addSwitchField(ln, nil, function() return c.power end, function(val) c.power = wm.asSrc(val) end)
-  ln = line("Ignition switch (ends the flight)")
+  -- 4.1 (W-23): the live screen switch is gone, the phases move on by themselves. 4.5.0
+  -- (Gihad 2026-12-27): no plane power switch either, Start follows the telemetry
+  local ln = line("Ignition switch (ends the flight)")
   form.addSwitchField(ln, nil, function() return c.kill end, function(val) c.kill = wm.asSrc(val) end)
   -- 4.2.0 (Gihad 2026-12-24): no "Low idle switch" row; with no Warm-up it did nothing
   local okF, errF = pcall(set.flightRows, widget, c)

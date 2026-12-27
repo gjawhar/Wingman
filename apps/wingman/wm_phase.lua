@@ -69,8 +69,19 @@ local function ignition()
   return not k
 end
 
-local function power()
-  return switchOn(wm.cfg().power)
+-- Plane power is the telemetry (4.5.0, Gihad 2026-12-27: "if telemetry is on, the airplane
+-- is on"; one plane's only switch cuts the receiver's power). On at once, off only after 3 s
+-- without it, so a short drop never blinks the button. nil = this radio cannot say: never a
+-- guessed ON.
+local POWER_GONE = 3
+local powerGone, voltGone, keptV
+local function powerTick(t)
+  local tel = wm.telemetry()
+  if tel == false and P.power then
+    if not powerGone or t < powerGone then powerGone = t end
+    if t - powerGone < POWER_GONE then return end
+  end
+  P.power, powerGone = tel, nil
 end
 
 -- The picked Ethos timer: running (true/false) and reset (stopped at its start), or nil
@@ -171,7 +182,7 @@ local function voltTick(t)
   local lv = wm.has().volt and wm.live()
   local v = lv and lv.volt
   if v then
-    P.voltGone = nil
+    voltGone, keptV = nil, v
     voltStep(LOW, v, t)
     voltStep(VLOW, v, t)
     return
@@ -179,9 +190,9 @@ local function voltTick(t)
   -- no reading: under 1 s the 2 s wait goes on (else a flickering sensor would hide a low
   -- battery: tester); under 5 s the level is kept for when the reading is back; after that it
   -- is forgotten, so a fresh battery doesn't start out yellow
-  if not P.voltGone or t < P.voltGone then P.voltGone = t end
-  if t - P.voltGone >= 1 then LOW.since, VLOW.since = nil, nil end
-  if t - P.voltGone >= VOLT_GONE then LOW.on, VLOW.on = false, false end
+  if not voltGone or t < voltGone then voltGone = t end
+  if t - voltGone >= 1 then LOW.since, VLOW.since = nil, nil end
+  if t - voltGone >= VOLT_GONE then LOW.on, VLOW.on, keptV = false, false, nil end
 end
 
 -- Once per wakeup (any widget): moves the phase on.
@@ -200,12 +211,14 @@ function ph.tick(now)
     P.key, P.pic, P.picTried, P.name = k, nil, nil, nil
     P.fuelUsed, P.fuelAt, P.fuelHist, P.runFresh = nil, nil, nil, nil
     LOW.on, LOW.since, VLOW.on, VLOW.since = false, nil, false, nil
+    P.power, powerGone, keptV = nil, nil, nil
   end
   local tnow = os.clock()
   voltTick(tnow)
   if not P.fuelTickAt or tnow < P.fuelTickAt or tnow - P.fuelTickAt >= 0.2 then
     P.fuelTickAt = tnow
     fuelTick(tnow)
+    powerTick(tnow)
   end
   local fst = wm.state()
   local eng = F.engineRunning() and true or false
@@ -746,8 +759,10 @@ function ph.prepare(widget, now)
   local has = wm.has()
   local d = P.d or {}
   P.d = d
-  d.pw, d.ig = power(), ignition()
+  d.pw, d.ig = P.power, ignition()
   d.rxv = has.volt and lv.volt or nil
+  -- the voltage in the button outlives a short drop too, 5 s at most (voltTick)
+  if shown == "start" and d.pw then d.rxv = d.rxv or keptV end
   d.txv = srcValue(radioSource())
   d.rpm = has.rpm and lv.rpm or nil
   d.t1, d.t2 = has.t1 and lv.t1 or nil, has.t2 and lv.t2 or nil
@@ -779,13 +794,14 @@ function ph.prepare(widget, now)
       d.txt = "Radio battery " .. volts(d.txv)                                 -- copy
       d.nameS = draw.fit(P.name or "", w - 28 - draw.measure(tall and "s" or "xs", d.txt) - 16, tall and "l" or "std")
     end
-    -- the status line: a switch not set never blocks "Ready to start" (W-26.5), but with
-    -- neither set nothing says the plane is ready (design: unsafe); the line points to
-    -- the settings instead. The engine running gives its running time (copy F03).
+    -- the status line: an ignition switch not set never blocks "Ready to start" (W-26.5); on
+    -- a radio that cannot tell the telemetry either, nothing says the plane is ready
+    -- (design: unsafe) and the line points to the settings instead. The engine running
+    -- gives its running time (copy F03).
     local none = d.pw == nil and d.ig == nil
     local ready = not none and d.pw ~= false and d.ig ~= false
     local msg, run
-    if none then msg = "Set switches in widget settings"
+    if none then msg = "Set ignition in widget settings"
     elseif P.engClock and F.engineRunning() then
       run = math.max(0, math.floor(now - P.engClock))            -- both os.clock
     elseif ready then msg = "Ready to start"
@@ -932,15 +948,21 @@ local function strip(widget, w, tall, p, shown, lite)
 end
 ph.strip = strip
 
--- Plane power / Ignition tile (W-26.2): green with ON or LIVE when on, OFF when off,
--- "Not set" when no switch is set.
-local function switchTile(x, y, w, h, label, on, onWord, tall, p)
+-- Plane power / Ignition tile (W-26.2): green with ON or LIVE when on, OFF when off, with
+-- offSub under it (4.5.0: "No signal", the radio cannot tell off from out of reach);
+-- "Not set" when no ignition switch is set, "--" when the radio cannot tell the power.
+local function switchTile(x, y, w, h, label, on, onWord, tall, p, offSub)
   local live = on == true
   box(x, y, w, h, 10, p, live and p.acc or nil)
   draw.text(x + 18, y + 12, label, live and p.accInk or p.sub, tall and "std" or "s")
-  local word = on == nil and "Not set" or (live and onWord or "OFF")
+  local word = on == nil and (offSub and "--" or "Not set") or (live and onWord or "OFF")
   local f = on == nil and (tall and "l" or "std") or (tall and "xxl" or "l")
-  draw.text(x + 18, y + h - (on == nil and (tall and 44 or 32) or (tall and 56 or 40)), word, live and p.accInk or p.sub, f)
+  local up = on == nil and (tall and 44 or 32) or (tall and 56 or 40)
+  if on == false and offSub then
+    up = up + (tall and 30 or 17)
+    draw.text(x + 18, y + h - (tall and 38 or 25), offSub, p.sub, tall and "std" or "xs")
+  end
+  draw.text(x + 18, y + h - up, word, live and p.accInk or p.sub, f)
 end
 
 -- A small reading tile. level "low": yellow, "<label> low"; "vlow": red, "<label> very low"
@@ -1009,7 +1031,7 @@ local function paintStart(widget, w, h, p, top, d)
   end
   for i, t in ipairs(L.temps) do tempTile(t, i == 1 and d.t1 or d.t2, tall, p, d) end
   local b = L.pw
-  switchTile(b.x, b.y, b.w, b.h, "Plane power", d.pw, "ON", tall, p)
+  switchTile(b.x, b.y, b.w, b.h, "Plane power", d.pw, "ON", tall, p, "No signal")
   if d.pw == true then paintValue(d.pwVal, d.pwDim, p) end
   b = L.ig
   switchTile(b.x, b.y, b.w, b.h, "Ignition", d.ig, "LIVE", tall, p)

@@ -314,7 +314,7 @@ function wm.adoptStored()
   end
   -- 4.1 rows, after every 4.0 key (a 4.0 copy has none of these: the reads come back
   -- empty and the defaults stay)
-  c.power = asSrc(storage.read("wmPower"))
+  c.power = asSrc(storage.read("wmPower"))    -- 4.5.0: unused (Start follows the telemetry), kept in place
   c.show = (tonumber(storage.read("wmShow")) == 2) and 2 or 1
   c.timer = math.floor(tonumber(storage.read("wmTimer")) or 0)
   c.fuel = asSrc(storage.read("wmFuel"))
@@ -1305,8 +1305,10 @@ end
 
 -- ---------------------------------------------------------------- sources
 
+local telTriedAt
 local function telemetryActive()
-  if S.telSrc == false then
+  if not S.telSrc and telTriedAt ~= os.time() then     -- a lookup that failed at boot is tried again, once a second
+    telTriedAt = os.time()
     S.telSrc = nil
     if CATEGORY_SYSTEM_EVENT and TELEMETRY_ACTIVE then
       S.telSrc = safe(system.getSource, { category = CATEGORY_SYSTEM_EVENT, member = TELEMETRY_ACTIVE })
@@ -1315,6 +1317,13 @@ local function telemetryActive()
   if not S.telSrc then return true end     -- no way to know: assume present
   local ok, st = pcall(S.telSrc.state, S.telSrc)
   return ok and st == true
+end
+
+-- The telemetry link for the Plane power button (4.5.0): true, false, or nil when the
+-- radio gives no way to know (never taken as on).
+function wm.telemetry()
+  local on = telemetryActive()
+  if S.telSrc then return on end
 end
 
 local function sticks()

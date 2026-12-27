@@ -493,16 +493,21 @@ do
       end
     end
     -- Start: power on, ignition switch still killing (Ignition off)
-    c.power, c.kill = ON, ON
+    PH.P.power, c.kill = true, ON
     phaseShots("phase_start", "start", "4.1 Start: power on, ignition off")
     c.kill = OFF
     phaseShots("phase_start_ready", "start", "4.1 Start: ready to start")
     DARK = false
     phaseShots("phase_start_day", "start", "4.1 Start, day")
     DARK = true
-    c.power, c.kill = nil, nil
-    phaseShots("phase_start_notset", "start", "4.1 Start: no switches set")
-    c.power, c.kill = ON, OFF
+    PH.P.power, c.kill = nil, nil
+    phaseShots("phase_start_notset", "start", "4.1 Start: no ignition switch, telemetry unknown")
+    PH.P.power, c.kill = false, ON
+    phaseShots("phase_start_nosignal", "start", "4.5 Start: no telemetry (OFF, No signal)")
+    DARK = false
+    phaseShots("phase_start_nosignal_day", "start", "4.5 Start, day: no telemetry")
+    DARK = true
+    PH.P.power, c.kill = true, OFF
     -- 4.2.0: no Warm-up; Start carries the temps, the voltage and the RPM
     -- the engine running 3 min 10 s (the tracker is idle here: its answer is forced)
     local realRun = WM.wmf.engineRunning
@@ -546,7 +551,7 @@ do
     c.fuel = nil
     phaseShots("phase_flight_nofuel", "flight", "4.1 Flight: no fuel data")
     c.show, c.tank, c.timer = 1, 0, 0
-    c.power, c.kill = ON, OFF
+    PH.P.power, c.kill = true, OFF
     LV["ENGINE RPM"] = 0
     LV["RxBatt"] = 7.5
     phaseShots("phase_start_lowbatt", "start", "4.2 Start: plane battery low (yellow)")
@@ -562,7 +567,7 @@ do
     c.layout = 1
     PH.P.phase = "report"
     phaseShots("phase_report", "report", "4.1 Report under the phase strip")
-    c.power, c.kill = nil, nil
+    PH.P.power, c.kill = nil, nil
     os.clock, model.bitmap, lcd.loadBitmap, lcd.drawBitmap = realClock, realBitmap, realLoad, realDraw
     PH.tick = realTick
   else

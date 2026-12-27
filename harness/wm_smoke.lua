@@ -334,8 +334,8 @@ if DIST_MODE then
   check("4.0: no Wingman switch, the Wingman rows are there at once",
     sw == nil and formField("Ignition switch (ends the flight)", "switch") ~= nil, formLines)
   -- 4.1 (W-23, W-26 to W-29): the flight screen's rows; the live screen switch is gone
-  check("4.2: settings have the flight-screen rows, no live screen switch, no Low idle switch",
-    formField("Plane power switch", "switch") ~= nil and formField("Low idle switch") == nil and formField("Flight screen shows", "choice") ~= nil and formField("Flight screen layout", "choice") ~= nil
+  check("4.2: settings have the flight-screen rows, no live screen, Low idle or (4.5) Plane power switch",
+    formField("Plane power switch") == nil and formField("Low idle switch") == nil and formField("Flight screen shows", "choice") ~= nil and formField("Flight screen layout", "choice") ~= nil
     and formField("Timer", "choice") ~= nil and formField("Tank size", "number") ~= nil and formField("Yellow at", "number") ~= nil
     and formField("Red at", "number") ~= nil and formField("Tuning mode 1", "switch") ~= nil and formField("Tuning mode 3", "text") ~= nil
     and formField("Live screen switch") == nil)
@@ -696,14 +696,12 @@ if DIST_MODE then
   step(0.05, 3)
   paint()
   check("4.1: Start paints the plane power and ignition tiles and the status line", hasT("Plane power") and hasT("Ignition") and (hasT("Ready to start") or hasT("Ignition off") or hasT("Power off")))
-  check("4.1: Start with no power switch set says Not set", hasT("Not set"))
+  check("4.5: Start says ON from the telemetry, with no power switch chosen", wm.cfg().power == nil and app.wmph.P.d.pw == true and hasT("ON") and not hasT("No signal"))
   check("4.1: Start paint under 10k", lastPaint < 10000, lastPaint)
   check("4.2: Start shows the cylinder temps", hasT("Cyl 1") or hasT("Cylinder"))
   do  -- 4.2.0 (Gihad 2026-12-24): the plane voltage in the power button, 3.1.0's two levels
     local c, PH = wm.cfg(), app.wmph
-    local kp, kv = c.power, VAL.volt
-    SW.pwr = true
-    c.power = switch("pwr")
+    local kv = VAL.volt
     -- the peek at Start lasts 10 s: keep it alive, or the readings stop being prepared
     local function hold(dt, n) for _ = 1, n do if widget.peek then widget.peek.at = clock end step(dt, 1) end end
     local function at(v)
@@ -782,7 +780,71 @@ if DIST_MODE then
       WIN_W, WIN_H = 800, 480
       VAL.t1, VAL.rpm = kt1, kr
     end
-    c.power, VAL.volt, SW.pwr = kp, kv, nil
+    VAL.volt = kv
+    do  -- 4.5.0 (Gihad 2026-12-27): Plane power follows the telemetry; a drop of a second never blinks
+      local realTel, tel = telSrc.state, true
+      telSrc.state = function() return tel end
+      -- no ignition switch: no edge for the phases to follow, the line is the telemetry's alone
+      local ck = c.kill
+      c.kill = nil
+      registered.event(widget, EVT_TOUCH, TOUCH_END, widget.stripX + 10, 10)
+      -- a drop on the radio takes the sensors with it
+      local function link(on) tel = on VAL.volt = on and 8.1 or nil end
+      -- every state the button shows over a stretch: power, and the voltage in it
+      local function watch(dt, n, seen)
+        for _ = 1, n do
+          hold(dt, 1)
+          local d = PH.P.d
+          local k = tostring(d.pw) .. "/" .. (d.pw and tostring(d.rxv) or "-")
+          if seen[#seen] ~= k then seen[#seen + 1] = k end
+        end
+        return seen
+      end
+      link(true) hold(0.05, 60)
+      for _, gap in ipairs({ 0.2, 1, 2, 2.6 }) do
+        link(false)
+        local seen = watch(0.05, math.floor(gap / 0.05 + 0.5), {})
+        link(true) watch(0.05, 40, seen)
+        check("4.5: a " .. gap .. " s telemetry drop changes nothing in the button", #seen == 1 and seen[1] == "true/8.1", table.concat(seen, " "))
+      end
+      do
+        local seen = {}
+        for _ = 1, 30 do link(false) watch(0.05, 30, seen) link(true) watch(0.05, 10, seen) end
+        check("4.5: thirty 1.5 s drops in a row never blink it", #seen == 1 and seen[1] == "true/8.1", table.concat(seen, " "))
+      end
+      link(false) hold(0.05, 50)
+      check("4.5: 2.5 s without telemetry is still ON", PH.P.d.pw == true)
+      hold(0.05, 20)
+      paint()
+      check("4.5: 3.5 s without telemetry is OFF, No signal", PH.P.d.pw == false and hasT("OFF") and hasT("No signal") and hasT("Power off") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      check("4.5: OFF drops the kept voltage", PH.P.d.rxv == nil)
+      check("4.5: Start paint with No signal under 10k", lastPaint < 10000, lastPaint)
+      link(true) hold(0.05, 10)
+      paint()
+      check("4.5: telemetry back is ON at once, Ready to start", PH.P.d.pw == true and PH.P.d.rxv == 8.1 and hasT("ON") and hasT("Ready to start") and not hasT("No signal"), table.concat(drawn, "|"))
+      VAL.volt = nil hold(0.05, 60)
+      check("4.5: a voltage sensor silent 3 s keeps its last reading", PH.P.d.rxv == 8.1)
+      hold(0.05, 60)
+      check("4.5: silent 6 s it is dashes, never a frozen voltage; still ON", PH.P.d.rxv == nil and PH.P.d.pw == true)
+      -- a stored power switch from 4.4 no longer decides anything
+      link(true)
+      SW.pwr = false c.power = switch("pwr") hold(0.05, 20)
+      check("4.5: a power switch stored by an older version is ignored", PH.P.d.pw == true)
+      c.power, SW.pwr = nil, nil
+      -- a radio with no telemetry source: never a guessed ON; and a lookup that failed is tried again
+      local S, getSource = wm.S, system.getSource
+      S.telSrc = nil
+      system.getSource = function(q) if type(q) == "table" and q.category == CATEGORY_SYSTEM_EVENT then return nil end return getSource(q) end
+      hold(0.05, 20)
+      paint()
+      check("4.5: no way to read the telemetry shows dashes, not ON or OFF", PH.P.d.pw == nil and hasT("--") and not hasT("ON") and not hasT("No signal"), table.concat(drawn, "|"))
+      check("4.5: and with no ignition switch either, the line asks for it", hasT("Set ignition in widget settings") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      system.getSource = getSource
+      hold(0.05, 40)
+      check("4.5: the telemetry source is found again within seconds", PH.P.d.pw == true, tostring(PH.P.d.pw))
+      telSrc.state, c.kill, VAL.volt = realTel, ck, kv
+      hold(0.05, 10)
+    end
     step(0.05, 3)
   end
   local sx, sw = widget.stripX, widget.stripW

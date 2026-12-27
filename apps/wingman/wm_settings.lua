@@ -9,26 +9,27 @@ local config, wm = M.config, M.wm
 local line = config.line
 local set = {}
 
--- One metric row: On/Off, the sensor picker and the live value on one line. Each
--- row is built on its own, so a fault in one leaves the others on the page.
+-- One metric row: the sensor picker and the live value on one line (4.6.0: no On/Off, a row
+-- set to none is off, wm.sensorChanged). Each row is built on its own, so a fault in one
+-- leaves the others on the page.
 local function sensorRow(widget, c, key)
   local s = c.sensors[key]
   local ln = line(wm.SENSOR_LABEL[key] or key)
   local slots = nil
-  pcall(function() slots = form.getFieldSlots(ln, { 70, 0, 110 }) end)
-  local r1, r2, r3 = nil, nil, nil
-  if type(slots) == "table" and slots[3] then r1, r2, r3 = slots[1], slots[2], slots[3] end
-  form.addBooleanField(ln, r1, function() return s.on end, function(val) s.on = val end)
+  pcall(function() slots = form.getFieldSlots(ln, { 0, 110 }) end)
+  local r1, r2 = nil, nil
+  if type(slots) == "table" and slots[2] then r1, r2 = slots[1], slots[2] end
+  local function src() return s.on and s.src or nil end
   local picker = form.addSensorField or form.addSourceField
-  picker(ln, r2, function() return s.src end, function(val) wm.sensorChanged(key, val) end)
-  local text = s.src and "" or "Not set"
-  if not r3 then
-    if not s.src then line("    not set") end
+  picker(ln, r1, src, function(val) wm.sensorChanged(key, val) end)
+  local text = src() and "" or "Not set"
+  if not r2 then
+    if not src() then line("    not set") end
     return
   end
-  local ok, f = pcall(form.addStaticText, ln, r3, text)
+  local ok, f = pcall(form.addStaticText, ln, r2, text)
   if ok then widget.liveFields[key] = f return end
-  -- the third slot was refused: the live value goes on a row of its own
+  -- the value's slot was refused: the live value goes on a row of its own
   widget.liveFields[key] = form.addStaticText(line("    now"), nil, text)
 end
 
@@ -61,9 +62,7 @@ function set.section(widget)
   pcall(function() f:decimals(1) end)
   pcall(function() f:suffix(" V") end)
 
-  ln = line("Sensors")
-  form.addTextButton(ln, nil, "Find sensors", function() wm.requestFind() return true end)
-
+  line("Sensors")
   for _, key in ipairs(wm.SENSORS) do
     local ok, err = pcall(sensorRow, widget, c, key)
     if not ok then                                   -- once: a budget abort would repeat on every row
@@ -207,7 +206,8 @@ function set.refreshLive(widget, now)
   widget.liveAt = now + 0.5
   local c = wm.cfg()
   for key, field in pairs(widget.liveFields) do
-    local src = wm.asSrc(c.sensors[key].src)
+    local s = c.sensors[key]
+    local src = s.on and wm.asSrc(s.src)
     local text = "Not set"
     if src then
       local ok, v = pcall(function() return src:stringValue() end)

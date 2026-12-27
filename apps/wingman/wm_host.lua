@@ -185,7 +185,7 @@ local function pickSource(name, byName)
   return list[#list], #list > 1                                      -- else the newest, as the logs show
 end
 
--- Find sensors: fills only the rows that are Not set (decision, part 2).
+-- Find sensors: fills only the rows that are Not set and not emptied by the pilot (decision, part 2; 4.6.0).
 -- Marks every row as tried, so the wakeup does not repeat the lookups until the
 -- next retry window (sensors discovered later are picked up within a minute).
 local function pickStep(job)
@@ -194,7 +194,7 @@ local function pickStep(job)
   for i = job.ki, stop do
     local k = wm.SENSORS[i]
     local s = c.sensors[k]
-    if job.force or not s.src then
+    if s.on and (job.force or not s.src) then     -- off = left empty by the pilot (4.6.0): his choice stays
       for _, name in ipairs(NAMES[k]) do
         local src, dup = pickSource(name, job.byName)
         if src then
@@ -222,7 +222,7 @@ local function recheckFinish(job)
   local c, byName = wm.cfg(), job.byName
   for _, k in ipairs(wm.SENSORS) do
     local s = c.sensors[k]
-    if s.auto and s.src and not (S.sawValue or {})[k] then
+    if s.on and s.auto and s.src and not (S.sawValue or {})[k] then
       local name = srcName(s.src)
       local list = name and byName[name]
       if list and #list > 1 then
@@ -270,7 +270,7 @@ local function recheckDuplicates(c, tel)
   if S.find then return end
   for _, k in ipairs(wm.SENSORS) do
     local s = c.sensors[k]
-    if s.auto and s.src and not (S.sawValue or {})[k] then startFind("recheck") return end
+    if s.on and s.auto and s.src and not (S.sawValue or {})[k] then startFind("recheck") return end
   end
 end
 
@@ -279,7 +279,7 @@ local function needPrefill(c)
   for _, k in ipairs(wm.SENSORS) do
     local s = c.sensors[k]
     if not s.filled then return true end
-    if not s.src then anyMissing = true end
+    if s.on and not s.src then anyMissing = true end
   end
   local t = os.time()
   return anyMissing and (t >= (S.prefillAt or 0) or t < (S.prefillAt or 0) - 65)
@@ -380,11 +380,17 @@ end
 -- The picker's setter fires on every wheel step; the sensor row (which starts that
 -- metric's history over) is written once, when the form is saved, and only when
 -- the sensor really differs from the one the form opened with.
+-- 4.6.0 (Gihad 2026-12-27): no on/off switch per sensor. A row set to none is `on` = false in
+-- its old storage slot (so a sensor switched off before 4.6.0 stays off): it reads as Not set
+-- and the search never fills it. The sensor the form opened with is kept behind it, so
+-- picking the same one again later does not restart its history.
 function wm.sensorChanged(key, src)
-  local c = wm.cfg()
-  S.sensorsAtOpen = S.sensorsAtOpen or {}
-  if S.sensorsAtOpen[key] == nil then S.sensorsAtOpen[key] = srcName(c.sensors[key].src) or "" end
-  c.sensors[key].src, c.sensors[key].auto = asSrc(src), false     -- hand-picked: never swapped automatically
+  local s, snap = wm.cfg().sensors[key], S.sensorsAtOpen or {}
+  S.sensorsAtOpen = snap
+  if snap[key] == nil then snap[key] = asSrc(s.src) or false end
+  local n = srcName(src)
+  s.on = n ~= nil and n ~= "" and n ~= "---"          -- none can come as nil or as a "---" Source
+  s.src, s.auto = s.on and src or snap[key] or nil, false     -- hand-picked: never swapped automatically
 end
 
 -- The metrics each sensor feeds (a sensor change restarts these).
@@ -402,7 +408,8 @@ function wm.commitSensorChanges()
   -- never restarted anything. Old rows stay as written (spec 1.0 frozen).
   local done, t = {}, os.time()
   for _, key in ipairs(wm.SENSORS) do
-    local oldName = snap[key]
+    local old = snap[key]
+    local oldName = old ~= nil and (srcName(old) or "")
     local new = oldName and (srcName(c.sensors[key].src) or "")
     if oldName and new ~= oldName and S.loadedKey then
       for _, m in ipairs(SENSOR_METRICS[key] or { key }) do

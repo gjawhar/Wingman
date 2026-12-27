@@ -99,7 +99,7 @@ Open the screen setup, tap the Wingman widget, then its settings. All settings b
 | Live screen switch | Shows the live screen, or the report after a flight |
 | Temperature limit | Cylinder limit, °F or °C |
 | Voltage limit | Receiver voltage limit |
-| Sensors | Pick each sensor, or press **Find sensors**. Rows left "Not set" are filled in by name automatically. Changing a sensor restarts that metric's history |
+| Sensors | Wingman finds sensors by name on its own. You can pick any sensor yourself, including one with another name or a calculated one, and your pick stays. To turn a reading off, set its sensor to "---": Wingman won't fill it again. Changing a sensor restarts that metric's history |
 | Engine, Engine name, Propeller diameter, Propeller pitch, Setup note (optional) | Under **Plane**, see above. Engine name is greyed unless Engine is "Other" |
 | Compare this plane with another | Tap **Compare planes**, then go back out of the settings to see the compare screen |
 

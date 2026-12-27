@@ -1,0 +1,50 @@
+# A sensor row set to none through Ethos's own picker (4.6.0): a few minutes, only when the
+# settings, the sensor search or this check change.
+name: Sensors
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - "apps/wingman/wm_settings.lua"
+      - "apps/wingman/wm_host.lua"
+      - "qa/sim/macros/qa_sensors.lua"
+      - "qa/sim/tests/test_wingman_sensor_none.py"
+      - "qa/sim/sensor_none_check.sh"
+      - ".github/workflows/sensors.yml"
+permissions:
+  contents: read
+jobs:
+  sensors:
+    name: Sensor set to none, ${{ matrix.tag }} build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [old, new]
+    env:
+      TZ: UTC
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: git clone --depth 1 https://github.com/FrSkyRC/ethos-tools.git ../ethos-tools && pip install -q -r ../ethos-tools/simulation/tests/requirements.txt pillow
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ethos-tools
+          key: ethos-sim-X20RS-v1
+      - name: Build (old is 4.5.0, d894c6c)
+        run: |
+          pip install -q -r tools/requirements.txt
+          if [ "${{ matrix.tag }}" = old ]; then git worktree add ../wm d894c6c; else git worktree add ../wm HEAD; fi
+          ( cd ../wm && python3 tools/build.py wingman )
+      - name: Empty a row, reload, open settings again, pick the sensor again
+        run: qa/sim/sensor_none_check.sh ../ethos-tools X20RS ../wm/dist/Wingman ${{ matrix.tag }}
+      - if: always()
+        run: cd qa-sim-out/sensors-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py sn-rows-before.png sn-rows-cleared.png
+      - if: always()
+        run: cd qa-sim-out/sensors-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py sn-picker-clear.png sn-rows-still.png

@@ -83,7 +83,6 @@ H06,FORM,form,Temperature limit,370,,,Ethos
 H07,FORM,form,Voltage limit,370,,,Ethos
 H08,FORM,form,Sensors,370,,,Ethos
 H09,FORM,form,Changing a sensor restarts that metric's history,770,,,Ethos
-H10,FORM,form,Find sensors,350,,,Ethos
 H11,FORM,form,"RPM, ground and air",270,,,Ethos
 H11,FORM,form,Cylinder 1 temp,270,,,Ethos
 H11,FORM,form,Cylinder 2 temp,270,,,Ethos

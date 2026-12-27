@@ -149,7 +149,7 @@ form = {
   addLine = function(text) formLines = formLines + 1 formLast = text formTexts[#formTexts + 1] = text return { text = text } end,
   addSwitchField = function() return field("switch") end,
   addSourceField = function() return field("source") end,
-  addSensorField = function() return field("sensor") end,
+  addSensorField = function(ln, r, get, set) local f = field("sensor") f.rect, f.get, f.set = r, get, set return f end,
   addNumberField = function(ln, r, lo, hi, get, set) local f = field("number") f.get, f.set = get, set return f end,
   addTextField = function(ln, r, get, set) local f = field("text") f.get, f.set = get, set return f end,
   addBooleanField = function(ln, r, get, set) local f = field("bool") f.get, f.set = get, set return f end,
@@ -159,7 +159,10 @@ form = {
     return field("static")
   end,
   addTextButton = function(ln, r, text, fn) local f = field("button") f.text, f.fn = text, fn return f end,
-  getFieldSlots = function(ln, spec) return { { x = 400, y = 0, w = 70, h = 30 }, { x = 480, y = 0, w = 180, h = 30 }, { x = 670, y = 0, w = 110, h = 30 } } end,
+  getFieldSlots = function(ln, spec)
+    if #spec == 2 then return { { x = 400, y = 0, w = 272, h = 30 }, { x = 680, y = 0, w = 110, h = 30 } } end
+    return { { x = 400, y = 0, w = 70, h = 30 }, { x = 480, y = 0, w = 180, h = 30 }, { x = 670, y = 0, w = 110, h = 30 } }
+  end,
   openDialog = function(t) dialogs[#dialogs + 1] = t return { close = function() end } end,
 }
 -- Ethos widget storage is POSITIONAL: read() returns values in the order write() stored
@@ -392,13 +395,15 @@ do
   REFUSE_STATIC_RECT = nil
   check("refused value slot: every metric row still built", formField("RSSI 900M", "sensor") ~= nil and formField("Version", "button") ~= nil)
   check("refused value slot: no settings error shown", formField("Wingman settings error") == nil and formLast ~= nil)
-  local lines, realBool = {}, form.addBooleanField
+  local lines, realBool, realSens = {}, form.addBooleanField, form.addSensorField
   form.clear()
   local realLine = form.addLine
   form.addLine = function(t) lines[#lines + 1] = t return realLine(t) end
   form.addBooleanField = function(ln, ...) if formLast == "Cylinder 2 temp" then error("boom on row") end return realBool(ln, ...) end
+  -- 4.6.0 rows have no switch: their picker fails instead
+  form.addSensorField = function(ln, ...) if DIST_MODE and formLast == "Cylinder 2 temp" then error("boom on row") end return realSens(ln, ...) end
   registered.configure(widget)
-  form.addBooleanField, form.addLine = realBool, realLine
+  form.addBooleanField, form.addLine, form.addSensorField = realBool, realLine, realSens
   local whole = table.concat(lines, "|")
   check("a failing row shows its message in full, on rows of its own", string.find(whole, "boom on row", 1, true) == nil
     and string.find(string.gsub(whole, "|  ", ""), "boom on row", 1, true) ~= nil, whole)
@@ -2089,6 +2094,109 @@ if DIST_MODE then
   check("4.0: an RPM sensor change restarts run-up and full-throttle RPM", has("runup") and has("ftRpm"), added)
   check("4.0: a cylinder 1 sensor change restarts its max temp and the spread", has("t1max") and has("spread"), added)
   check("4.0: no sensor-key rows (3.1.0 wrote rpm/t1, which restarted nothing)", not has("rpm") and not has("t1"), added)
+end
+if DIST_MODE then
+  -- 4.6.0 (Gihad 2026-12-27): no Find sensors, no switch per sensor; a row set to none stays
+  -- empty, his pick beats the automatic one, and the same sensor again keeps its history
+  settle()
+  local savedCfg, keepStore, keepKeys = {}, {}, SLOTKEYS
+  for kk, vv in pairs(wm.S.cfgByModel) do savedCfg[kk] = vv end
+  for kk, vv in pairs(STORE) do keepStore[kk] = vv end
+  local keepAt, keepGap, keepFind = wm.S.prefillAt, wm.S.prefillGap, wm.S.find
+  local path = "SCRIPTS:/FlightCountData/" .. core.S.key .. "_wm.csv"
+  local none = { name = function() return "---" end, value = function() return nil end, stringValue = function() return "" end }
+  local calc = { name = function() return "My volts calc" end, value = function() return 8.1 end, stringValue = function() return "8.1V" end }
+  local function open() form.clear() registered.configure(widget) end
+  local function sens(label) return formField(label, "sensor") end
+  local function valueOf(label) return formField(label, "static") end
+  -- closing settings: the rows are stored, and sensor changes committed; returns the rows added
+  local function close()
+    local before = FS[path] or ""
+    registered.write(widget)
+    wm.commitSensorChanges()
+    return string.sub(FS[path] or "", #before + 1)
+  end
+  local function search()          -- the automatic search, as every window (and power-up) runs it
+    wm.S.prefillAt, wm.S.prefillGap = 0, nil
+    for _, k in ipairs(wm.SENSORS) do wm.cfg().sensors[k].filled = false end
+    wm.requestFind() step(0.05, 80) settle()
+  end
+  local function reboot()
+    wm.S.cfgByModel = {}
+    registered.read(registered.create())
+    search()
+  end
+  for _, k in ipairs(wm.SENSORS) do local s = wm.cfg().sensors[k] s.src, s.on, s.auto = nil, true, nil end
+  search()
+  open()
+  local bools = {}
+  for _, f in ipairs(formFields) do if f.kind == "bool" then bools[f.line] = true end end
+  local stray = nil
+  for _, k in ipairs(wm.SENSORS) do if bools[wm.SENSOR_LABEL[k]] then stray = k end end
+  check("4.6: no on/off switch on a sensor row", stray == nil, stray)
+  check("4.6: no Find sensors button", formField("Sensors", "button") == nil)
+  check("4.6: every sensor row has its picker", (function()
+    for _, k in ipairs(wm.SENSORS) do if not sens(wm.SENSOR_LABEL[k]) then return false end end return true end)())
+  check("4.6: the picker takes the wide slot, the value the narrow one", sens("Cylinder 2 temp").rect.w == 272)
+  check("4.6: the search fills the rows by name", sens("Cylinder 2 temp").get() == SENSORS["RIGHT TEMP"])
+  for _, kind in ipairs({ "nil", "---" }) do      -- how Ethos hands over none
+    local tag = "4.6 none as " .. kind .. ": "
+    open()
+    sens("Cylinder 2 temp").set(kind == "---" and none or nil)
+    check(tag .. "the row shows none at once", sens("Cylinder 2 temp").get() == nil)
+    widget.liveAt = nil
+    registered.wakeup(widget)
+    check(tag .. "its value reads Not set", valueOf("Cylinder 2 temp").v == "Not set", valueOf("Cylinder 2 temp").v)
+    wm.S.hasAt = nil
+    check(tag .. "the reading is off", wm.has().t2 == false and wm.cylinders() == 1)
+    search()
+    check(tag .. "a search with settings open leaves it empty", sens("Cylinder 2 temp").get() == nil)
+    check(tag .. "emptying a row restarts no history", close() == "")
+    search()
+    check(tag .. "the later searches leave it empty", wm.cfg().sensors.t2.on == false)
+    reboot() open()
+    check(tag .. "still empty after a reboot", sens("Cylinder 2 temp").get() == nil and sens("Cylinder 1 temp").get() ~= nil)
+    sens("Cylinder 2 temp").set(SENSORS["RIGHT TEMP"])
+    wm.S.hasAt = nil
+    check(tag .. "picking a sensor turns the reading on again", sens("Cylinder 2 temp").get() == SENSORS["RIGHT TEMP"] and wm.has().t2 == true)
+    check(tag .. "the same sensor again keeps its history", close() == "")
+  end
+  -- scrolled past others on the way to none, then a different one later
+  open()
+  sens("Cylinder 2 temp").set(calc) sens("Cylinder 2 temp").set(none)
+  check("4.6: other sensors passed on the way to none restart nothing", close() == "")
+  open()
+  sens("Cylinder 2 temp").set(calc)
+  local added = close()
+  check("4.6: a different sensor after none restarts its readings", added:find(",sensor,t2max,", 1, true) ~= nil and added:find(",sensor,spread,", 1, true) ~= nil, added)
+  -- his own sensor, with a name Wingman doesn't know, stays through searches and a reboot
+  open() sens("Voltage sag").set(calc) close() search() reboot() open()
+  check("4.6: a calculated sensor picked by hand is never replaced", sens("Voltage sag").get() == calc)
+  -- a row emptied before any sensor was found is not filled when one turns up
+  open()
+  wm.cfg().sensors.rpm.src, wm.cfg().sensors.rpm.on = nil, true
+  sens("RPM, ground and air").set(none) close() reboot() open()
+  check("4.6: a row emptied while it was empty stays empty", sens("RPM, ground and air").get() == nil)
+  -- a search already under way when the row is emptied
+  wm.cfg().sensors.t1.src, wm.cfg().sensors.t1.on = nil, true
+  wm.requestFind() step(0.05, 2)
+  sens("Cylinder 1 temp").set(none) step(0.05, 80)
+  check("4.6: a search already running doesn't fill a row just emptied", sens("Cylinder 1 temp").get() == nil)
+  -- upgrade: switched off in 4.5.0 with its sensor still picked, and off with none
+  STORE["wmSrc_vfr9"], STORE["wmOnS_vfr9"], STORE["wmSrc_rssi9"], STORE["wmOnS_rssi9"] = SENSORS["VFR 900M"], false, nil, false
+  reboot() open()
+  check("4.6 upgrade: a sensor switched off before stays off and shows none", sens("VFR 900M").get() == nil and sens("RSSI 900M").get() == nil
+    and wm.cfg().sensors.vfr9.on == false and wm.cfg().sensors.rssi9.on == false)
+  registered.write(widget)
+  check("4.6: going back to 4.5.0 finds it off with its sensor", STORE["wmSrc_vfr9"] == SENSORS["VFR 900M"] and STORE["wmOnS_vfr9"] == false)
+  local order = {}
+  for i, k in ipairs(SLOTKEYS) do if k:find("^wmSrc_") or k:find("^wmOnS_") then order[#order + 1] = k end end
+  check("4.6: the stored slots keep their places", #order == 16 and order[1] == "wmSrc_rpm" and order[2] == "wmOnS_rpm" and order[16] == "wmOnS_rssi9", table.concat(order, " "))
+  for kk in pairs(wm.S.cfgByModel) do wm.S.cfgByModel[kk] = nil end
+  for kk, vv in pairs(savedCfg) do wm.S.cfgByModel[kk] = vv end
+  SLOTKEYS, STORE = keepKeys, keepStore
+  wm.S.prefillAt, wm.S.prefillGap, wm.S.find, wm.S.hasAt = keepAt, keepGap, keepFind, nil
+  form.clear() registered.configure(widget)
 end
 if DIST_MODE then
   -- QA sim 2026-12-21 (26.2.1): storage.read gave a boolean for an empty sensor slot, and

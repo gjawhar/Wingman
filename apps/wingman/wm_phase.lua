@@ -148,7 +148,10 @@ local function setPhase(to, why)
   -- wakeup when it shows (build, memory peak 4f): data only, no file is loaded
   if to == "start" then P.runFresh = nil
   else P.pwDigits, P.igDigits, P.sl = nil, nil, nil end   -- the picture (a firmware bitmap) stays, as in 4.1
-  if P.phase == "flight" then P.flightDigits, P.split, P.split1, P.split2, P.split3, P.split4 = nil, nil, nil, nil, nil, nil end
+  if P.phase == "flight" then
+    P.flightDigits, P.split, P.split1, P.split2, P.split3, P.split4 = nil, nil, nil, nil, nil, nil
+    if P.d then P.d.hot1, P.d.hot2 = nil, nil end   -- "too hot" is that flight's, not the next one's
+  end
   P.engOffInReport = nil
   P.phase, P.since, P.lastWhy = to, os.time(), why
   P.ver = (P.ver or 0) + 1
@@ -696,12 +699,14 @@ local function tooHot(was, v, lim) return v ~= nil and (v > lim or (was == true 
 -- the next wakeup (S.owed), which starts with them, so no reading can keep another waiting.
 local function prepareSplit(d, w, h, top, tall, big)
   local n = d.cyl == 2 and 4 or 3
+  local was = P.split
   local S = splitLayout(w, h, top, tall, n)
   d.split = S
   if d.hotLim ~= d.lim then d.hotLim, d.hot1, d.hot2 = d.lim, nil, nil end
   d.hot1, d.hot2 = tooHot(d.hot1, d.t1, d.lim), n == 4 and tooHot(d.hot2, d.t2, d.lim)
   local g, at = P.flightDigits, os.clock()
-  local left, first = (g and g.str == big) and 2 or 1, S.owed or 1
+  -- the big number is made again for a new text and for a new page size
+  local left, first = (g and g.str == big and g.h0 == S.dh and S == was) and 2 or 1, S.owed or 1
   S.owed = nil
   for q = 0, n - 1 do
     local i = (first - 1 + q) % n + 1

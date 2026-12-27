@@ -2552,6 +2552,35 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen, picked 
       c.tempLimit = lim2 + 6 show(784, 294)
       check("4.4 split: too hot isn't carried to another limit", PH.P.d.hot1 == false)
       c.tempLimit = keepLim
+      -- a page size change while the shown time stands still makes the big number again too
+      worst, tv = 0, 5025
+      for i = 1, 40 do
+        if i % 2 == 0 then WIN_W, WIN_H = 800, 480 else WIN_W, WIN_H = 784, 294 end
+        VAL.t1, VAL.t2, VAL.rpm, VAL.volt = 200 + i % 7, 260 + i % 5, 12000 + i * 210, 8 + (i % 9) * 0.1
+        registered.paint(widget)
+        for _ = 1, 4 do
+          clock = clock + 0.15
+          local ops = 0
+          local g0 = PH.P.flightDigits
+          debug.sethook(function() ops = ops + 1 end, "", 1)
+          registered.wakeup(widget)
+          debug.sethook()
+          if ops > worst then worst = ops end
+          local S, now2 = PH.P.split, 0
+          for k = 1, S.n do if S[k].at == clock then now2 = now2 + 1 end end
+          if PH.P.flightDigits ~= g0 then now2 = now2 + 1 end
+          late = math.max(i == 1 and 0 or late, now2)
+        end
+      end
+      check("4.4 split: a page size change makes two numbers a wakeup at most", late <= 2, late)
+      check("4.4 split: heaviest wakeup of a page size change stays under 10k", worst < 10000, worst)
+      -- "too hot" ends with its flight
+      VAL.t1 = lim2 + 5 show(784, 294)
+      local hotThen, keepGT, keepBy = PH.P.d.hot1, model.getTimer, PH.P.byTimer
+      model.getTimer, PH.P.byTimer = function() return nil end, false
+      realTick(os.time())
+      check("4.4 split: too hot isn't carried to the next flight", hotThen == true and PH.P.phase ~= "flight" and PH.P.d.hot1 == nil, tostring(hotThen) .. " " .. PH.P.phase)
+      model.getTimer, PH.P.byTimer, PH.P.phase = keepGT, keepBy, "flight"
       VAL.t1, VAL.t2, VAL.rpm, VAL.volt, tv = k1, k2, k3, k4, 252
     end
     -- fuel instead of the timer, the longest words and numbers, every full-page size: nothing leaves the page

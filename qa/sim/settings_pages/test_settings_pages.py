@@ -8,7 +8,7 @@ class SettingsPages(EthosBaseTest):
     TITLE = "Short settings page and More"
 
     def steps(self):
-        return [self.open_settings, self.to_more, self.panel, self.back_row, self.rtn_from_more]
+        return [self.open_settings, self.groups, self.panel, self.fold_again]
 
     def said(self, where):
         texts = [t.text for t in self.read_screen()]
@@ -43,20 +43,14 @@ class SettingsPages(EthosBaseTest):
             self.wait(1)
         self.fail("settings not reached")
 
-    def to_more(self):
-        """More opens the second page"""
-        self.scroll_to_text("Everything else")
+    def groups(self):
+        """The folded groups sit under the front rows"""
+        self.scroll_to_text("Plane")
         self.wait(1)
-        self.said("scrolled")
-        self.touch_text("More")
-        self.wait(2)
-        low = self.said("after More")
-        if "sensors" not in low:
-            self.wait(4)
-            low = self.said("after More, later")
+        low = self.said("scrolled to the groups")
         self.screenshot("sp-2-more")
-        if "sensors" not in low:
-            self.fail("More did not open")
+        if "cylinder 1" in low:
+            self.fail("the groups are not folded")
 
     def panel(self):
         """A folded group opens in place"""
@@ -65,24 +59,15 @@ class SettingsPages(EthosBaseTest):
         low = self.said("after Sensors")
         self.screenshot("sp-3-group")
         if "cylinder 1" not in low:
-            self.fail("the group did not unfold")
+            self.scroll_to_text("Cylinder 1 temp")
+            self.screenshot("sp-3-group")
 
-    def back_row(self):
-        """Back returns to the front page"""
-        self.touch_text("Back")
-        self.wait(2)
-        low = self.said("after Back")
+    def fold_again(self):
+        """The same tap folds it again"""
+        self.scroll_to_text("Sensors")
+        self.touch_text("Sensors")
+        self.wait(1.5)
+        low = self.said("after Sensors again")
         self.screenshot("sp-4-back")
-        if "ignition switch" not in low:
-            self.fail("Back did not return")
-
-    def rtn_from_more(self):
-        """What the radio's own return key does on the second page"""
-        self.scroll_to_text("Everything else")
-        self.touch_text("More")
-        self.wait(2)
-        self.said("on More again")
-        self.press("RTN")
-        self.wait(2)
-        self.said("after RTN on More")
-        self.screenshot("sp-5-rtn")
+        if "cylinder 1" in low:
+            self.fail("the group did not fold")

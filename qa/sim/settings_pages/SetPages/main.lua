@@ -1,6 +1,6 @@
 -- Trial only, not Wingman: does a widget's settings page work as a short page with the
--- rest behind "More" (a second page), and do Ethos's own fold-out panels work there?
-local page, want, W = "front", nil, nil
+-- rest in Ethos's own fold-out panels under it? (A second page behind "More" did not
+-- show on 26.2.1: neither form.clear() in wakeup nor form.invalidate() changed the screen.)
 local vals = { temp = 375, volt = 72, delay = 180 }
 local function line(t) return form.addLine(t) end
 local function num(t, k, lo, hi, suf, dec)
@@ -12,7 +12,6 @@ local function sw(t, k) form.addSwitchField(line(t), nil, function() return vals
 local function choice(t, k, list)
   form.addChoiceField(line(t), nil, list, function() return vals[k] or 1 end, function(v) vals[k] = v end)
 end
-local function button(t, label, fn) form.addTextButton(line(t), nil, label, function() fn() return true end) end
 
 local function front()
   sw("Count a flight when", "count")
@@ -21,10 +20,8 @@ local function front()
   choice("Flight screen timer", "timer", { { "Flight", 1 }, { "Timer 2", 2 } })
   num("Temperature alarm", "temp", 150, 600, " °F")
   num("Voltage alarm", "volt", 40, 120, " V", 1)
-  button("Everything else", "More", function() want = "more" end)
 end
-local function more()
-  button("More settings", "Back", function() want = "front" end)
+local function groups()
   if form.addExpansionPanel then
     for _, g in ipairs({ { "Flight screen", { "Flight screen shows", "Yellow at", "Red at" } },
                          { "Sensors", { "RPM", "Cylinder 1 temp", "Cylinder 2 temp", "Voltage sag" } },
@@ -40,21 +37,12 @@ local function more()
     end
   else print("QA PANEL not on this firmware") end
 end
-local function build(p) page = p if p == "more" then more() else front() end end
--- Ethos calls configure again after form.invalidate(): the page asked for is built then.
-local asked = nil
 local function configure()
-  local p = asked or "front"
-  asked = nil
-  build(p)
-  print("QA PAGE " .. p .. " built by configure")
+  front()
+  groups()
+  print("QA PAGE one page with groups")
 end
-local function wakeup()
-  if not want then return end
-  asked, want = want, nil
-  local ok, err = pcall(function() form.invalidate() end)
-  print("QA PAGE asked " .. tostring(ok) .. " " .. tostring(err))
-end
+local function wakeup() end
 local function paint()
   local w, h = lcd.getWindowSize()
   lcd.font(FONT_L)

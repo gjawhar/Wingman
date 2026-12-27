@@ -29,5 +29,3 @@ jobs:
         run: python3 qa/sim/shots_to_notes.py sp-1-front.png sp-2-more.png
       - if: always()
         run: python3 qa/sim/shots_to_notes.py sp-3-group.png sp-4-back.png
-      - if: always()
-        run: python3 qa/sim/shots_to_notes.py sp-5-rtn.png

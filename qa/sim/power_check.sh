@@ -34,7 +34,7 @@ m["modulesType"] = [12, -1]
 m["rf"]["modules"][0] = {"enable": True, "type": 12, "protocol": 0, "frequency": 0, "rawFlags": 0, "channelsStart": 0,
     "channelsCount": 16, "power": 0, "registrationId": "QA", "failsafeMode": 1, "settingsType": "access", "receivers": [],
     "bands": [{"enable": 1, "antenna": 0, "power": 0}, {"enable": 1, "antenna": 0, "power": 0}], "tandemFlexMode": 0,
-    "racingModeActiveCondition": {"category": "none"}}
+    "racingModeActiveCondition": None}
 m["screens"] = [{"key": "full_screen_borderless", "widgets": [{"key": "flcnt20", "title": False}]}]
 json.dump(m, open(sys.argv[2], "w"))
 PY

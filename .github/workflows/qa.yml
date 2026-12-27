@@ -157,7 +157,10 @@ jobs:
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py $(ls | grep -E '^0[0-9]-wingman-2x1\.png$' | head -1) 05-wingman-full_screen_borderless.png
       - name: Screenshots as notes, a reading's page with the other planes (4.6.0)
         if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
-        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 11-report-row-detail.png 11b-detail-standard.png
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 11-report-row-detail.png
+      - name: The standard reading's page, into the notes
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 11b-detail-standard.png
       - name: Screenshots as notes, 5 (in-flight run)
         if: always() && matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 14-in-flight.png 15-after-flight.png

@@ -47,16 +47,21 @@ class WingmanSensorNone(WingmanSettings4):
         self.touch(w * 560 // 800, lab.center[1])
         self.wait(1.5)
         self.screenshot("sn-picker-" + self.mode)
-        for n in range(12):
-            texts = self.said("picker %d" % n)
-            hit = [t for t in self.read_screen() if t.text.strip() in wanted]
-            if hit:
-                self.touch(*hit[0].center)
-                self.wait(1.5)
-                return self.said("after the pick")
-            self.turn_rotary_encoder(-1 if self.mode == "clear" else 1)
-            self.wait(0.8)
-        self.fail("%s not offered by the picker: %s" % (wanted, " | ".join(texts)[:300]))
+        # Ethos's list: "Sensor" on top, "---" right under it (the OCR doesn't read dashes), then
+        # the sensors; the page behind it is still read, so only what stands under its title counts
+        title = [t for t in self.read_screen() if t.text.strip() == "Sensor"]
+        if not title:
+            self.fail("the picker did not open: %s" % " | ".join(self.said("picker"))[:300])
+        x, y = title[0].center
+        if self.mode == "clear":
+            self.touch(x, y + 50 * (self.display[1] or 480) // 480)
+        else:
+            hit = [t for t in self.read_screen() if t.text.strip() in wanted and t.center[1] > y and abs(t.center[0] - x) < 170]
+            if not hit:
+                self.fail("%s not offered by the picker" % (wanted,))
+            self.touch(*hit[0].center)
+        self.wait(1.5)
+        return self.said("after the pick")
 
     def clear(self):
         lab, before = self.row_texts(ROW)
@@ -64,7 +69,7 @@ class WingmanSensorNone(WingmanSettings4):
         self.screenshot("sn-rows-before")
         if not before or any("not set" in t.lower() for t in before):
             self.fail("the row holds no sensor to begin with: %s" % before)
-        self.pick(lab, ("---", "--", "None", "Clear"))
+        self.pick(lab, None)
         self.wait(2)
         _, after = self.row_texts(ROW)
         self.screenshot("sn-rows-cleared")

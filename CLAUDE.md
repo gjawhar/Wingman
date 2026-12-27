@@ -18,7 +18,7 @@ Wingman is a FrSky Ethos widget for gas planes. It speaks alarms in flight, and 
 ```
 python3 tools/build.py wingman          # lint, compile, load check (create < 3k)
 python3 harness/wm_smoke.py --dist      # behaviour + budgets (436 checks); without --dist: the 3.1.0 baseline
-python3 harness/wm_life.py              # whole days on one card: counts, plane changes, card trouble (20 checks)
+python3 harness/wm_life.py              # whole days on one card: counts, plane changes, card trouble (23 checks)
 python3 harness/wm_run.py               # storage glitches, renames, clones, model switches
 python3 harness/wm_replay.py            # real flight replays (add --ref for 3.1.0)
 python3 qa/contract/run.py              # FlightCountData contract
@@ -42,7 +42,7 @@ Use `lupa.lua54` (plain `lupa` is Lua 5.5). The harness file and source mocks ar
   - **Settings:** `wm_config.lua` (always loaded: counting rows, Version, faults) and `wm_settings.lua` (loaded on opening). Groups are `form.addExpansionPanel`; where Ethos has none or refuses it, the group is a plain line and its rows follow. Checked on simulated 26.2.1, not yet on 1.6.6.
   - **Other planes** (wm_detail, `D.othersTick`): each plane's file is read once, the last 8 KB, a slice a wakeup while a reading's page is open; the medians stay in `S.others`. It reads back only to that reading's last sensor change, and full-throttle RPM only with the 4.0 marker.
   - **One count, then none until the ignition is off** (`core.oneAlways`, `core.cycleOver`); with no ignition switch, none until the radio is off. Loading another plane ends it too (ours: two planes flown in turn counted the first once a day). A switch that is on while no count is allowed must go off first (`c.latched`), or landing with it on counted the flight twice. Flight Count keeps its setting.
-  - **Found by the separate tester, now in `harness/wm_life.py`:** a flight waiting for an unreadable history carries its plane (`sum.model`); a fuel dropout under 5 s changes nothing; a reading's page closes at takeoff (nothing loads in flight); with wakeups 0.2 s apart or more the page gets a tick (`S.pageLate`), or its time stood still.
+  - **Found by the separate tester, now in `harness/wm_life.py`:** a flight waiting for an unreadable history carries its plane (`sum.model`); a fuel dropout under 5 s changes nothing; a reading's page closes at takeoff (nothing loads in flight); with wakeups 0.2 s apart or more the page gets a tick every 1.4 s (`S.pageLate`; more often merges two samples' work over 10k), or its time stood still. The next count is allowed when the ignition comes back ON, not while it is off (`S.ignOff`), or bench flips count. A history that comes back in flight must not take the flight in the air for a lost one. Known: at one wakeup a second (the radio runs about twenty) full-throttle time reads low.
   - **A tone before every spoken number**, every repeat (ours).
   - **No pop-up**, so "Keep watching" and "New normal" are gone; three flights in a row at a new level are still accepted by themselves (`H.AUTO_ADOPT`).
   - **Setups are no longer read or written.** Old `M<n>_setups.csv` files and `fsetup` rows stay where they are.

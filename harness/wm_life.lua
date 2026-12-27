@@ -164,6 +164,13 @@ SW.trigger = false run(1) SW.trigger = true run(3)
 ck("count: the switch off and on again after that counts", counts("M1") == 2, counts("M1"))
 
 fresh() fly()
+SW.kill = true run(2)
+for _ = 1, 3 do SW.trigger = true run(3) SW.trigger = false run(1) end       -- bench: the ignition stays off
+ck("count: flipping the switch with the ignition off counts nothing more", counts("M1") == 1, counts("M1"))
+fly()
+ck("count: and the next flight counts", counts("M1") == 2, counts("M1"))
+
+fresh() fly()
 plane(B[1], B[2]) setup() fly()
 plane(A[1], A[2]) fly() fly()
 ck("count: after flying another plane every flight counts", counts("M1") == 3 and counts("M2") == 1, counts("M1") .. " " .. counts("M2"))
@@ -185,6 +192,13 @@ plane(B[1], B[2]) setup() run(3)
 ck("history: a flight that waits for its history is never written to another plane", rows("M2") == 0, rows("M2"))
 NOREAD = {} plane(A[1], A[2])
 ck("history: it is written when its own plane is back", rows("M1") == 3, rows("M1"))
+
+fresh() fly()
+NOREAD[D .. "M1_wm.csv"] = true
+boot("dist") create() run(3)
+fly{ t1 = 202, each = function(i) if i == 20 then NOREAD = {} end end }
+local _, two = rowsOf("M1")
+ck("history: back in mid-flight, the flight is saved whole at landing", #two == 2 and two[2]:find(",flight,1,", 1, true) ~= nil, two[2])
 
 fresh() fly()
 NOREAD[D .. "M1_wm.csv"] = true
@@ -212,8 +226,12 @@ fly{ each = function(i)
 end }
 ck("fuel: a sensor that drops out for a moment keeps Fuel critical", lost == nil, lost)
 VAL.fuel = 0 SW.kill = false run(1) VAL.rpm = 1500 run(5) paint()           -- refueled
-SW.trigger = true
-for i = 1, 14 do run(0.25) paint() if sees("Fuel critical") or sees("Fuel low") then wrong = wrong or i end end
+VAL.fuel = 1000 SW.trigger = true
+for i = 1, 14 do
+  run(0.25)
+  if i > 1 then VAL.fuel = 0 end                                            -- one false first reading
+  paint() if sees("Fuel critical") or sees("Fuel low") then wrong = wrong or i end
+end
 ck("fuel: a full tank is never called critical at takeoff", wrong == nil and sees("Fuel remaining") and sees("100%"), wrong)
 VAL.fuel = nil run(6) paint()
 ck("fuel: gone for more than 5 s it says so", sees("No fuel data"))
@@ -225,7 +243,7 @@ FS[D .. "models.csv"] = "# Flight Counter 2 models: key,file,rxid,name,created,v
 FS["/models/extra.bin"] = "x"
 FS[D .. "M2.csv"] = "1794000000,2026-11-01,id,0,CARF | carf.bin\n"
 FS[D .. "M3.csv"] = "1794000000,2026-11-01,id,0,EXTRA | extra.bin\n"
-FS[D .. "M2_wm.csv"] = fl(1794000000, 200) .. fl(1794000100, 210)
+FS[D .. "M2_wm.csv"] = fl(1794000000, 200) .. fl(1794000100, 210) .. "17" .. fl(1794000200, 999)     -- a cut date
 FS[D .. "M3_wm.csv"] = fl(1794500000, 200) .. "1794500100,flight,1,300,25" .. fl(1794500200, 230)   -- a power cut mid-row
 boot("dist") create() run(3) setup() save() fly()
 local t = detail(1)
@@ -255,7 +273,9 @@ fresh{ timer = 1 }                                                          -- a
 TIMERS = { { name = "T", value = 600, start = 600, dir = -1, running = true } }
 FDT = 0.25
 local stale
-fly{ sec = 40, each = function(i) TIMERS[1].value = 600 - i paint()
+fly{ sec = 40, each = function(i) TIMERS[1].value = 600 - i
+  VAL.t1, VAL.t2, VAL.rpm, VAL.volt = 200 + i % 9, 210 + i % 7, 5000 + i % 9 * 300, 7.9 - i % 5 / 10     -- every reading moves
+  run(0.5, FDT) paint()
   local d = app.M.wmph.P.d
   if i > 5 and app.M.wmph.phase() == "flight" then
     local m, s = tostring(d and d.big or ""):match("(%d+):(%d+)")

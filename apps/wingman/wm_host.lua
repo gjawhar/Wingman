@@ -1015,7 +1015,9 @@ local function finishLoad(ld)
   -- (seen 2026-11-23: the Skywing's mark said Not tracked for a two-day-old incomplete row)
   local newest = H.lastFlight()
   for slot = 1, wm.SLOTS do
-    if S.slotTs[slot] then
+    -- the flight in the air is not a lost one: a history that came back in flight wrote it as
+    -- Incomplete, and the real flight was dropped at landing (tester; 4.3.0 did it too)
+    if S.slotTs[slot] and not (slot == S.slot and F.current()) then
       do
         local counted = S.slotMarker[slot]
         if counted and newest and counted < newest.ts then counted = nil end
@@ -1318,7 +1320,7 @@ function wm.wakeup(now)
   -- another plane loaded: whatever was counted on this one before is over (else flying two
   -- planes in turn, with no ignition switch, counted the first one once a day)
   if k and k ~= S.cycleKey then
-    S.cycleKey = k
+    S.cycleKey, S.ignOff = k, nil
     core.cycleOver()
   end
   if S.ld and S.ld.key ~= k then closeLoad() end
@@ -1330,7 +1332,7 @@ function wm.wakeup(now)
   local due = not (S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC)
   if S.pageLate then
     S.pageLate = nil
-    if due and not S.ld and not S.orphans and k == S.loadedKey then S.sampled = false return end
+    if due and not S.ld and not S.orphans and (k == S.loadedKey or S.loadError) then S.sampled = false return end
   end
   local sliceTurn = not (due and S.sliced)
   local pageTurn = S.sampled and not due         -- the tick after a sample is the page's: its readings stay live
@@ -1403,7 +1405,7 @@ function wm.wakeup(now)
   if F.state() == "closed" then
     local newCount = core.S.lastLoggedAt ~= nil and core.S.lastLoggedAt ~= S.lastLoggedSeen
     local k2 = core.S.key
-    local triggerOff = not (k2 and core.S.countedThisPower[k2]) and core.counter().latched == false and core.counter().startAt == nil
+    local triggerOff = (S.ignOff or not (k2 and core.S.countedThisPower[k2])) and core.counter().latched == false and core.counter().startAt == nil
     if not counted() or newCount or triggerOff then resetTracker() end
   end
   S.lastLoggedSeen = core.S.lastLoggedAt
@@ -1411,7 +1413,13 @@ function wm.wakeup(now)
   F.wakeup(buildInput(now))
   -- 4.6.0 (Gihad 2026-12-27, no "One count per power cycle" setting): one count, then none
   -- until the ignition is off. With no ignition switch set, none until the radio is off.
-  if S.inp.kill then core.cycleOver() end
+  -- Counted from the moment it is back on: while it is off nothing flies, and each flip of the
+  -- count switch on the bench would have counted (tester).
+  if S.inp.kill then S.ignOff = true
+  elseif S.ignOff then
+    S.ignOff = nil
+    core.cycleOver()
+  end
   -- W-23: "after the flight" lasts until the engine starts again
   local eng = F.engineRunning() and true or false
   if S.afterFlight and S.engPrev == false and eng then S.afterFlight = nil end

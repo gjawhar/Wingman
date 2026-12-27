@@ -584,8 +584,8 @@ local function fuelPanel(c, now)
   local G = P.fuel or {}
   P.fuel = G
   local used = fuelReading(c)
-  -- just come up (a new flight, or back from another page): the color of now, at once, and
-  -- never the one of the flight before
+  -- just come up (a new flight, or back from another page): never the color of the flight
+  -- before; its own comes after the same 2 s, so one false first reading is not red
   local fresh = not P.fuelSeen or now < P.fuelSeen or now - P.fuelSeen > 2
   P.fuelSeen = now
   if not used then
@@ -598,7 +598,7 @@ local function fuelPanel(c, now)
   local left = math.max(0, tank - used)
   local ml, pct = math.floor(left + 0.5), math.floor(left / tank * 100 + 0.5)
   fuelGap.at = nil
-  if fresh then FUEL_LOW.on, FUEL_LOW.since, FUEL_VLOW.on, FUEL_VLOW.since = pct <= 30, nil, pct <= 15, nil end
+  if fresh then FUEL_LOW.on, FUEL_LOW.since, FUEL_VLOW.on, FUEL_VLOW.since = false, nil, false, nil end
   step(FUEL_LOW, pct <= 30, now)
   step(FUEL_VLOW, pct <= 15, now)
   local level = FUEL_VLOW.on and "vlow" or FUEL_LOW.on and "low" or nil
@@ -791,7 +791,7 @@ end
 
 -- The page on screen was not prepared for a while (wm_host gives it a tick, S.pageLate).
 function ph.late(widget, now)
-  return P.painter == widget and P.prepAt ~= nil and now - P.prepAt > 0.4
+  return P.painter == widget and P.doneAt ~= nil and now - P.doneAt > 1.4
 end
 
 function ph.prepare(widget, now)
@@ -816,7 +816,7 @@ function ph.prepare(widget, now)
   if not (w and h) then return end
   local t = os.clock()
   if P.prepAt and t >= P.prepAt and t - P.prepAt < PREP_SEC and P.prepPhase == shown and P.prepW == w and P.prepH == h then return end
-  P.prepAt, P.prepPhase, P.prepW, P.prepH = t, shown, w, h
+  P.prepAt, P.prepPhase, P.prepW, P.prepH, P.doneAt = t, shown, w, h, t      -- doneAt stays when digits are owed
   local c = wm.cfg()
   local lv = wm.live() or {}
   local has = wm.has()

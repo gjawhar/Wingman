@@ -40,9 +40,9 @@ m["screens"] = [{"key": "full_screen", "widgets": [{"key": "flcnt20", "title": F
 # the frames alone make no sensors (discovery is a page of its own): they are put in the model
 def sensor(app, name, unit, dec):
     return {"key": {"type": "sport", "module": 0, "band": 0, "rx": 0, "physId": 0x18, "appId": app, "subId": 0}, "name": name,
-            "displayUnit": unit, "displayDecimals": dec, "writeLogs": False, "resetCondition": m["timers"][0]["resetCondition"]}
+            "displayUnit": unit, "displayDecimals": dec, "writeLogs": False, "ratio": 0, "offset": 0, "autoOffset": False, "sensorLostWarningDelay": 0, "resetCondition": m["timers"][0]["resetCondition"]}
 print("QA telemetry before:", json.dumps(m.get("telemetry"))[:300], file=sys.stderr)
-m.setdefault("telemetry", {"competition": False})["sensors"] = [sensor(0xF104, "RxBatt", 2, 2), sensor(0xF101, "RSSI", 13, 0), sensor(0xF010, "VFR", 13, 0)]
+m.setdefault("telemetry", {"competition": False})["sensors"] = [sensor(0xF104, "RxBatt", 2, 2)]
 json.dump(m, open(sys.argv[2], "w"))
 PY
 $RUN applyModelJson "$OUT/model-sensors.json" --port $PORT > "$OUT/apply.json" 2>&1

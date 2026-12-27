@@ -153,7 +153,7 @@ local function otherLine(j, line)
     if m then j.stop[m] = true end
     return
   end
-  if kind ~= "flight" then return end
+  if kind ~= "flight" or tonumber(ts) > 4e9 then return end      -- a glued date is no date (wm_history)
   -- the same field count as wm_history: a half line with the next one glued on is no flight
   local commas = select(2, string.gsub(rest, ",", ""))
   if commas < #KEYS + 4 or commas > #KEYS + 7 then return end

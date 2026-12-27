@@ -312,24 +312,22 @@ local function rangesOf(st)
   local ranges, totals = {}, {}
   for _, k in ipairs(KEYS) do
     local m = st[k]
-    local entries = m.out
-    local counted = {}
+    -- one walk, nothing built: this runs on the landing tick (4f: 10,237 with a list and two
+    -- walks, on a whole flight flown again on a 150-row history, 2026-12-27)
+    local entries, n, hist, lo, hi = m.out, 0, H.HISTORY, nil, nil
     for i = m.last, m.first, -1 do
       local e = entries[i]
       if not e.excluded then
-        counted[#counted + 1] = e.value
-        if #counted >= H.HISTORY then break end
+        local v = e.value
+        if n == 0 then lo, hi = v, v
+        elseif v < lo then lo = v
+        elseif v > hi then hi = v end
+        n = n + 1
+        if n >= hist then break end
       end
     end
-    totals[k] = st[k].total
-    if #counted > 0 then
-      local lo, hi = counted[1], counted[1]
-      for _, v in ipairs(counted) do
-        if v < lo then lo = v end
-        if v > hi then hi = v end
-      end
-      ranges[k] = { lo = lo, hi = hi, n = #counted }
-    end
+    totals[k] = m.total
+    if n > 0 then ranges[k] = { lo = lo, hi = hi, n = n } end
   end
   return ranges, totals
 end

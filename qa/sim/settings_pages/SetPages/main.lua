@@ -41,13 +41,19 @@ local function more()
   else print("QA PANEL not on this firmware") end
 end
 local function build(p) page = p if p == "more" then more() else front() end end
-local function configure() want = nil build("front") print("QA PAGE front, opened") end
+-- Ethos calls configure again after form.invalidate(): the page asked for is built then.
+local asked = nil
+local function configure()
+  local p = asked or "front"
+  asked = nil
+  build(p)
+  print("QA PAGE " .. p .. " built by configure")
+end
 local function wakeup()
   if not want then return end
-  local p = want
-  want = nil
-  local ok, err = pcall(function() form.clear() build(p) end)
-  print("QA PAGE " .. p .. " " .. tostring(ok) .. " " .. tostring(err))
+  asked, want = want, nil
+  local ok, err = pcall(function() form.invalidate() end)
+  print("QA PAGE asked " .. tostring(ok) .. " " .. tostring(err))
 end
 local function paint()
   local w, h = lcd.getWindowSize()

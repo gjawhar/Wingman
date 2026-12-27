@@ -51,8 +51,11 @@ class SettingsPages(EthosBaseTest):
         self.touch_text("More")
         self.wait(2)
         low = self.said("after More")
+        if "sensors" not in low:
+            self.wait(4)
+            low = self.said("after More, later")
         self.screenshot("sp-2-more")
-        if "back" not in low:
+        if "sensors" not in low:
             self.fail("More did not open")
 
     def panel(self):

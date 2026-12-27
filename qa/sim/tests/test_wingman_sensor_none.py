@@ -63,6 +63,11 @@ class WingmanSensorNone(WingmanSettings4):
         self.wait(1.5)
         return self.said("after the pick")
 
+    def is_empty(self, texts):
+        if ROW == "Voltage sag":          # 4.5.0 showed "0" for a "---" sensor
+            return not any("rxbatt" in t.lower() for t in texts)
+        return any("not set" in t.lower() for t in texts)
+
     def clear(self):
         lab, before = self.row_texts(ROW)
         self.no_switches()
@@ -73,14 +78,14 @@ class WingmanSensorNone(WingmanSettings4):
         self.wait(2)
         _, after = self.row_texts(ROW)
         self.screenshot("sn-rows-cleared")
-        if not any("not set" in t.lower() for t in after):
+        if not self.is_empty(after):
             self.fail("the emptied row does not say Not set: %s" % after)
 
     def still(self):
         self.wait(5)                      # the search that opening settings starts
         _, now = self.row_texts(ROW)
         self.screenshot("sn-rows-still")
-        if not any("not set" in t.lower() for t in now):
+        if not self.is_empty(now):
             self.fail("the emptied row was filled again: %s" % now)
 
     def again(self):

@@ -96,7 +96,7 @@ jobs:
   simulator:
     needs: sim-gate
     if: needs.sim-gate.outputs.run == 'yes'
-    name: Ethos firmware simulator (${{ matrix.radio }}${{ matrix.flight && ', whole flight' || '' }}${{ matrix.fw && ', newest firmware, report only' || '' }})
+    name: Ethos firmware simulator (${{ matrix.radio }}${{ matrix.flight && format(', whole flight, {0}', matrix.flight) || '' }}${{ matrix.fw && ', newest firmware, report only' || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # signed against the pinned 26.2.1; the newest release runs beside it and never blocks (QA 2026-12-24)
@@ -107,7 +107,8 @@ jobs:
         include:   # screens on both radios; the 6-minute real-time flight as its own job, in parallel
           - { radio: X20RS, flight: "" }
           - { radio: X20S, flight: "" }
-          - { radio: X20RS, flight: "1" }
+          - { radio: X20RS, flight: "split" }   # 4.4.0: a whole flight on each Flight layout
+          - { radio: X20RS, flight: "big" }
           - { radio: X20RS, flight: "", fw: newest }
     steps:
       - uses: actions/checkout@v4
@@ -171,7 +172,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: simulator-${{ matrix.radio }}${{ matrix.flight && '-flight' || '' }}${{ matrix.fw && '-newest' || '' }}
+          name: simulator-${{ matrix.radio }}${{ matrix.flight && format('-flight-{0}', matrix.flight) || '' }}${{ matrix.fw && '-newest' || '' }}
           path: qa-sim-out/
 
   simulator-upgrade:

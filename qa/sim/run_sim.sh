@@ -280,9 +280,12 @@ PY
     # the second state flew it again, so one replay gave two rows. QA, 2026-12-22.)
     $RUN applyModelJson "$OUT/model-fx-full_screen_borderless.json" --port $PORT > /dev/null 2>&1
     $RUN wait 2000 --port $PORT > /dev/null 2>&1
-    # 4.4.0: this flight shows the split Flight screen (the harness covers both; the other jobs run the big timer)
-    sed -i 's/show = 1, layout = 1,/show = 1, layout = 2, --[[ QA fixture ]]/' "$ST/scripts/Wingman/wm_host.lua"
-    grep -q 'layout = 2, --\[\[ QA fixture' "$ST/scripts/Wingman/wm_host.lua" || FAILS="$FAILS split-fixture-not-set"
+    # 4.4.0: WM_FLIGHT names the Flight layout this flight is flown on, split or big (the default)
+    [ "$WM_FLIGHT" = split ] || WM_FLIGHT=big
+    if [ "$WM_FLIGHT" = split ]; then
+      sed -i 's/show = 1, layout = 1,/show = 1, layout = 2, --[[ QA fixture ]]/' "$ST/scripts/Wingman/wm_host.lua"
+      grep -q 'layout = 2, --\[\[ QA fixture' "$ST/scripts/Wingman/wm_host.lua" || FAILS="$FAILS split-fixture-not-set"
+    fi
     python3 qa/sim/make_flight_replay.py "$ST/scripts/Wingman/replay.csv" "$FSECS" > /dev/null
     $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-before.json" 2>&1
     reload_all > /dev/null 2>&1
@@ -294,8 +297,8 @@ PY
       if [ -z "${SHOT_EARLY:-}" ]; then shot "14a-early-flight"; SHOT_EARLY=1; fi
       if [ -z "$SHOT_MID" ] && [ $(( $(date +%s) - T0 )) -ge $HALF ]; then shot "14-in-flight"; SHOT_MID=1; fi
     done
-    python3 qa/sim/split_check.py "$OUT/14-in-flight.png" split \
-      && note "split Flight screen: shown in flight" || FAILS="$FAILS split-screen-not-shown"
+    python3 qa/sim/split_check.py "$OUT/14-in-flight.png" "$WM_FLIGHT" \
+      && note "Flight layout shown in flight: $WM_FLIGHT" || FAILS="$FAILS flight-layout-not-shown"
     shot "15-after-flight"
     $RUN getLog --port $PORT > "$OUT/log-flight.json" 2>&1
     $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-after.json" 2>&1

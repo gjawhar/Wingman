@@ -2520,6 +2520,40 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen, picked 
     local S = PH.P.d.split
     check("4.4 split: missing readings are dashes", S[1].g.str == "--" and S[3].g.str == "--" and S[4].g.str == "--" and not hasT("V") and not hasT("°"), S[1].g.str .. S[2].g.str .. S[3].g.str .. S[4].g.str)
     VAL.t1, VAL.t2, VAL.rpm, VAL.volt = k1, k2, k3, k4
+    -- the tester's faults (4.4.0): a page size change lays the flow line out again; readings that
+    -- change on every wakeup keep none of the others waiting; "too hot" isn't carried over
+    do
+      local jump, worst, late, seenR, seenV = 0, 0, 0, clock, clock
+      for i = 1, 400 do
+        clock = clock + 0.15
+        jump = jump + 1
+        VAL.t1, VAL.t2 = 200 + jump % 7, 260 + jump % 5
+        VAL.rpm, VAL.volt = 5000 + (i // 20) * 210, 8.0 + (i // 20) * 0.1
+        tv = 7384 - i
+        local ops = 0
+        debug.sethook(function() ops = ops + 1 end, "", 1)
+        registered.wakeup(widget)
+        debug.sethook()
+        if ops > worst then worst = ops end
+        local S = PH.P.d.split
+        if S[3].k == math.floor(VAL.rpm / 10 + 0.5) * 10 then seenR = clock end
+        if S[4].k == math.floor(VAL.volt * 10 + 0.5) then seenV = clock end
+        late = math.max(late, clock - seenR, clock - seenV)
+      end
+      check("4.4 split: no reading waits for the others", late < 1.3, late)   -- the RPM's own second, and a wakeup
+      check("4.4 split: heaviest wakeup with every reading moving stays under 10k", worst < 10000, worst)
+      local lim2 = PH.P.d.lim
+      VAL.t1 = lim2 + 5 show(784, 294)
+      check("4.4 split: hot (test setup)", PH.P.d.hot1 == true)
+      c.layout = 1 VAL.t1 = lim2 - 1 show(784, 294) c.layout = 2 show(784, 294)
+      check("4.4 split: too hot isn't carried through the big timer", PH.P.d.hot1 == false and hasT("Cyl 1"))
+      VAL.t1 = lim2 + 5 show(784, 294)
+      local keepLim = c.tempLimit
+      c.tempLimit = lim2 + 6 show(784, 294)
+      check("4.4 split: too hot isn't carried to another limit", PH.P.d.hot1 == false)
+      c.tempLimit = keepLim
+      VAL.t1, VAL.t2, VAL.rpm, VAL.volt, tv = k1, k2, k3, k4, 252
+    end
     -- fuel instead of the timer, the longest words and numbers, every full-page size: nothing leaves the page
     c.modes[1] = { sw = { state = function() return true end }, text = "Expo tuning1" }
     c.show, c.tank = 2, 9999
@@ -2531,6 +2565,11 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen, picked 
     local flow = false
     for _, t in ipairs(drawn) do if t:find("^Flow %d+ ml/min") then flow = true end end
     check("4.4 split: fuel left, the flow and the tuning badge", hasT("Fuel left") and flow and hasT("Expo tuning1") and hasT("ml"), table.concat(drawn, "|"))
+    local sub2 = PH.P.d.sub2
+    show(784, 294)
+    local one = PH.P.d.sub2
+    show(800, 480)
+    check("4.4 split: the flow line is laid out again for another page size", sub2 ~= nil and one == nil and PH.P.d.sub2 ~= nil, tostring(sub2) .. "/" .. tostring(one))
     VAL.t1, VAL.t2, VAL.rpm, VAL.volt = 999, 1000, 12340, 12.6
     local bad = nil
     record()

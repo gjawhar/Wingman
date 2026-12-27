@@ -31,6 +31,7 @@ ap.add_argument("--ign", default="SF")
 ap.add_argument("--ign-off-when", default="high", choices=("high", "low"))
 ap.add_argument("--trigger")
 ap.add_argument("--delay", type=int, default=180)
+ap.add_argument("--start", type=float, default=100.0, help="clock at power-up, the same for both builds; try fractions of a second")
 a = ap.parse_args()
 
 lib = open(os.path.join(HERE, "wm_life.lua"), encoding="utf-8").read()
@@ -94,6 +95,7 @@ def card(m):
     for f, t in files.items():
         g.FS[D + f] = t
     g.BASE = latest + 3600
+    g.clock = a.start                  # both builds start at the same moment, or whole seconds fall differently
 
 
 def rows(k):
@@ -128,13 +130,13 @@ if a.log:
     raw = list(csv.reader(open(a.log, encoding="utf-8", errors="replace")))
     head = [h.strip() for h in raw[0]]
 
-    def col(*names):
+    def col(*names):                      # a name can stand twice (a renamed sensor): the filled one
         for n in names:
-            for i, h in enumerate(head):
-                if h.split("(")[0].strip().upper() == n.upper():
-                    return i
+            hits = [i for i, h in enumerate(head) if h.split("(")[0].strip().upper() == n.upper()]
+            if hits:
+                return max(hits, key=lambda i: sum(1 for r in raw[1:] if len(r) > i and r[i].strip()))
         return None
-    C = {"rpm": col("ENGINE RPM"), "t1": col("LEFT TEMP"), "t2": col("RIGHT TEMP"), "volt": col("RxBatt"), "vfr24": col("VFR 2.4G"),
+    C = {"rpm": col("ENGINE RPM", "AES RPM 1", "RPM SENSOR"), "t1": col("LEFT TEMP"), "t2": col("RIGHT TEMP"), "volt": col("RxBatt"), "vfr24": col("VFR 2.4G"),
          "vfr9": col("VFR 900M"), "rssi24": col("RSSI 2.4G"), "rssi9": col("RSSI 900M"), "thr": col("Throttle", "Thr")}
     ci, ct = col(a.ign), col(a.trigger) if a.trigger else None
     print("log columns found: " + ", ".join(k for k, v in C.items() if v is not None) + "; missing: " + (", ".join(k for k, v in C.items() if v is None) or "none"))

@@ -2,7 +2,7 @@
 # A sensor row set to none through Ethos's own picker stays empty (4.6.0): empty it, reload the
 # scripts, open settings again (which searches), then pick the sensor again.
 #   qa/sim/sensor_none_check.sh <ethos-tools dir> <radio> <dist/Wingman> <tag>
-# tag old = 4.5.0: it must fail here (its row has a switch and is filled again).
+# tag old = 4.5.0: it must fail here (it kept "---" as a sensor).
 set -u
 ET="${1:?ethos-tools}"; RADIO="${2:-X20RS}"; APP="${3:?dist}"; TAG="${4:-new}"
 RUN="node $ET/simulation/run_wasm.js"
@@ -73,7 +73,8 @@ find "$OUT" -path '*ocr-*' -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
 $RUN quit --port $PORT > /dev/null 2>&1; wait $SIM 2>/dev/null
 echo "::notice title=sensors $TAG::$(tr '\n' '|' < "$OUT/sensors.txt" | head -c 3900)"
 if [ "$TAG" = old ]; then
-  [ "$BROKE" = still ] && exit 0       # emptied, then filled again: what 4.6.0 changed
-  echo "::error title=sensors old::4.5.0 did not fail at the refilled row (${BROKE:-passed}), so this check proves nothing"; exit 1
+  # 4.5.0 kept Ethos's "---" as if it were a sensor: its emptied row reads "0", never "Not set"
+  [ "$BROKE" = clear ] && grep -q "the emptied row does not say Not set: \['ON', '0'\]" "$OUT/ocr-clear.txt" && exit 0
+  echo "::error title=sensors old::4.5.0 did not fail at its emptied row (${BROKE:-passed}), so this check proves nothing"; exit 1
 fi
 exit $FAIL

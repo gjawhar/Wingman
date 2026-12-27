@@ -119,7 +119,7 @@ LABELS = {"trigger switch", "trigger delay", "flights before flight counter", "p
           "ignition switch", "ignition switch (ends the flight)", "low idle switch", "live screen switch",
           "temperature limit", "voltage limit", "sensors", "engine", "engine name", "propeller diameter",
           "propeller pitch", "setup note (optional)", "flight screen shows", "flight screen layout", "timer", "fuel sensor",
-          "tank size", "compare", "plane", "display", "border", "counting", "wingman", "widget"}
+          "tank size", "yellow at", "red at", "tuning mode 1", "tuning mode 2", "tuning mode 3", "text", "compare", "plane", "display", "border", "counting", "wingman", "widget"}
 def norm(v):
     v = "".join(v.split()).lower()
     return "" if (not v or v in {l.replace(" ", "") for l in LABELS} or not any(c.isalnum() for c in v)) else v

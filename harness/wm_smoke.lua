@@ -335,7 +335,7 @@ if DIST_MODE then
     sw == nil and formField("Ignition switch (ends the flight)", "switch") ~= nil, formLines)
   -- 4.1 (W-23, W-26 to W-29): the flight screen's rows; the live screen switch is gone
   check("4.2: settings have the flight-screen rows, no live screen switch, no Low idle switch",
-    formField("Plane power switch", "switch") ~= nil and formField("Low idle switch") == nil and formField("Flight screen shows", "choice") ~= nil
+    formField("Plane power switch", "switch") ~= nil and formField("Low idle switch") == nil and formField("Flight screen shows", "choice") ~= nil and formField("Flight screen layout", "choice") ~= nil
     and formField("Timer", "choice") ~= nil and formField("Tank size", "number") ~= nil and formField("Yellow at", "number") ~= nil
     and formField("Red at", "number") ~= nil and formField("Tuning mode 1", "switch") ~= nil and formField("Tuning mode 3", "text") ~= nil
     and formField("Live screen switch") == nil)
@@ -2092,13 +2092,14 @@ if DIST_MODE then
   -- they come back as their defaults, and every older value stays in its place
   check("4.1 upgrade: the new flight-screen rows start at their defaults", c.power == nil and c.show == 1 and c.timer == 0
     and c.fuel == nil and c.tank == 0 and c.timY == 1 and c.timR == 0 and c.fuelY == 0 and c.fuelR == 0
-    and c.modes[1].sw == nil and c.modes[3].text == "" and c.lowIdle == nil,
+    and c.modes[1].sw == nil and c.modes[3].text == "" and c.lowIdle == nil and c.layout == 1,
     string.format("%s %s %s %s %s %s", tostring(c.power), tostring(c.show), tostring(c.timer), tostring(c.tank), tostring(c.timY), tostring(c.modes[1].text)))
   -- the 4.1 rows set, written and read back after every older key
   local pw, ls1 = SENSORS["RxBatt"], SENSORS["VFR 2.4G"]
   c.power, c.show, c.timer, c.fuel, c.tank, c.timY, c.timR, c.fuelY, c.fuelR = pw, 2, 3, rpmS, 1500, 2, 1, 400, 200
   c.modes[1].sw, c.modes[1].text, c.modes[3].sw, c.modes[3].text = ls1, "Expo tuning", kill, "Rates"
   c.lowIdle = live                                   -- 4.1.1: after every 4.1 key
+  c.layout = 2                                       -- 4.4.0: after every 4.3 key
   -- and 4.0's own write() reads back the same way
   registered.write(w6)
   local w7 = registered.create()
@@ -2111,8 +2112,20 @@ if DIST_MODE then
   check("4.1 write then read: the flight-screen rows come back after every older key", c.power == pw and c.show == 2 and c.timer == 3
     and c.fuel == rpmS and c.tank == 1500 and c.timY == 2 and c.timR == 1 and c.fuelY == 400 and c.fuelR == 200
     and c.modes[1].sw == ls1 and c.modes[1].text == "Expo tuning" and c.modes[2].sw == nil and c.modes[3].sw == kill and c.modes[3].text == "Rates"
-    and c.lowIdle == live,
+    and c.lowIdle == live and c.layout == 2,
     string.format("%s %s %s %s %s", tostring(c.show), tostring(c.timer), tostring(c.tank), tostring(c.modes[1].text), tostring(c.modes[3].text)))
+  -- 4.4.0: a 4.3.1 copy (the same keys, no layout) keeps every setting and starts on the
+  -- big timer; a boolean in that slot (26.2.1's empty slot) reads as the big timer too
+  check("4.4 upgrade: the layout is the last key stored", SLOTKEYS[#SLOTKEYS] == "wmLayout", SLOTKEYS[#SLOTKEYS])
+  for _, v in ipairs({ "none", true, false }) do
+    if v == "none" then STORE.wmLayout = nil SLOTKEYS[#SLOTKEYS] = nil
+    else SLOTKEYS[#SLOTKEYS + (v == true and 1 or 0)] = "wmLayout" STORE.wmLayout = v end
+    wm.S.cfgByModel, core.S.cfgByModel = {}, {}
+    registered.read(registered.create())
+    c = wm.cfg()
+    check("4.4 upgrade: from 4.3.1 every setting stays, the big timer shows (" .. tostring(v) .. ")", c.layout == 1 and c.lowIdle == live
+      and c.power == pw and c.timer == 3 and c.modes[1].text == "Expo tuning" and c.kill == kill, c.layout)
+  end
   SLOTKEYS, STORE = keepKeys, keepStore
   for kk in pairs(wm.S.cfgByModel) do wm.S.cfgByModel[kk] = nil end
   for kk, vv in pairs(saved) do wm.S.cfgByModel[kk] = vv end
@@ -2372,6 +2385,122 @@ if DIST_MODE then   -- 4.1.1: Settings, Compare and the Detail are let go once l
   widget.view = "home"
   step(0.05, 30)
   check("4.1.1: the Detail's file is let go after the Detail", M.wmdet == nil)
+end
+if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen, picked in the settings
+    local PH, c = app.wmph, wm.cfg()
+    local function hasT(t) for _, d in ipairs(drawn) do if d == t then return true end end return false end
+    local kf, km, kt = { c.show, c.tank, c.fuel, c.layout, c.timer, c.sensors.t2.on }, c.modes[1], { VAL.t1, VAL.t2, VAL.rpm, VAL.volt }
+    for k, n in pairs({ rpm = "ENGINE RPM", t1 = "LEFT TEMP", t2 = "RIGHT TEMP", volt = "RxBatt" }) do   -- earlier tests left their own
+      c.sensors[k].src, c.sensors[k].on = SENSORS[n], true
+    end
+    step(0.25, 8)
+    local realTick, realPhase, realGT = PH.tick, PH.P.phase, model.getTimer
+    local realRect, realCirc = lcd.drawFilledRectangle, lcd.drawFilledCircle
+    local maxX, maxY, minX = 0, 0, 0
+    local function record()
+    lcd.drawFilledRectangle = function(x, y, w, h)
+      if w <= 0 or h <= 0 then minX = -999 end
+      maxX, maxY, minX = math.max(maxX, x + w), math.max(maxY, y + h), math.min(minX, x, y)
+    end
+    lcd.drawFilledCircle = function(x, y, q) maxX, maxY, minX = math.max(maxX, x + q + 1), math.max(maxY, y + q + 1), math.min(minX, x - q, y - q) end
+    end
+    PH.tick = function() end                       -- the phase is held; the voltage steps are set by hand
+    PH.P.phase = "flight" widget.peek = nil widget.view = "home"
+    local function show(ww, hh)
+      WIN_W, WIN_H = ww, hh
+      maxX, maxY, minX = 0, 0, 0
+      registered.paint(widget) step(0.05, 14)
+      maxX, maxY, minX = 0, 0, 0
+      drawn = {}
+      if lcd.drawFilledCircle == realCirc then paint() else registered.paint(widget) end   -- the recorder is not the app's cost
+    end
+    local tv = 252
+    c.timer = 1
+    model.getTimer = function() return { value = function() return tv end, direction = function() return -1 end,
+      start = function() return 480 end, name = function() return "T" end, running = function() return true end } end
+    VAL.t1, VAL.t2, VAL.rpm, VAL.volt = 221, 268, 6290, 7.9
+    c.layout = 1
+    show(800, 480)
+    check("4.4: the big timer stays unless Split screen is picked", hasT("Time left") and hasT("221°") and PH.P.d.split == nil and PH.P.split1 == nil, table.concat(drawn, "|"))
+    c.layout = 2
+    for _, sz in ipairs({ { 800, 480 }, { 784, 294 } }) do
+      show(sz[1], sz[2])
+      local S, n = PH.P.d.split, sz[1] .. "x" .. sz[2]
+      check("4.4 split " .. n .. ": timer and four readings", hasT("Time left") and hasT("Cyl 1") and hasT("Cyl 2") and hasT("RPM") and hasT("Plane")
+        and S and S.n == 4 and S[1].g.str == "221" and S[2].g.str == "268" and S[3].g.str == "6,290" and S[4].g.str == "7.9",
+        table.concat(drawn, "|") .. " " .. tostring(S and S[1].g.str .. " " .. S[2].g.str .. " " .. S[3].g.str))
+      check("4.4 split " .. n .. ": paint under 10k", lastPaint < 10000, lastPaint)
+      check("4.4 split " .. n .. ": the timer has the top half", S and math.abs(S.mh - (S[1].y - 1 - (S.dy - 14)) ) < 20 and PH.P.flightDigits.hh >= S.mh * 0.7, S and S.mh)
+    end
+    -- every colour says why; the box holds until 3 degrees under the limit
+    VAL.t2 = c.tempLimit and c.tempLimit + 1 or wm.tempLimit() + 1
+    local lim = PH.P.d.lim
+    PH.voltSteps[1].on = true
+    show(800, 480)
+    check("4.4 split: over the limit says too hot, a low battery says low", hasT("too hot") and hasT("low"), table.concat(drawn, "|"))
+    VAL.t2 = lim - 2
+    show(784, 294)
+    check("4.4 split: a temp back just under the limit keeps its box (no blinking)", hasT("Cyl 2 too hot") and hasT("Plane low"), table.concat(drawn, "|"))
+    PH.voltSteps[2].on = true
+    VAL.t2 = lim - 3
+    show(784, 294)
+    check("4.4 split: 3 under gives it back; very low is said", hasT("Cyl 2") and hasT("Plane very low"), table.concat(drawn, "|"))
+    PH.voltSteps[1].on, PH.voltSteps[2].on = false, false
+    -- readings missing: dashes, no units
+    local k1, k2, k3, k4 = VAL.t1, VAL.t2, VAL.rpm, VAL.volt
+    VAL.t1, VAL.t2, VAL.rpm, VAL.volt = nil, nil, nil, nil
+    show(800, 480)
+    local S = PH.P.d.split
+    check("4.4 split: missing readings are dashes", S[1].g.str == "--" and S[3].g.str == "--" and S[4].g.str == "--" and not hasT("V") and not hasT("°"), S[1].g.str .. S[2].g.str .. S[3].g.str .. S[4].g.str)
+    VAL.t1, VAL.t2, VAL.rpm, VAL.volt = k1, k2, k3, k4
+    -- fuel instead of the timer, the longest words and numbers, every full-page size: nothing leaves the page
+    c.modes[1] = { sw = { state = function() return true end }, text = "Expo tuning1" }
+    c.show, c.tank = 2, 9999
+    local used = 10
+    c.fuel = { name = function() return "Fuel" end, value = function() return used end, unit = function() return 1 end }
+    show(800, 480)
+    used = 40 step(0.5, 24) used = 60 step(0.5, 24)
+    show(800, 480)
+    local flow = false
+    for _, t in ipairs(drawn) do if t:find("^Flow %d+ ml/min") then flow = true end end
+    check("4.4 split: fuel left, the flow and the tuning badge", hasT("Fuel left") and flow and hasT("Expo tuning1") and hasT("ml"), table.concat(drawn, "|"))
+    VAL.t1, VAL.t2, VAL.rpm, VAL.volt = 999, 1000, 12340, 12.6
+    local bad = nil
+    record()
+    for pass = 1, 3 do
+      if pass == 2 then c.show = 1 tv = 7384 elseif pass == 3 then c.sensors.t2.on = false wm.S.hasAt = nil end
+      for ww = 600, 800, 40 do
+        for hh = 220, 480, 20 do
+          show(ww, hh)
+          local L = PH.P.d.split
+          if minX < 0 or maxX > ww or maxY > hh or not L or L.n ~= (pass == 3 and 3 or 4) then bad = bad or (pass .. ": " .. ww .. "x" .. hh .. " " .. minX .. " " .. maxX .. " " .. maxY) end
+          if L then for i = 1, L.n do
+            local t = L[i]
+            local g = t.g
+            if not g or g.right > t.x + t.w or t.ny < t.y or t.ny + t.nh > t.y + t.h or t.nh < 20 then bad = bad or (pass .. ": " .. ww .. "x" .. hh .. " number " .. i .. " outside its box") end
+          end end
+        end
+      end
+    end
+    check("4.4 split: everything stays on the page and in its box, 600 to 800 wide, 220 to 480 high", bad == nil, bad)
+    c.show, c.tank, c.fuel, c.layout, c.timer, c.sensors.t2.on = kf[1], kf[2], kf[3], kf[4], kf[5], kf[6]
+    c.modes[1] = km
+    VAL.t1, VAL.t2, VAL.rpm, VAL.volt = kt[1], kt[2], kt[3], kt[4]
+    PH.tick, PH.P.phase, model.getTimer = realTick, realPhase, realGT
+    lcd.drawFilledRectangle, lcd.drawFilledCircle = realRect, realCirc
+    PH.P.split, PH.P.split1, PH.P.split2, PH.P.split3, PH.P.split4, PH.P.flightDigits = nil, nil, nil, nil, nil, nil
+    WIN_W, WIN_H, wm.S.hasAt = 800, 480, nil
+    step(0.05, 6)
+end
+if DIST_MODE then   -- 4.4.0: the counter's own pages load only when they are needed (Wingman's files didn't load)
+  local scr = app.M.screen
+  check("4.4: the counter's own pages are not held", scr.PAINT == nil)
+  for _, sz in ipairs({ { 784, 294 }, { 784, 132 }, { 388, 132 }, { 190, 80 }, { 150, 60 } }) do
+    drawn = {}
+    local ok, err = pcall(scr.paint, sz[1], sz[2], core.counter(), core.cfg(), nil, nil)
+    check("4.4: the counter's " .. scr.layout(sz[1], sz[2]) .. " page still paints", ok and #drawn > 3, err)
+  end
+  scr.PAINT = nil
 end
 print(string.format("\n%d checks, %d failed", checks, failures))
 if failures > 0 then error("wm_smoke: failures") end

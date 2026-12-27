@@ -25,6 +25,7 @@ local core = DIST_MODE and M.core or app.core
 local wm = DIST_MODE and M.wm or app.wm
 core.cfg().switch = switch("trigger")
 if WEIGH_ON then wm.cfg().kill = switch("kill"); wm.cfg().live = switch("live") end
+if SPLIT_ON then wm.cfg().layout = 2 end     -- 4.4.0: the split Flight screen
 registered.write(w)
 app, w, M, core, wm, registered = nil, nil, nil, nil, nil, nil
 form.clear()
@@ -95,6 +96,7 @@ collectgarbage(); collectgarbage()
 R.held_visited_kb = collectgarbage("count") - kb0
 peak = 0
 local fTot, fN, fMax, livePaint = 0, 0, 0, 0
+local splitSeen, livePaintStd = false, 0
 local function st(dt, n)
   for _ = 1, n do clock = clock + dt local k = sampling(registered.wakeup, w2) fTot, fN = fTot + k, fN + 1 if k > fMax then fMax = k end end
 end
@@ -119,12 +121,17 @@ for i = 1, 240 do
   VAL.t1 = 150 + 70 * warm; VAL.t2 = 150 + 130 * warm
   VAL.volt = (i >= 100 and i < 104) and 7.6 or 7.9
   st(0.5, 2)
-  if i % 30 == 0 then WIN_W, WIN_H = 800, 480 registered.paint(w2) for _=1,8 do clock = clock + 0.05 registered.wakeup(w2) end local k = cnt(registered.paint, w2) if k > livePaint then livePaint = k end end
+  if i % 30 == 0 then WIN_W, WIN_H = 800, 480 registered.paint(w2) for _=1,8 do clock = clock + 0.05 registered.wakeup(w2) end local k = cnt(registered.paint, w2) if k > livePaint then livePaint = k end
+    if app2.M.wmph and app2.M.wmph.P.d and app2.M.wmph.P.d.split then splitSeen = true end
+    WIN_W, WIN_H = 784, 294 registered.paint(w2) for _=1,8 do clock = clock + 0.05 registered.wakeup(w2) end
+    k = cnt(registered.paint, w2) if k > livePaintStd then livePaintStd = k end
+  end
 end
 SW.live = false
 SW.kill = true; st(0.05, 40)
 VAL.rpm = 0; st(0.5, 20)
 st(0.05, 200)
+R.split_seen, R.paint_live_std = tostring(splitSeen), livePaintStd
 R.flight_avg, R.flight_max, R.flight_peak_kb, R.paint_live_fs = fTot // fN, fMax, peak, livePaint
 collectgarbage(); collectgarbage()
 R.after_kb = collectgarbage("count") - kb0

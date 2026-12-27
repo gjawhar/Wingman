@@ -37,7 +37,7 @@ class WingmanSettingsRoundtrip(WingmanSettings4):
         # the value OCR reads right after each row label (what an upgrade must keep)
         rows = ("Trigger switch", "Trigger delay", "Flights before Flight Counter", "Plane power switch",
                 "Ignition switch", "Temperature limit", "Voltage limit", "Engine", "Propeller diameter",
-                "Propeller pitch", "Flight screen shows", "Timer", "Tank size")
+                "Propeller pitch", "Flight screen shows", "Flight screen layout", "Timer", "Tank size")
         vals = []
         for r in rows:
             v = ""

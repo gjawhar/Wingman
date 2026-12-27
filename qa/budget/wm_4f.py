@@ -50,10 +50,10 @@ def big():
     return files
 
 
-def run(data):
+def run(data, split):
     os.chdir(DIST)
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute("DIST_MODE = true WEIGH_DATA = {} WEIGH_ON = true")
+    lua.execute("DIST_MODE = true WEIGH_DATA = {} WEIGH_ON = true SPLIT_ON = %s" % ("true" if split else "false"))
     g = lua.globals()
     for k, v in data.items():
         g.WEIGH_DATA[k] = v
@@ -70,6 +70,7 @@ LIMITS = [  # (result key, limit, what)
     ("paint_boot_std", 10000, "first standard-slot paint"),
     ("paint_warm", 10000, "Start paint with the engine running (4.2; Warm-up in 4.1), both full-page sizes"),
     ("paint_live_fs", 10000, "in-flight paint, full screen (4.1: the Flight phase)"),
+    ("paint_live_std", 10000, "in-flight paint, standard slot"),
     ("paint_report_fs", 10000, "Report paint, full screen"),
     ("paint_report_std", 10000, "Report paint, standard slot"),
     ("paint_detail_fs", 10000, "detail page paint, full screen"),
@@ -81,9 +82,12 @@ MEM_LIMITS = {"shaped_like_gihad": (650, 1450), "report_worst": (650, 1450),
 SETS = {"shaped_like_gihad": dataset("shaped_like_gihad"), "report_worst": dataset("report_worst"),
         "big (1,000 flights, 599-row history)": big()}
 fails = 0
-for name, data in SETS.items():
-    r = run(data)
-    print("== %s" % name)
+for name, split in [(n, s) for n in SETS for s in (False, True)]:    # 4.4.0: both Flight layouts
+    r = run(SETS[name], split)
+    print("== %s, Flight screen: %s" % (name, "split" if split else "big timer"))
+    if r.get("split_seen") != ("true" if split else "false"):
+        fails += 1
+        print("FAIL the chosen Flight layout was not the one painted (split seen: %s)" % r.get("split_seen"))
     for key, limit, what in LIMITS:
         v = int(r.get(key, 0))
         ok = v <= limit

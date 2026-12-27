@@ -118,7 +118,7 @@ a, b = parse(sys.argv[1]), parse(sys.argv[2])
 LABELS = {"trigger switch", "trigger delay", "flights before flight counter", "plane power switch",
           "ignition switch", "ignition switch (ends the flight)", "low idle switch", "live screen switch",
           "temperature limit", "voltage limit", "sensors", "engine", "engine name", "propeller diameter",
-          "propeller pitch", "setup note (optional)", "flight screen shows", "timer", "fuel sensor",
+          "propeller pitch", "setup note (optional)", "flight screen shows", "flight screen layout", "timer", "fuel sensor",
           "tank size", "compare", "plane", "display", "border", "counting", "wingman", "widget"}
 def norm(v):
     v = "".join(v.split()).lower()
@@ -206,6 +206,25 @@ if [ -n "$BENCH" ]; then
   $RUN getLog --port $PORT > "$OUT/log-bench.json" 2>&1
   note "bench, Lua errors: $(grep -oE "[^\"]{0,120}$LUAERR[^\"]{0,160}" "$OUT/log-bench.json" | head -5 | tr '\n' ' ' | head -c 900)"
   grep -qE "$LUAERR" "$OUT/log-bench.json" && FAILS="$FAILS lua-error-on-bench"
+fi
+if grep -q 'wmLayout' "$ST/scripts/Wingman/wm_host.lua"; then
+  # 4.4.0: Split screen picked (a QA-only fallback while settings open and close, so it is
+  # STORED), then the shipped files back and a reload: it can only come from the widget's storage
+  HOST="$ST/scripts/Wingman/wm_host.lua"; cp "$HOST" "$OUT/wm_host.shipped.lua"
+  LAYOUT_ROW() { grep -oE 'QA OCR rows seen: .*' "$OUT/$1.txt" | tail -1 | grep -oiE '(big timer|split screen)' | head -1 | tr 'A-Z' 'a-z'; }
+  note "layout after the upgrade: $(LAYOUT_ROW ocr-to)"
+  [ "$(LAYOUT_ROW ocr-to)" = "big timer" ] || FAILS="$FAILS layout-not-big-timer-after-upgrade"
+  sed -i 's/c.layout = (tonumber(storage.read("wmLayout")) == 2) and 2 or 1/storage.read("wmLayout") c.layout = 2/' "$HOST"
+  grep -q 'storage.read("wmLayout") c.layout = 2' "$HOST" || FAILS="$FAILS layout-fixture-not-set"
+  for PASS in set kept; do
+    [ $PASS = kept ] && cp "$OUT/wm_host.shipped.lua" "$HOST"
+    $RUN reload all --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1; dismiss
+    $RUN wait 12000 --port $PORT > /dev/null 2>&1
+    ( cd "$ET/simulation" && timeout 600 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr-layout-$PASS" wingman_settings_roundtrip ) > "$OUT/ocr-layout-$PASS.txt" 2>&1
+    $RUN wait 4000 --port $PORT > /dev/null 2>&1
+  done
+  note "layout stored, then read back by the shipped files after a reload: $(LAYOUT_ROW ocr-layout-kept)"
+  [ "$(LAYOUT_ROW ocr-layout-kept)" = "split screen" ] || FAILS="$FAILS split-screen-not-kept"
 fi
 qa/sim/page_check.sh "$ET" $PORT "$ST" "$OUT/model-full.json" "$OUT" to > "$OUT/page-to.txt" 2>&1 || FAILS="$FAILS paging-leaves-marks"
 note "paging, to: $(tail -4 "$OUT/page-to.txt" | tr '\n' ' ')"

@@ -67,7 +67,7 @@ local function defaultCfg()
   -- set (the block shows the flight time); points in minutes left (timer) or ml left (fuel,
   -- 0 = the default 30% / 15% of the tank); up to three tuning modes (switch + text)
   return { on = true, kill = nil, live = nil, tempLimit = nil, voltLimit = 72, sensors = sensors,
-           power = nil, show = 1, timer = 0, fuel = nil, tank = 0, timY = 1, timR = 0, fuelY = 0, fuelR = 0,
+           power = nil, show = 1, layout = 1, timer = 0, fuel = nil, tank = 0, timY = 1, timR = 0, fuelY = 0, fuelR = 0,
            modes = { { sw = nil, text = "" }, { sw = nil, text = "" }, { sw = nil, text = "" } },
            at = nil, adoptedAt = nil }
 end
@@ -257,12 +257,6 @@ local function findStep()
   end
 end
 
--- Whole search at once (harness and tools; the widget searches in slices).
-function wm.findSensors(force, fromForm)
-  startFind("find", force, fromForm)
-  while S.find do findStep() end
-end
-
 -- The settings page asks; the next wakeups search (wakeup has the instruction budget
 -- a form callback lacks), then ask Ethos to redraw the open page.
 function wm.requestFind() S.findAsked = true end
@@ -336,6 +330,7 @@ function wm.adoptStored()
     c.modes[i].text = type(tx) == "string" and string.sub(tx, 1, 12) or ""
   end
   c.lowIdle = asSrc(storage.read("wmLowIdle"))     -- 4.1.1, after every 4.1 key (4.2.0: unused, kept in place)
+  c.layout = (tonumber(storage.read("wmLayout")) == 2) and 2 or 1   -- 4.4.0, after every 4.3 key; a number, so an empty slot's boolean reads as 1
   c.at, c.adoptedAt = st, at
   S.cfgByModel[k] = c
   return true
@@ -377,6 +372,7 @@ function wm.store(now)
     put("wmModeTx" .. i, m.text or "")
   end
   put("wmLowIdle", c.lowIdle)                       -- 4.1.1 (W-25); 4.2.0 has no setting, the slot stays (positional)
+  put("wmLayout", c.layout or 1)                    -- 4.4.0: the Flight screen, 1 = big timer, 2 = split
 end
 
 -- A sensor picked by hand restarts that metric's history (one `sensor` row per real change).

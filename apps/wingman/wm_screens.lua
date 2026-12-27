@@ -46,11 +46,6 @@ local function clockText(ts)
   return h .. ":" .. m .. " " .. suffix
 end
 
-local function minutes(sec)
-  sec = math.floor((sec or 0) + 0.5)
-  return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
-end
-
 -- ---------------------------------------------------------------- home mark
 
 -- The home screen's Flight report button, right edge at xr: the result mark (square

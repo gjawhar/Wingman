@@ -141,7 +141,7 @@ local function setPhase(to, why)
   -- wakeup when it shows (build, memory peak 4f): data only, no file is loaded
   if to == "start" then P.runFresh = nil
   else P.pwDigits, P.igDigits, P.sl = nil, nil, nil end   -- the picture (a firmware bitmap) stays, as in 4.1
-  if P.phase == "flight" then P.flightDigits = nil end
+  if P.phase == "flight" then P.flightDigits, P.split, P.split1, P.split2, P.split3, P.split4 = nil, nil, nil, nil, nil, nil end
   P.engOffInReport = nil
   P.phase, P.since, P.lastWhy = to, os.time(), why
   P.ver = (P.ver or 0) + 1
@@ -448,13 +448,6 @@ local function srcValue(src)
   return nil
 end
 
-local function srcUnit(src)
-  src = wm.asSrc(src)
-  if not src then return nil end
-  local ok, u = pcall(src.unit, src)
-  return ok and u or nil
-end
-
 local function volts(v) return v and string.format("%.1f V", v) or "--" end
 local function rpmText(v)
   if not v then return nil end
@@ -660,6 +653,71 @@ local OWNER_SEC = 2
 function ph.here(widget, now) if P.painter == widget then P.ownerAt = now end end
 
 -- Everything the phase screens show, read five times a second while one is shown.
+-- ---------------------------------------------------------------- split Flight layout (4.4.0)
+
+local SPLIT = { "split1", "split2", "split3", "split4" }     -- the digits' slots in P
+
+-- The big number in the top half, the readings in large digits below: full page, two rows
+-- of two (label left, number right); standard size, or three readings, one row (label
+-- above). Worked out in wakeup, once per size and number of readings.
+local function splitLayout(w, h, top, tall, n)
+  local S = P.split
+  if S and S.w == w and S.h == h and S.n == n then return S end
+  local gap = tall and 10 or 8
+  local mh = (h - top - 8 - gap) // 2
+  S = { w = w, h = h, n = n, mh = mh, dy = top + (tall and 18 or 14), dh = mh - (tall and 36 or 28) }
+  local y0, cols = top + mh + gap, (tall and n == 4) and 2 or n
+  local rows = n // cols
+  local tw, th = (w - 24 - (cols - 1) * gap) // cols, (h - 8 - y0 - (rows - 1) * gap) // rows
+  for i = 1, n do
+    local x, y = 12 + ((i - 1) % cols) * (tw + gap), y0 + ((i - 1) // cols) * (th + gap)
+    local nx, ny, nh, nw = x + 158, y + 16, th - 32, tw - 192
+    if rows == 1 then
+      local lab = tall and 44 or 32                 -- the label's room above the number
+      nh = math.min((tw - 40) * 10 // 27, th - lab - 16)
+      nx, ny, nw = x + 14, y + lab + (th - lab - 14 - nh) // 2, tw - 22
+    end
+    S[i] = { x = x, y = y, w = tw, h = th, side = rows == 2, nx = nx, ny = ny, nh = nh, nw = nw }
+  end
+  P.split = S
+  return S
+end
+
+-- One reading's digits: made again only when the number shown changes, and two at most in
+-- one wakeup (about 1.5k instructions each, 4f); the rest wait for the next one (S.owed).
+local function splitNumber(S, i, k, text)
+  local t = S[i]
+  if t.g and t.k == k then return end
+  if S.left <= 0 then S.owed = true return end
+  S.left, S.made = S.left - 1, (S.made or 0) + 1
+  t.k = k
+  t.g = bigNumber(SPLIT[i], t.nx, t.ny, t.nh, t.nw, k and text(k) or "--")
+end
+local function voltText(k) return string.format("%.1f", k / 10) end
+
+-- Over the limit at once; back only 3 degrees under it, so a temp sitting on the limit
+-- doesn't blink the whole box (as the voltage did, 4.3.1).
+local function tooHot(was, v, lim) return v ~= nil and (v > lim or (was == true and v > lim - 3)) end
+
+local function prepareSplit(d, w, h, top, tall)
+  local n = d.cyl == 2 and 4 or 3
+  local S = splitLayout(w, h, top, tall, n)
+  d.split = S
+  d.hot1, d.hot2 = tooHot(d.hot1, d.t1, d.lim), n == 4 and tooHot(d.hot2, d.t2, d.lim)
+  S.left, S.owed = 2, nil
+  splitNumber(S, 1, d.t1 and math.floor(d.t1 + 0.5), tostring)
+  if n == 4 then splitNumber(S, 2, d.t2 and math.floor(d.t2 + 0.5), tostring) end
+  -- the RPM moves all the time: new digits once a second, or at a step of 100 (as the page
+  -- repaints), not five times a second (garbage, the flight's memory peak: 4f)
+  local r, t, at = d.rpm and math.floor(d.rpm / 10 + 0.5) * 10, S[n - 1], os.clock()
+  if not (r and t.k) or not t.at or at < t.at or at - t.at >= 1 or math.abs(r - t.k) >= 100 then
+    splitNumber(S, n - 1, r, rpmText)
+    if t.k == r then t.at = at end
+  end
+  splitNumber(S, n, d.rxv and math.floor(d.rxv * 10 + 0.5), voltText)
+  return S
+end
+
 function ph.prepare(widget, now)
   local shown = ph.shown(widget)
   if shown == "report" then return end
@@ -787,7 +845,30 @@ function ph.prepare(widget, now)
     local mw = tall and w - 24 or math.floor((w - 24) * 0.66)
     local dh = tall and 190 or 150
     local unitW = unit and draw.measure(tall and "xl" or "l", unit) + 8 or 0
-    bigNumber("flightDigits", 30, top + (tall and 52 or 40), dh, mw - 36 - unitW, big)
+    local dy = top + (tall and 52 or 40)
+    if c.layout == 2 then
+      local S = prepareSplit(d, w, h, top, tall)
+      mw, dh, dy = math.floor((w - 24) * 0.66), S.dh, S.dy
+    else d.split = nil end
+    local g = bigNumber("flightDigits", 30, dy, dh, mw - 36 - unitW, big)
+    if d.split then
+      -- the words go right of the number: the largest font that fits
+      local x = g.right + unitW + (tall and 34 or 26)
+      if x ~= d.wordX or label ~= d.wordFor then
+        d.wordX, d.wordFor = x, label
+        local room = w - 26 - x
+        d.wordF = tall and "xl" or "l"
+        if draw.measure(d.wordF, label) > room then d.wordF = "std" end
+        if draw.measure(d.wordF, label) > room then d.wordF = "s" end
+      end
+      if sub ~= d.subFor then
+        -- "Flow 28 ml/min, about 12 min": two lines on the full page
+        d.subFor = sub
+        local a, b
+        if sub and tall then a, b = string.match(sub, "^(.-), (.+)$") end
+        d.sub1, d.sub2 = a or sub, b
+      end
+    end
   end
   d.phase = shown
   -- a repaint only when something shown changed (wm_widget's invalidate rule)
@@ -800,6 +881,9 @@ function ph.prepare(widget, now)
   same(7, d.t1 and math.floor(d.t1 + 0.5)) same(8, d.t2 and math.floor(d.t2 + 0.5)) same(9, d.big)
   same(10, d.label) same(11, d.sub) same(12, d.mode) same(13, d.msg) same(14, P.pic ~= nil) same(15, P.name)
   same(16, w) same(17, d.state) same(18, d.rxLevel) same(19, d.cyl) same(20, h)
+  same(21, d.split) same(22, d.hot1) same(23, d.hot2)
+  same(24, d.split and d.split.made)
+  if d.split and d.split.owed then P.prepAt = nil end        -- the digits left over: next wakeup
   if changed then P.dver = (P.dver or 0) + 1 end
 end
 
@@ -933,32 +1017,72 @@ local function paintStart(widget, w, h, p, top, d)
   draw.text(L.msgX, L.msgY, d.msg or "", d.msgOn and p.acc or p.sub, d.msgF or "std")
 end
 
+-- One reading of the split screen. note: why the box is coloured ("low", "too hot").
+local function splitTile(t, label, unit, col, tall, p, note, red)
+  local ink = note and (red and p.badInk or p.warnInk)
+  box(t.x, t.y, t.w, t.h, 10, p, note and (red and p.badBlock or p.warn) or nil)
+  local lx, ly, lf = t.x + 14, t.y + 8, t.w < 170 and "s" or tall and "l" or "std"
+  if t.side then
+    lx, ly = t.x + 18, t.y + t.h // 2 - (note and 32 or 18)
+    if note then draw.text(lx, ly + 34, note, ink, lf) end
+  elseif note then label = label .. " " .. note end
+  draw.text(lx, ly, label, ink or p.sub, lf)
+  local g = t.g
+  if not g then return end
+  col = ink or (t.k and col or p.sub)
+  paintDigits(g, col)
+  if t.k and unit == "V" then draw.text(g.right + 10, t.ny + t.nh - (tall and 30 or 25), unit, col, lf)
+  elseif t.k and unit then draw.text(g.right + 6, t.ny + t.nh - g.hh - 6, unit, col, lf) end
+end
+
+local function paintSplit(S, p, d, tall)
+  local n = S.n
+  for i = 1, n - 2 do
+    local v, hot = d.t1, d.hot1
+    if i == 2 then v, hot = d.t2, d.hot2 end
+    splitTile(S[i], i == 1 and "Cyl 1" or "Cyl 2", "°", tempColour(v, d.lim, d.celsius, p), tall, p, hot and "too hot" or nil, true)
+  end
+  splitTile(S[n - 1], "RPM", nil, p.text, tall, p)
+  local red = d.rxLevel == "vlow"
+  splitTile(S[n], "Plane", "V", p.text, tall, p, red and "very low" or d.rxLevel and "low" or nil, red)
+end
+
 local function paintFlight(widget, w, h, p, top, d)
   local tall = h >= 400
   local gap = 12
-  local st = d.state or "none"
+  local st, S = d.state or "none", d.split
   local fill = st == "red" and p.badBlock or st == "yellow" and p.warn or st == "green" and p.acc or nil
   local ink = st == "red" and p.badInk or st == "yellow" and p.warnInk or st == "green" and p.accInk or p.text
-  local mh = h - top - 8 - (tall and 86 + gap or 0)
-  local mw = tall and w - 24 or math.floor((w - 24) * 0.66)
+  local sc = d.subGrey and p.sub or ink
+  local mh = S and S.mh or h - top - 8 - (tall and 86 + gap or 0)
+  local mw = (S or tall) and w - 24 or math.floor((w - 24) * 0.66)
   box(12, top, mw, mh, 12, p, fill)
-  draw.text(30, top + 12, d.label or "", ink, tall and "std" or "s")
+  -- the words over the number, or right of it on the split screen
+  local lx, ly, lf = 30, top + 12, tall and "std" or "s"
+  if S then lx, ly, lf = d.wordX, top + (tall and 14 or 8), d.wordF end
+  draw.text(lx, ly, d.label or "", ink, lf)
   if d.mode then
     local mf = tall and "b" or "sb"
     local tw, tht = draw.measure(mf, d.mode)
     local bw, bh2 = tw + 28, tht + 10
-    local bx = 12 + mw - bw - 14
-    draw.round(bx, top + 10, bw, bh2, math.floor(bh2 / 2), p.info)
-    draw.text(bx + 14, top + 15, d.mode, p.infoInk, mf)
+    local bx, by = 12 + mw - bw - 14, top + 10
+    if S then bx, by = math.min(lx, bx), top + mh - bh2 - (tall and 18 or 14) end
+    draw.round(bx, by, bw, bh2, math.floor(bh2 / 2), p.info)
+    draw.text(bx + 14, by + 5, d.mode, p.infoInk, mf)
   end
   local g = P.flightDigits
-  paintDigits(g, d.subGrey and p.sub or ink)
+  paintDigits(g, sc)
   if d.unit and g then
     draw.text(g.right + 8, g.y + g.h0 - (tall and 40 or 30), d.unit, ink, tall and "xl" or "l")
   end
-  if d.sub then draw.text(30, top + mh - (tall and 40 or 30), d.sub, d.subGrey and p.sub or ink, tall and "std" or "s") end
-  local deg = d.celsius and "°" or "°"
-  local function tv(v) return v and (math.floor(v + 0.5) .. deg) or "--" end
+  if S then
+    if d.sub1 then draw.text(lx, top + (tall and 62 or 40), d.sub1, sc, tall and "std" or "s") end
+    if d.sub2 then draw.text(lx, top + 92, d.sub2, sc, "std") end
+    paintSplit(S, p, d, tall)
+    return
+  end
+  if d.sub then draw.text(30, top + mh - (tall and 40 or 30), d.sub, sc, tall and "std" or "s") end
+  local function tv(v) return v and (math.floor(v + 0.5) .. "°") or "--" end
   local items = { { "Cyl 1", tv(d.t1), tempColour(d.t1, d.lim, d.celsius, p) } }
   if d.cyl == 2 then items[#items + 1] = { "Cyl 2", tv(d.t2), tempColour(d.t2, d.lim, d.celsius, p) } end
   items[#items + 1] = { "RPM", rpmText(d.rpm) or "--", nil }

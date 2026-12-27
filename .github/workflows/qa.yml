@@ -183,7 +183,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: ["8ea33ad", "d525edd"]   # 4.0 and 4.2.0 (on the radio since 2026-12-25); move with each install
+        from: ["d525edd", "d2511ab"]   # 4.2.0 and 4.3.0 (on the radio since 2026-12-25); move with each install
     env:
       WM_FROM: ${{ matrix.from }}
     steps:

@@ -219,17 +219,6 @@ function H.indexOf(row)
   return nil
 end
 
--- Byte position where the last `keep` lines of content (with `total` newlines) begin.
-function H.tailStart(content, total, keep)
-  local skip, pos = total - keep, 1
-  while skip > 0 do
-    local e = string.find(content, "\n", pos, true)
-    if not e then break end
-    pos, skip = e + 1, skip - 1
-  end
-  return pos
-end
-
 function H.addRow(line)
   local r = parseLine(line)
   if r and joinSetup(S.rows, r) then return nil end

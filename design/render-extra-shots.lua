@@ -554,7 +554,12 @@ do
     phaseShots("phase_flight_vlow", "flight", "4.2 Flight: plane battery very low (red tile)")
     LV["RxBatt"] = 7.5
     phaseShots("phase_flight_low", "flight", "4.2 Flight: plane battery low (yellow tile)")
+    c.layout = 2
+    phaseShots("phase_split_warn", "flight", "4.4 Flight, split: plane battery low")
     LV["RxBatt"] = 7.9
+    LV["ENGINE RPM"] = 6290
+    phaseShots("phase_split", "flight", "4.4 Flight, split")
+    c.layout = 1
     PH.P.phase = "report"
     phaseShots("phase_report", "report", "4.1 Report under the phase strip")
     c.power, c.kill = nil, nil

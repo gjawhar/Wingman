@@ -94,6 +94,9 @@ function set.flightRows(widget, c)
   end
   form.addChoiceField(line("Flight screen shows"), nil, { { "Timer", 1 }, { "Fuel", 2 } },
     function() return c.show == 2 and 2 or 1 end, function(v) c.show = (v == 2) and 2 or 1 apply() end)
+  -- 4.4.0 (Gihad 2026-12-27): the big timer, or split with the readings large under it
+  form.addChoiceField(line("Flight screen layout"), nil, { { "Big timer", 1 }, { "Split screen", 2 } },
+    function() return c.layout == 2 and 2 or 1 end, function(v) c.layout = (v == 2) and 2 or 1 end)
   -- the model's Ethos timers, by their names where Ethos gives them
   local choices = { { "Not set", 0 } }
   if model.getTimer then

@@ -8,7 +8,7 @@ class SettingsPages(EthosBaseTest):
     TITLE = "Short settings page and More"
 
     def steps(self):
-        return [self.open_settings, self.to_more, self.panel, self.back, self.rtn_from_more]
+        return [self.open_settings, self.to_more, self.panel, self.back_row, self.rtn_from_more]
 
     def said(self, where):
         texts = [t.text for t in self.read_screen()]
@@ -59,7 +59,7 @@ class SettingsPages(EthosBaseTest):
         if "cylinder 1" not in low:
             self.fail("the group did not unfold")
 
-    def back(self):
+    def back_row(self):
         """Back returns to the front page"""
         self.touch_text("Back")
         self.wait(2)

@@ -31,7 +31,9 @@ class SettingsPages(EthosBaseTest):
                           ("long", lambda: self.touch(400, 240, ms=1200))):
             act()
             self.wait(1.2)
-            low = self.try_words(name)
+            low = self.said(name)
+            if "ignition switch" not in low:
+                low = self.try_words(name)
             if "ignition switch" not in low:
                 low = self.try_words(name + " second")
             if "ignition switch" in low:
@@ -43,6 +45,9 @@ class SettingsPages(EthosBaseTest):
 
     def to_more(self):
         """More opens the second page"""
+        self.scroll_to_text("Everything else")
+        self.wait(1)
+        self.said("scrolled")
         self.touch_text("More")
         self.wait(2)
         low = self.said("after More")
@@ -70,6 +75,7 @@ class SettingsPages(EthosBaseTest):
 
     def rtn_from_more(self):
         """What the radio's own return key does on the second page"""
+        self.scroll_to_text("Everything else")
         self.touch_text("More")
         self.wait(2)
         self.said("on More again")

@@ -151,7 +151,9 @@ class WingmanSettings4(EthosBaseTest):
             self.press("RTN")
             self.wait(1.5)
             low = " ".join(self.said("closing %d" % i)).lower()
-            if not self.in_settings([low]) and not any(m in low for m in ("configure screens", "layout", "flight history")):
+            # a settings page scrolled down shows none of the front rows: its header, or a sensor row
+            here = self.in_settings([low]) or any(m in low for m in ("widget ethos", "ethos widget", "tank size", "fuel sensor", "cylinder 2 temp"))
+            if not here and not any(m in low for m in ("configure screens", "layout", "flight history")):
                 return
         self.fail("settings did not close")
 

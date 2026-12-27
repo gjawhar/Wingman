@@ -39,7 +39,7 @@ class WingmanSensorNone(WingmanSettings4):
 
     def no_switches(self):
         texts = " ".join(self.said("sensor rows", strict=True)).lower()
-        if "find sensors" in texts:
+        if ROW != "Voltage sag" and "find sensors" in texts:      # 4.5.0 is run up to its refilled row
             self.fail("Find sensors is still on the page")
 
     def pick(self, lab, wanted):

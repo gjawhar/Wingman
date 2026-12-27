@@ -50,10 +50,10 @@ def big():
     return files
 
 
-def run(data, fuel):
+def run(data, fuel, garbage=0):
     os.chdir(DIST)
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute("DIST_MODE = true WEIGH_DATA = {} WEIGH_ON = true FUEL_ON = %s" % ("true" if fuel else "false"))
+    lua.execute("DIST_MODE = true WEIGH_DATA = {} WEIGH_ON = true FUEL_ON = %s GARBAGE = %g" % ("true" if fuel else "false", garbage))
     g = lua.globals()
     for k, v in data.items():
         g.WEIGH_DATA[k] = v
@@ -83,8 +83,11 @@ LIMITS = [  # (result key, limit, what)
 MEM_LIMITS = {"shaped_like_gihad": (650, 1450), "report_worst": (650, 1450),
               "big (1,000 flights, 599-row history)": (750, 1750)}   # peak 1,750: Gihad 2026-12-24 (4.2.0)
 # With a countdown running (every real flight) the peak was never measured before 4.6.0. The
-# same measurement on the installed 4.3.0 gives 1,525 KB and 1,735 KB: no version may need more.
-TIMER_PEAK = {"shaped_like_gihad": 1530, "big (1,000 flights, 599-row history)": 1750}
+# peak moves by up to 80 KB with the moment Lua happens to collect its garbage, so with the timer
+# it is measured from seven such moments and the worst counts. The installed 4.3.0 gives 1,548
+# and 1,834 KB that way: no version may need more. (Without a timer: one moment, as approved.)
+TIMER_PEAK = {"shaped_like_gihad": 1550, "report_worst": 1450, "big (1,000 flights, 599-row history)": 1835}
+MOMENTS = (0.1, 0.2, 0.35, 0.5, 0.65, 0.8)      # garbage already waiting at the start, as a share of what is held
 SETS = {"shaped_like_gihad": dataset("shaped_like_gihad"), "report_worst": dataset("report_worst"),
         "big (1,000 flights, 599-row history)": big()}
 fails = 0
@@ -107,7 +110,8 @@ for name, fuel in [(n, s) for n in SETS for s in (False, True)]:    # 4.6.0: wit
     fails += 0 if vok else 1
     held_lim, peak_lim = MEM_LIMITS[name]
     if fuel:
-        peak_lim = TIMER_PEAK.get(name, peak_lim)
+        peak_lim = TIMER_PEAK[name]
+        r["flight_peak_kb"] = max([r["flight_peak_kb"]] + [run(SETS[name], True, g)["flight_peak_kb"] for g in MOMENTS])
     for key, lim, what in (("held_kb", held_lim, "memory held after power-up (KB)"),
                            ("held_visited_kb", held_lim, "memory held after settings + a reading (KB)"),
                            ("flight_peak_kb", peak_lim, "memory peak in a flight, after them (KB)")):

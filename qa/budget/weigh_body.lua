@@ -119,6 +119,7 @@ end
 collectgarbage(); collectgarbage()
 R.held_visited_kb = collectgarbage("count") - kb0
 peak = 0
+if GARBAGE > 0 then local g = string.rep("x", math.floor(GARBAGE * R.held_visited_kb * 1024)) g = nil end   -- the collector starts from another moment
 local fTot, fN, fMax, livePaint = 0, 0, 0, 0
 local flightSeen, livePaintStd = false, 0
 local function st(dt, n)

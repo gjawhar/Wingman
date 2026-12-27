@@ -57,6 +57,8 @@ jobs:
           python3 tools/make_zip.py HEAD "$(grep -o 'VERSION = "[^"]*"' Wingman/core.lua | cut -d'"' -f2)"
       - name: Wingman builds (app.json, lint, Lua 5.4 load check, create budget)
         run: python3 tools/build.py wingman
+      - name: Whole days on one card (counts, plane changes, card trouble)
+        run: python3 harness/wm_life.py
       - name: 4f budgets on worst-case data (shaped like Gihad's, report_worst, 1,000 flights)
         run: python3 qa/budget/wm_4f.py
       - name: Contract test, Wingman beside Flight Count 4.0.0 as released (FLIGHTCOUNTDATA_SPEC.md)

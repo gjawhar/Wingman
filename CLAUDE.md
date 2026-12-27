@@ -18,6 +18,7 @@ Wingman is a FrSky Ethos widget for gas planes. It speaks alarms in flight, and 
 ```
 python3 tools/build.py wingman          # lint, compile, load check (create < 3k)
 python3 harness/wm_smoke.py --dist      # behaviour + budgets (436 checks); without --dist: the 3.1.0 baseline
+python3 harness/wm_life.py              # whole days on one card: counts, plane changes, card trouble (20 checks)
 python3 harness/wm_run.py               # storage glitches, renames, clones, model switches
 python3 harness/wm_replay.py            # real flight replays (add --ref for 3.1.0)
 python3 qa/contract/run.py              # FlightCountData contract
@@ -40,14 +41,15 @@ Use `lupa.lua54` (plain `lupa` is Lua 5.5). The harness file and source mocks ar
   - **Colors wait 2 s both ways** (`step` in wm_phase): voltage, temperatures and fuel share it. Voltage yellow and red are the voltage alarm + 0.4 and + 0.2, counted in tenths ((alarm + 4) / 10), or 7.6 exactly turns yellow.
   - **Settings:** `wm_config.lua` (always loaded: counting rows, Version, faults) and `wm_settings.lua` (loaded on opening). Groups are `form.addExpansionPanel`; where Ethos has none or refuses it, the group is a plain line and its rows follow. Checked on simulated 26.2.1, not yet on 1.6.6.
   - **Other planes** (wm_detail, `D.othersTick`): each plane's file is read once, the last 8 KB, a slice a wakeup while a reading's page is open; the medians stay in `S.others`. It reads back only to that reading's last sensor change, and full-throttle RPM only with the 4.0 marker.
-  - **One count, then none until the ignition is off** (`core.oneAlways`, `core.cycleOver`); with no ignition switch, none until the radio is off. Flight Count keeps its setting.
+  - **One count, then none until the ignition is off** (`core.oneAlways`, `core.cycleOver`); with no ignition switch, none until the radio is off. Loading another plane ends it too (ours: two planes flown in turn counted the first once a day). A switch that is on while no count is allowed must go off first (`c.latched`), or landing with it on counted the flight twice. Flight Count keeps its setting.
+  - **Found by the separate tester, now in `harness/wm_life.py`:** a flight waiting for an unreadable history carries its plane (`sum.model`); a fuel dropout under 5 s changes nothing; a reading's page closes at takeoff (nothing loads in flight); with wakeups 0.2 s apart or more the page gets a tick (`S.pageLate`), or its time stood still.
   - **A tone before every spoken number**, every repeat (ours).
   - **No pop-up**, so "Keep watching" and "New normal" are gone; three flights in a row at a new level are still accepted by themselves (`H.AUTO_ADOPT`).
   - **Setups are no longer read or written.** Old `M<n>_setups.csv` files and `fsetup` rows stay where they are.
   - **Every old storage slot is still read and written in place** (positional): wmLive, wmPower, wmLowIdle, wmShow, wmLayout, the tuning modes, yellow/red points.
   - **`core.flightNumberAt(ts, from)`** walks back once for all bars of a page: walking the whole log for each cost 24k instructions at 1,000 flights (every version since 4.0 did).
 - **Wingman trims its history file** at 600 lines, back to 300 (spec section 7).
-- **Tightest budget: the first full-screen paint** (the Report at 800x480, layout measured) is 9.1k of paint's 10k under the harness. Anything added to that frame has to be paid for there. Boot and in-flight wakeups keep at least 1.4k headroom (qa/budget/wm_4f.py).
+- **Tightest budget: the first full-screen paint** (the Report at 800x480, layout measured) is 9.1k of paint's 10k under the harness. Anything added to that frame has to be paid for there. Boot and in-flight wakeups keep at least 1.1k headroom (qa/budget/wm_4f.py). With a running timer the flight's memory peak is measured from seven moments of Lua's garbage collector (it moves by up to 80 KB); the limits are what the installed 4.3.0 needs that way.
 - **The usual-range fold keeps only what a range can read** (Gihad, 2026-12-22, memory): `harness/wm_range_equiv.py` proves it equals the keep-everything fold frozen in `harness/fixtures/`.
 - **4.1 flight screen by phase** (Gihad, 2026-12-23, W-25 to W-30): `wm_phase.lua` holds the phase machine (`ph.tick`, once per wakeup), the Start and Flight screens and the strip. The Report phase is the Report drawn under the strip through `draw.originY`, its layout measured in wakeup; a frame that must measure skips the strip and asks for a repaint (4f). Big digits are capsules (rect + 2 filled circles) built in wakeup. `wm.phase()` and diag `phase` rows are for QA.
 - **4.1.1 holds rarely used files only while in use** (Gihad, 2026-12-23, memory): `wm_settings` and `wm_detail` load on first use and are let go (`dropLazy` in wm_widget) once no widget has shown them for a second. `wm_detail` loads before the Detail is built (`wm.detail` returns nil without it). `wm_replay` loads only in the simulator. The Start and Flight screens stay loaded: swapping them would load files at takeoff and landing (the memory peak). `qa/budget/wm_4f.py` measures memory after a visit to settings and a reading's page.

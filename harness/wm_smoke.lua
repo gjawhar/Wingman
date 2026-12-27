@@ -1504,6 +1504,7 @@ if DIST_MODE then   -- 4.3 (Gihad, 2026-12-25): graphs are the flight only, and 
   local function note(x)
     x.key, x.pt, x.pv, x.np = x.key or "sag", {}, {}, 0
     if x.complete == nil then x.complete = true end
+    if not app.M.wmdet then widget.view, widget.detailKey = "detail", "sag" step(0.05, 6) end   -- a takeoff closed the page
     app.M.wmdet.preparePlot(x)
     return x.note
   end
@@ -2585,6 +2586,7 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen; 4.6.0: 
       table.concat({ f1, f2, f3, f4, f5 }, " / "))
     check("4.6 fuel: more used than the tank holds is 0%", fuelAt(1200, 1) == "Fuel critical" and PH.P.d.fuel.pct == "0%" and PH.P.d.fuel.mlS == "0 ml")
     used = nil
+    step(0.1, 60)                                    -- a dropout under 5 s changes nothing (wm_life)
     show(800, 480)
     check("4.6 fuel: no reading says so", hasT("No fuel data") and hasT("--"), table.concat(drawn, "|"))
     used = 60 c.tank = 9999

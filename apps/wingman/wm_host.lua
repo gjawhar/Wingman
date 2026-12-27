@@ -994,13 +994,17 @@ local function finishLoad(ld)
     core.diag("wm_ftrule", key())
   end
   if S.deferred and #S.deferred > 0 then          -- flights closed while the history was unreadable
-    local list = S.deferred
-    S.deferred = nil
+    local list, other = S.deferred, {}
     for _, sum in ipairs(list) do
-      sum.needsPopup = false                      -- too late for the beep: the Report carries it
-      pcall(wm.judge, sum)
+      if sum.model ~= key() then other[#other + 1] = sum     -- another plane's: it waits for its own history
+      else
+        sum.needsPopup = false                    -- too late for the beep: the Report carries it
+        pcall(wm.judge, sum)
+      end
     end
+    S.deferred = other[1] and other or nil
   end
+  S.others = nil                                  -- the other planes' figures: this model may be one flown since
   S.reportCache, S.reportStamp, S.detailCache, S.detailKey, S.traceCache = nil, nil, nil, nil, nil
   dropTrace()
   S.lastResult, S.lastSummary, S.lastRow = nil, nil, nil
@@ -1159,6 +1163,10 @@ function wm.erase()
   pcall(os.remove, tidxPath())
   pcall(os.remove, dir() .. key() .. "_wm.tmp")
   if S.ld then closeLoad() S.loadedKey = key() S.loadError = nil end   -- nothing left to load
+  -- flights waiting to be written, or being recovered, go too: one came back after an erase
+  for i = #(S.deferred or {}), 1, -1 do if S.deferred[i].model == key() then table.remove(S.deferred, i) end end
+  for _, o in ipairs(S.orphans or {}) do if o.job then traceClose(o.job) end end
+  S.orphans = nil
   H.reset()
   S.markCache = nil
   S.reportCache, S.reportStamp, S.detailCache, S.detailKey, S.traceCache = nil, nil, nil, nil, nil
@@ -1307,11 +1315,23 @@ function wm.wakeup(now)
   -- The history load runs a slice on the ticks between samples, so it is done in a
   -- fraction of a second; a model switch mid-load starts over.
   local k = key()
+  -- another plane loaded: whatever was counted on this one before is over (else flying two
+  -- planes in turn, with no ignition switch, counted the first one once a day)
+  if k and k ~= S.cycleKey then
+    S.cycleKey = k
+    core.cycleOver()
+  end
   if S.ld and S.ld.key ~= k then closeLoad() end
   -- A file slice (the history, or a power-loss flight) and a sample never share a tick
   -- (4f: 10.8k and 11.6k, tester 2026-12-25). They take turns, so neither starves however
   -- far apart the wakeups are; the page's own preparation waits too (S.loadedAt).
+  -- With wakeups 0.2 s apart or more every tick would sample and the page on screen would never
+  -- be prepared (its timer stood still: tester): a page left waiting gets a tick (S.pageLate).
   local due = not (S.lastTick and now >= S.lastTick and now - S.lastTick < wm.SAMPLE_SEC)
+  if S.pageLate then
+    S.pageLate = nil
+    if due and not S.ld and not S.orphans and k == S.loadedKey then S.sampled = false return end
+  end
   local sliceTurn = not (due and S.sliced)
   local pageTurn = S.sampled and not due         -- the tick after a sample is the page's: its readings stay live
   S.sliced, S.sampled = false, false
@@ -1391,7 +1411,7 @@ function wm.wakeup(now)
   F.wakeup(buildInput(now))
   -- 4.6.0 (Gihad 2026-12-27, no "One count per power cycle" setting): one count, then none
   -- until the ignition is off. With no ignition switch set, none until the radio is off.
-  if S.inp.kill and counted() then core.cycleOver() end
+  if S.inp.kill then core.cycleOver() end
   -- W-23: "after the flight" lasts until the engine starts again
   local eng = F.engineRunning() and true or false
   if S.afterFlight and S.engPrev == false and eng then S.afterFlight = nil end
@@ -1416,6 +1436,7 @@ function wm.onFlightClosed(sum)
     -- the history could not be read (card hiccup): judged now, this flight would be
     -- "Learning 1 of 5" for ever. It waits until the history is back.
     sum.trace = nil                   -- the Detail can read the trace file; nothing pinned meanwhile
+    sum.model = key()
     S.deferred = S.deferred or {}
     S.deferred[#S.deferred + 1] = sum
     if #S.deferred > 5 then table.remove(S.deferred, 1) end

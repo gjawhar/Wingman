@@ -27,7 +27,7 @@ $RUN press RTN --port $PORT > /dev/null 2>&1
 $RUN reload all --port $PORT > /dev/null 2>&1; dismiss
 $RUN getInformation --port $PORT > "$OUT/info.json" 2>&1
 $RUN getModelJson "$OUT/model.json" --port $PORT > /dev/null 2>&1
-python3 - "$OUT/model.json" "$OUT/model-sensors.json" <<'PY'
+python3 - "$OUT/model.json" "$OUT/model-sensors.json" 2> "$OUT/telemetry.txt" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1])); m = m.get("model", m); m["name"] = "QA PLANE"
 # frames are ignored while the internal module is off
@@ -37,6 +37,12 @@ m["rf"]["modules"][0] = {"enable": True, "type": 12, "protocol": 0, "frequency":
     "bands": [{"enable": 1, "antenna": 0, "power": 0}, {"enable": 1, "antenna": 0, "power": 0}], "tandemFlexMode": 0,
     "racingModeActiveCondition": None}
 m["screens"] = [{"key": "full_screen", "widgets": [{"key": "flcnt20", "title": False}]}]
+# the frames alone make no sensors (discovery is a page of its own): they are put in the model
+def sensor(app, name, unit, dec):
+    return {"key": {"type": "sport", "module": 0, "band": 0, "rx": 0, "physId": 0x18, "appId": app, "subId": 0}, "name": name,
+            "displayUnit": unit, "displayDecimals": dec, "writeLogs": False, "resetCondition": m["timers"][0]["resetCondition"]}
+print("QA telemetry before:", json.dumps(m.get("telemetry"))[:300], file=sys.stderr)
+m.setdefault("telemetry", {"competition": False})["sensors"] = [sensor(0xF104, "RxBatt", 2, 2), sensor(0xF101, "RSSI", 13, 0), sensor(0xF010, "VFR", 13, 0)]
 json.dump(m, open(sys.argv[2], "w"))
 PY
 $RUN applyModelJson "$OUT/model-sensors.json" --port $PORT > "$OUT/apply.json" 2>&1
@@ -46,15 +52,16 @@ $RUN getModelJson "$OUT/model-after.json" --port $PORT > /dev/null 2>&1
 $RUN startMacro /macros/qa_sensors.lua 60000 --port $PORT > "$OUT/macro.json" 2>&1
 $RUN getLog --port $PORT > "$OUT/log-macro.json" 2>&1
 note() { echo "$*"; echo "$*" >> "$OUT/sensors.txt"; }
+note "$(head -c 400 "$OUT/telemetry.txt") apply: $(tr -d '\n' < "$OUT/apply.json" | head -c 400)"
 note "$(grep -ohE 'QA SENSORS[^"]*' "$OUT/log-macro.json" "$OUT/macro.json" | tail -1)"
 $RUN wait 3000 --port $PORT > /dev/null 2>&1
 cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
-FAIL=0
+FAIL=0; BROKE=""
 for STEP in clear still again; do
   ( cd "$ET/simulation" && QA_STEP=$STEP timeout 600 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr-$STEP" wingman_sensor_none ) > "$OUT/ocr-$STEP.txt" 2>&1
   CODE=$?
   note "$STEP: exit $CODE $(grep -E 'QA ROW|QA OCR (picker|after the pick)|[Ff]ail' "$OUT/ocr-$STEP.txt" | tr '\n' ' ' | head -c 1500)"
-  [ $CODE = 0 ] || { FAIL=1; note "$STEP tail: $(tail -5 "$OUT/ocr-$STEP.txt" | tr '\n' ' ' | head -c 500)"; break; }
+  [ $CODE = 0 ] || { FAIL=1; BROKE=$STEP; note "$STEP tail: $(tail -5 "$OUT/ocr-$STEP.txt" | tr '\n' ' ' | head -c 500)"; break; }
   $RUN wait 2000 --port $PORT > /dev/null 2>&1
   $RUN reload all --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1; dismiss
   $RUN wait 10000 --port $PORT > /dev/null 2>&1
@@ -66,7 +73,7 @@ find "$OUT" -path '*ocr-*' -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
 $RUN quit --port $PORT > /dev/null 2>&1; wait $SIM 2>/dev/null
 echo "::notice title=sensors $TAG::$(tr '\n' '|' < "$OUT/sensors.txt" | head -c 3900)"
 if [ "$TAG" = old ]; then
-  [ $FAIL = 1 ] && exit 0
-  echo "::error title=sensors old::4.5.0 passed, so this check proves nothing"; exit 1
+  [ "$BROKE" = still ] && exit 0       # emptied, then filled again: what 4.6.0 changed
+  echo "::error title=sensors old::4.5.0 did not fail at the refilled row (${BROKE:-passed}), so this check proves nothing"; exit 1
 fi
 exit $FAIL

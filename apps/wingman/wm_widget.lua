@@ -233,7 +233,7 @@ return function(M)
     if phaseView then M.wmph.here(widget, nowc) end
     if phaseView and not wm.S.ld and wm.S.loadedAt ~= nowc and (wm.S.lastTick ~= nowc or (waited and (waited < 0 or waited > 0.5))) then
       M.wmph.prepare(widget, os.clock())
-    end
+    elseif phaseView and M.wmph.late(widget, os.clock()) then wm.S.pageLate = true end
     -- a page showing "Loading..." asks for its repaint itself, until the real screen is drawn:
     -- another page's last paint can take the shared screen back without anything changing.
     -- Ten times a second, then once a second after 2 s (a history that won't load).

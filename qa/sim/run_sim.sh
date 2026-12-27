@@ -223,7 +223,23 @@ step "fixture build: assistant on by default (QA only, never shipped)"
 # starts that with the assistant on. Everything else is the app under test, byte for byte
 # (the diff is printed below).
 if [ "$(basename "$APP")" = "Wingman" ] && grep -q 'local st = storage.read("wmAt")' "$ST/scripts/Wingman/wm_host.lua"; then
-  if [ -d "$FIX_SEED/scripts/FlightCountData" ]; then seed_data "$FIX_SEED"; note "fixture data: $FIX_SEED"; fi
+  if [ -d "$FIX_SEED/scripts/FlightCountData" ]; then seed_data "$FIX_SEED"; note "fixture data: $FIX_SEED"
+    # two more planes with flights of their own, for the list under a reading's graph (4.6.0)
+    python3 - "$ST/scripts/FlightCountData" <<'PY'
+import os, sys
+d = sys.argv[1]
+rows = [l for l in open(os.path.join(d, "M1_wm.csv")).read().splitlines() if ",flight,1," in l][-6:]
+for k, name, off in (("M2", "PITTS S2", -12), ("M3", "EDGE 540 V3", 9)):
+    with open(os.path.join(d, k + "_wm.csv"), "w") as f:
+        for r in rows:
+            v = r.split(",")
+            for i in (4, 5):
+                if v[i].isdigit(): v[i] = str(int(v[i]) + off)
+            f.write(",".join(v) + "\n")
+    open(os.path.join(d, k + ".csv"), "w").write("%s,2026-12-01,id,0,%s | qa.bin\n" % (rows[0].split(",")[0], name))
+    open(os.path.join(d, "models.csv"), "a").write("%s,qa%s.bin,1|%s,%s,2026-12-01,\n" % (k, k, k[1], name))
+PY
+  fi
   sed -i 's/return { on = false, kill = nil/return { on = true, kill = nil/' "$ST/scripts/Wingman/wm_host.lua"
   # a stored copy from an earlier widget would override the defaults: the fixture ignores it
   sed -i 's/local st = storage.read("wmAt")/local st = nil -- QA fixture/' "$ST/scripts/Wingman/wm_host.lua"

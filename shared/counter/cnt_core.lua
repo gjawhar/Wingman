@@ -1089,6 +1089,9 @@ function core.poll(now)
   elseif c.seenOff and not c.latched then
     if done then
       c.startAt = nil
+      -- on while no count is allowed: it has to go off again once one is (else landing with the
+      -- switch still on counted the flight twice when the ignition went off: tester, 4.6.0)
+      if core.oneAlways then c.latched = true end
     else
       c.startAt = c.startAt or now
       if now < c.startAt then c.startAt = now end          -- clock set back mid-delay: restart it

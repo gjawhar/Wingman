@@ -154,6 +154,9 @@ local function otherLine(j, line)
     return
   end
   if kind ~= "flight" then return end
+  -- the same field count as wm_history: a half line with the next one glued on is no flight
+  local commas = select(2, string.gsub(rest, ",", ""))
+  if commas < #KEYS + 4 or commas > #KEYS + 7 then return end
   local pos, n, done = 1, 0, nil
   local v = {}
   while n < 12 do
@@ -318,7 +321,7 @@ function D.paint(widget, w, h, p)
     return
   end
   local flagged = d.colour == "yellow" or d.colour == "red"
-  local head = d.label .. ", flight " .. tostring(d.number) .. ": " .. d.value
+  local head = d.label .. (d.number and ", flight " .. d.number or "") .. ": " .. d.value
   if d.range then head = head .. (d.learning and ", so far " or ", usual ") .. d.usual end
   -- the numbers are the point of the title: a smaller font before it is cut (design);
   -- measured once per size and kept on the cached detail, like the label widths
@@ -388,7 +391,7 @@ function D.paint(widget, w, h, p)
     bh = (full and (oth and 316 or 408) or (oth and 188 or 224)) - by   -- down to where the bars always end
   end
   if n > 0 then
-    draw.text(18, ty, "Last " .. n .. " flights", p.sub, "xs")     -- copy D10
+    draw.text(18, ty, n == 1 and "Last flight" or "Last " .. n .. " flights", p.sub, "xs")     -- copy D10
     local rng = d.range
     local lo, hi = tr[1].value, tr[1].value
     for i = 2, n do local v = tr[i].value if v < lo then lo = v end if v > hi then hi = v end end

@@ -57,7 +57,7 @@ Wingman speaks when a cylinder goes above the **temperature alarm** (375°F, 190
 ## How a flight is counted
 
 1. The switch under **Count a flight when** turns on and stays on for the time under **After it stays on for** (0 = count immediately). Released early, nothing is counted.
-2. The flight is logged once. The next one can count after the ignition has been off and the switch has been off and on again. With no ignition switch set, one flight counts until the radio is switched off.
+2. The flight is logged once. The next one can count after the ignition has been off and the switch has been off and on again. With no ignition switch set, one flight counts until the radio is switched off or another plane is loaded.
 3. A switch that is already on when the radio powers up does not count until it has been seen off once.
 
 ## Settings

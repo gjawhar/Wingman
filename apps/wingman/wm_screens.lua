@@ -359,8 +359,13 @@ function scr.view(widget)
   -- (W-30), with its detail pages as before.
   widget.homeReport = true
   local v = widget.view or "home"
-  if v == "detail" then return v end
   local ph = M.wmph
+  -- a reading's page closes at takeoff and does not open in the air: it would hide the Flight
+  -- screen, and it reads files (nothing loads in flight)
+  if v == "detail" then
+    if not (ph and ph.phase() == "flight") then return v end
+    v, widget.view = "home", "home"
+  end
   local shown = ph and ph.shown(widget) or "report"
   if shown ~= "report" then
     if v ~= "home" then widget.view = "home" end

@@ -576,6 +576,7 @@ end
 -- percent, millilitres and a bar; yellow at 30% of the tank, red at 15%. Texts are made
 -- again only when they change.
 local FUEL_LOW, FUEL_VLOW = { on = false }, { on = false }
+local fuelGap = {}
 ph.fuelSteps = { FUEL_LOW, FUEL_VLOW }
 local function fuelPanel(c, now)
   local tank = tonumber(c.tank) or 0
@@ -583,13 +584,21 @@ local function fuelPanel(c, now)
   local G = P.fuel or {}
   P.fuel = G
   local used = fuelReading(c)
+  -- just come up (a new flight, or back from another page): the color of now, at once, and
+  -- never the one of the flight before
+  local fresh = not P.fuelSeen or now < P.fuelSeen or now - P.fuelSeen > 2
+  P.fuelSeen = now
   if not used then
+    -- a dropout under 5 s changes nothing on the page (noReading)
+    if not fresh and G.ml and not noReading(fuelGap, now, FUEL_LOW, FUEL_VLOW) then return G end
     FUEL_LOW.on, FUEL_LOW.since, FUEL_VLOW.on, FUEL_VLOW.since = false, nil, false, nil
     if G.ml ~= false then G.ml, G.pct, G.mlS, G.frac, G.level, G.label = false, "--", "No fuel data", 0, nil, "Fuel remaining" end
     return G
   end
   local left = math.max(0, tank - used)
   local ml, pct = math.floor(left + 0.5), math.floor(left / tank * 100 + 0.5)
+  fuelGap.at = nil
+  if fresh then FUEL_LOW.on, FUEL_LOW.since, FUEL_VLOW.on, FUEL_VLOW.since = pct <= 30, nil, pct <= 15, nil end
   step(FUEL_LOW, pct <= 30, now)
   step(FUEL_VLOW, pct <= 15, now)
   local level = FUEL_VLOW.on and "vlow" or FUEL_LOW.on and "low" or nil
@@ -778,6 +787,11 @@ local function prepareSplit(d, w, h, top, tall, big)
     end
   end
   return S
+end
+
+-- The page on screen was not prepared for a while (wm_host gives it a tick, S.pageLate).
+function ph.late(widget, now)
+  return P.painter == widget and P.prepAt ~= nil and now - P.prepAt > 0.4
 end
 
 function ph.prepare(widget, now)

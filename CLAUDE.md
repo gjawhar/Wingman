@@ -1,74 +1,67 @@
-# Flight Counter 2 — project context for Claude Code
+# Wingman: project context for Claude Code
 
-FrSky Ethos widget (folder `FlightCount2/`, widget key `flcnt20`) that counts
-flights from a pilot-chosen switch and keeps an append-only per-model log.
-The README covers behavior, storage layout and install; the code comments in
-`FlightCount2/core.lua` explain the storage and model-identity rules.
+Wingman is a FrSky Ethos widget for gas planes. It speaks alarms in flight, and its full page follows the flight by phase (Start, Flight, Report). After each flight it shows a report judged against the plane's usual range, with a page per reading that also lists the reading on up to three other planes, and it has a mini flight counter built in. Widget key `flcnt20`, radio folder `scripts/Wingman/`, data in `scripts/FlightCountData/` (shared with Flight Count). Version 4.6.0. Everything since 4.0.0 reached `main` with PR 6 (2026-12-27). No Wingman 4 has a public release yet; a release gets the tag `wingman-v<version>`.
 
-**Read [`BEST_PRACTICES.md`](https://github.com/gjawhar/DLGThrowTrainer/blob/main/BEST_PRACTICES.md) first** (in the Throw Trainer
-repo, locally `../ThrowTrainer/BEST_PRACTICES.md`). It holds the rules shared by all four
-Ethos apps (file I/O, sources, events, paint instruction budget, settings
-forms, testing, release ZIP). Several cost failed field tests; don't
-"correct" them back to standard Lua idioms.
+**Read [`BEST_PRACTICES.md`](BEST_PRACTICES.md) first.** It is kept byte-identical with the FlightCount repo, and it holds the rules every Ethos app here follows: file I/O, sources, events, instruction budgets (4f: wakeup 5k steady / 10k any, paint 10k, settings 8k), and resumable slices (4e). Several of these rules cost failed field tests, so don't "correct" them back to standard Lua idioms.
 
-## Workflow
+**The data contract is [`FLIGHTCOUNTDATA_SPEC.md`](FLIGHTCOUNTDATA_SPEC.md)** (spec 1.2: plane setups, flight-only traces). It is byte-identical with the FlightCount repo and owned by the build role. A format change is a new spec version, made as two PRs (one per repo). Neither merges until both are green.
 
-- `python3 harness/run.py` before every deploy (lupa harness: fake file
-  system, injected storage glitches, renames, clones, model switches).
-- `python3 harness/render.py` after any layout change (real paint code as
-  SVG in `harness/out/`).
-- `probe/` holds the measuring widgets (FCProbe, FCFonts).
-- `python3 tools/make_zip.py` builds the FrSky Suite release ZIP.
+## Layout
 
-## Lua RAM (3.0.1, 2026-12-01)
+- `apps/wingman/` and `shared/` are the source. `tools/build.py wingman` assembles `dist/Wingman/`, and the harness and simulator run against `dist/`. (Moving to the one-folder `src/` layout when the FlightCount tools land.)
+- `Wingman/` is the 3.1.0 release, kept unchanged as the behaviour baseline. `qa/snapshots/wingman-3.1.0` holds its renders.
+- `build/`, `template/`, `tools/` come from the family standards and are kept identical with the FlightCount repo.
+- `qa/` is QA's kit: the contract test `qa/contract/run.py`, plus `qa/fixtures/FlightCount-4.0.0` (the released Flight Count, frozen).
 
-An X20 Pro on 26.2.0 showed "Lua has used too much RAM, it has been killed"
-the day 3.0.0 went in beside Nice Flight! and Throw Trainer. Ethos runs every
-installed main.lua at power-up on every model, and main.lua loaded all eight
-modules at the top (~500 KB of compiled code under lupa). They now load in the
-first create (or read/configure): `loadModules()` tries `/scripts/Wingman/`,
-`SCRIPTS:/Wingman/`, then the relative path, and accepts only a core.lua with
-`core.APP == "wingman"`. Reading `core`/`wm`/`wms`/`draw` off main.lua's return
-table (harness only) loads them too. wm_smoke checks registration loads
-nothing and create stays under 8k instructions. BEST_PRACTICES.md 4b.
+## Checks (run before every push)
 
-## Settings page: no sensor search in configure (3.0.2, 2026-12-10)
+```
+python3 tools/build.py wingman          # lint, compile, load check (create < 3k)
+python3 harness/wm_smoke.py --dist      # behaviour + budgets (436 checks); without --dist: the 3.1.0 baseline
+python3 harness/wm_life.py              # whole days on one card: counts, plane changes, card trouble (23 checks)
+python3 harness/wm_run.py               # storage glitches, renames, clones, model switches
+python3 harness/wm_replay.py            # real flight replays (add --ref for 3.1.0)
+python3 qa/contract/run.py              # FlightCountData contract
+python3 harness/wm_range_equiv.py       # usual ranges equal the keep-everything fold (memory trim)
+python3 qa/budget/wm_4f.py               # 4f budgets on worst-case data (every instruction counted)
+python3 harness/render.py --dist && python3 qa/render_extra.py --dist   # SVG renders in harness/out-dist
+```
 
-A friend's X20 Pro on Ethos 26 showed "Wingman settings error" right after
-the first sensor row (RPM), with the message cut to
-"RADIO:/scripts/Wingman/config.lua:1". `config.wingman` ran
-`wm.findSensors`, which walks up to 200 telemetry members; the old page cost
-17k instructions under the harness with "---" placeholder Sources in the empty
-slots (the shape 26.x timers already enumerate in), most of a configure
-callback's budget, so the build aborted mid-row. Now the page only calls
-`wm.requestFind()` and the next wakeup searches (and `form.invalidate()`s);
-`sensorsByName` treats a "---" or blank name as a miss; each sensor row builds
-under its own pcall (a refused value slot moves the live value to a row of its
-own); a fault is shown in full on rows of its own and written to diag.csv as
-`cfgerr`. Page rebuild now ~2.5k. Not yet confirmed on the friend's radio:
-if a `cfgerr` row still appears, it names the real cause.
+Use `lupa.lua54` (plain `lupa` is Lua 5.5). The harness file and source mocks are written in Lua, so instruction counts read about a third high compared with the radio. Its text widths also run about 25% wide compared with Ethos 26.2.1. QA's simulator shots are the check for fit.
 
-## The Report is home; adaptive layout (3.1.0, 2026-12-14)
+## Things that are not obvious
 
-Pilot's decision: two screens, not three. With Wingman on and a flight to show,
-`scr.view` returns "report" for home (`widget.homeReport`); the count tile opens
-the "counts" view (the counter page without the last-flight panel); Return on
-the home Report is left to Ethos. `reportLayout` picks the arrangement by slot
-height: under 400 px a 136 px left panel beside the table (STD font, falls back
-to S then XS); 400 px or more (Ethos full-screen layout, 800x480) the panel's
-facts go in a band across the top and the table takes the full width (FONT_L).
-Full metric names when they fit, `shortLabel` names when not. Status words:
-"Short run-up" (1-4 s hold), "No run-up" (none, or the takeoff roll: a hold that
-ended < 10 s before the trigger, `runupRoll`), ftRpm under 10 s = "Not enough
-data". The seconds behind those words are only in `S.lastSummary` (not in the
-CSV), so older rows' detail pages show the general rule. Paint at 800x480:
-~5k app instructions under the smoke harness.
-
-## Family rewrite: build playbook (prep, 2026-12-21)
-
-The rewrite into separately installed apps (Flight Count, Plane health / Wingman) is
-planned, not started. Build role's playbook is in `build/` (principles, module
-standard, code-review checklist, budgets, data formats, dev setup, proposed
-BEST_PRACTICES additions). Set up tools with `bash tools/setup_dev.sh`; the
-scaffolding (`template/`, `tools/build.py`, `tools/lua_lint.py`) carries no app
-behaviour and `Wingman/` is unchanged. Use `lupa.lua54` (plain `lupa` is Lua 5.5).
+- **Nothing heavy runs in create, configure, an event or paint.** The history load, the counter log, the sensor search, trace reads and the other planes' files all run as resumable jobs, a slice per wakeup. Paint draws only what wakeup prepared.
+- **Settings commit on leaving.** Ethos calls `write()` on every change while the form is open, and wakeup runs during settings. So sensor rows are committed when settings close: the first paint clears `S.formOpen`, and the next wakeup commits.
+- **A sensor change restarts the metrics it feeds** (Gihad, 2026-12-21): RPM → run-up and full-throttle RPM, cylinder temps → their max and the spread, voltage → sag. 3.1.0 wrote the sensor key, which restarted nothing. Old rows stay as written.
+- **Full-throttle RPM drops the first second of every in-air run** (Gihad, 2026-12-21). A one-time marker row makes that reading relearn once at upgrade. The RPM glitch filter and other RPM rule changes stay on hold.
+- **4.6.0, the simpler version** (Gihad, 2026-12-27; every decision is his unless marked "ours"). Three rules behind it: show each thing once, show what matters now first, name things for what they do.
+  - **Words:** "alarm", never "limit"; "receiver", never "plane", for its power, voltage and battery; yellow words end in "low", red ones in "critical". Rows saved before 4.6.0 hold the status word "Limit reached": `wm_history` reads it as "Alarm". The storage keys `wmTempLimit` / `wmVoltLimit` keep their names.
+  - **Start:** the alarms stand in the temperature tiles and in Receiver power, and no line says "off". **Flight:** the split layout only (4.4.0's big timer is gone); the fuel panel only with a fuel sensor and a tank size; yellow at 1 minute and 30% fuel, red at 0 and 15%, all fixed. **Report:** flights today first, lifetime small; a problem (alarm, unsaved flight, no switch, unreadable log) takes the top line.
+  - **Colors wait 2 s both ways** (`step` in wm_phase): voltage, temperatures and fuel share it. Voltage yellow and red are the voltage alarm + 0.4 and + 0.2, counted in tenths ((alarm + 4) / 10), or 7.6 exactly turns yellow.
+  - **Settings:** `wm_config.lua` (always loaded: counting rows, Version, faults) and `wm_settings.lua` (loaded on opening). Groups are `form.addExpansionPanel`; where Ethos has none or refuses it, the group is a plain line and its rows follow. Checked on simulated 26.2.1, not yet on 1.6.6.
+  - **Other planes** (wm_detail, `D.othersTick`): each plane's file is read once, the last 8 KB, a slice a wakeup while a reading's page is open; the medians stay in `S.others`. It reads back only to that reading's last sensor change, and full-throttle RPM only with the 4.0 marker.
+  - **One count, then none until the ignition is off** (`core.oneAlways`, `core.cycleOver`); with no ignition switch, none until the radio is off. Loading another plane ends it too (ours: two planes flown in turn counted the first once a day). A switch that is on while no count is allowed must go off first (`c.latched`), or landing with it on counted the flight twice. Flight Count keeps its setting.
+  - **Found by the separate tester, now in `harness/wm_life.py`:** a flight waiting for an unreadable history carries its plane (`sum.model`); a fuel dropout under 5 s changes nothing; a reading's page closes at takeoff (nothing loads in flight); with wakeups 0.2 s apart or more the page gets a tick every 1.4 s (`S.pageLate`; more often merges two samples' work over 10k), or its time stood still. The next count is allowed when the ignition comes back ON, not while it is off (`S.ignOff`), or bench flips count. A history that comes back in flight must not take the flight in the air for a lost one. Known: at one wakeup a second (the radio runs about twenty) full-throttle time reads low.
+  - **A tone before every spoken number**, every repeat (ours).
+  - **No pop-up**, so "Keep watching" and "New normal" are gone; three flights in a row at a new level are still accepted by themselves (`H.AUTO_ADOPT`).
+  - **Setups are no longer read or written.** Old `M<n>_setups.csv` files and `fsetup` rows stay where they are.
+  - **Every old storage slot is still read and written in place** (positional): wmLive, wmPower, wmLowIdle, wmShow, wmLayout, the tuning modes, yellow/red points.
+  - **`core.flightNumberAt(ts, from)`** walks back once for all bars of a page: walking the whole log for each cost 24k instructions at 1,000 flights (every version since 4.0 did).
+- **Wingman trims its history file** at 600 lines, back to 300 (spec section 7).
+- **Tightest budget: the first full-screen paint** (the Report at 800x480, layout measured) is 9.1k of paint's 10k under the harness. Anything added to that frame has to be paid for there. Boot and in-flight wakeups keep at least 1.1k headroom (qa/budget/wm_4f.py). With a running timer the flight's memory peak is measured from seven moments of Lua's garbage collector (it moves by up to 80 KB); the limits are what the installed 4.3.0 needs that way.
+- **The usual-range fold keeps only what a range can read** (Gihad, 2026-12-22, memory): `harness/wm_range_equiv.py` proves it equals the keep-everything fold frozen in `harness/fixtures/`.
+- **4.1 flight screen by phase** (Gihad, 2026-12-23, W-25 to W-30): `wm_phase.lua` holds the phase machine (`ph.tick`, once per wakeup), the Start and Flight screens and the strip. The Report phase is the Report drawn under the strip through `draw.originY`, its layout measured in wakeup; a frame that must measure skips the strip and asks for a repaint (4f). Big digits are capsules (rect + 2 filled circles) built in wakeup. `wm.phase()` and diag `phase` rows are for QA.
+- **4.1.1 holds rarely used files only while in use** (Gihad, 2026-12-23, memory): `wm_settings` and `wm_detail` load on first use and are let go (`dropLazy` in wm_widget) once no widget has shown them for a second. `wm_detail` loads before the Detail is built (`wm.detail` returns nil without it). `wm_replay` loads only in the simulator. The Start and Flight screens stay loaded: swapping them would load files at takeoff and landing (the memory peak). `qa/budget/wm_4f.py` measures memory after a visit to settings and a reading's page.
+- **4.1.1 timer phase** (Gihad, 2026-12-23): the picked timer starting (`running()`, or its value moving where the radio lacks it) moves to Flight from Start or the Report. Only edges count: running at the first read does nothing. A Flight entered by the timer with no counted flight (`P.byTimer`, a bench run) writes nothing and goes back to Start on ignition off, a reset timer, or telemetry that was there lost 10 s; pausing keeps it; a counted flight takes over the usual rules.
+- **4.2.0 Temps on Start, no Warm-up** (Gihad, 2026-12-24): Start shows the picture, the cylinder temps (full page: under the picture; standard: a 150 px column between the picture and narrower buttons), the receiver voltage in bold Rounded digits inside its button and the RPM inside the Ignition button (laid out in wakeup, `buttonValue`), the radio battery on the name row, and "Engine running, N min N s" while it runs. Start leaves only on the timer starting or a takeoff; the fuel starts at zero when the engine starts on Start (the ground run counts).
+- **4.2.1 Start is laid out only for the size last painted** (Gihad's X20RS, 2026-12-25): the phase screens' prepared data is shared by every widget, and Ethos wakes a widget it has made but not painted yet (no size). 4.2.0 guessed 800x480 for it, so a 784x294 page drew Start too big for a moment, and the part of the picture past the bottom edge stayed on screen as a line. `ph.paint` records the widget and its size (`P.painter`, `P.winW`), and only that widget prepares, so a hidden page never swaps in its own size or phase (one that is silent for 2 s is replaced, `P.ownerAt`, so the page on screen never freezes). A paint with nothing prepared for it shows "Loading...", sets `widget.waitAt`, and wm_widget asks for a repaint until the real screen is drawn. Never guess a size in wakeup, and never draw a bitmap past the window. `qa/sim/page_check.sh` pages away and back on firmware and compares pixels.
+- **4.3.0 graphs are the flight only** (Gihad, 2026-12-25): "if I want to see an RPM graph or a voltage graph, it would just be for in-flight". The timeline starts empty at the takeoff (`takeoff` in wm_flight: the counter's trigger goes on), so the ground run is kept nowhere, and the run-up page has no graph (its bars take the room). Files: six slots (`wm.SLOTS`), the last five counted flights and one spare; `pickSlot` reuses a run that was never counted before it touches a flight, so bench runs can't push flights out. A file starting at takeoff says `#takeoff`. **`#counted` is the time of the COUNT, about 3 minutes after takeoff** (his delay), never the takeoff; for older files `flightFrom` finds the takeoff as the last row minus the flight row's `dur`. The report's numbers are unchanged.
+- **4.3.0 every status colour says why in words** (Gihad, 2026-12-25: grey doesn't tell anyone it is learning): `statusNote` in wm_detail. A new status needs its sentence there. While fewer than five flights were judged nothing is green and the range reads "Range so far", whatever the flight's own word is (`d.learning`: no run-up, a limit, no data). A limit reached names the limit, not the usual range (`limitNote`).
+- **4.3.1 the voltage color waits 2 s** (Gihad, 2026-12-26: it blinked yellow right on 7.6): `voltTick` in wm_phase, run every wakeup whatever page shows. It clears at 0.05 V above its point. While the reading is missing the page shows "--" with no color; a dropout under 1 s doesn't restart the wait, one under 5 s brings the color back with the reading, a longer one or a model switch clears it. The spoken alarm (`updateLimits` in wm_flight) is separate.
+- **4.4.0 split Flight screen** (Gihad, 2026-12-27: readings "more readable while flying"; the only layout since 4.6.0): the timer in the top half with its words right of the number, the readings below in large digits (800x480: two by two; 784x294, or one cylinder: one row). `prepareSplit` in wm_phase makes at most two numbers' digits per wakeup, the big one included (`S.owed` starts the next wakeup with the ones left, so none can starve) and new RPM digits once a second or at a step of 100. A cylinder over the alarm turns its box red with "too hot", and gives it back 3 degrees under.
+- **4.4.0 the counter's own pages are `cnt_paint.lua`**, split out of cnt_screen to pay for the split screen's memory (the limits are full). `screen.paint` loads it on first use, which in Wingman is only when the assistant's files didn't load.
+- **4.5.0 Plane power is the telemetry** (Gihad, 2026-12-27: "if telemetry is on, the airplane is on", and "you almost don't need an option at that point"): the "Plane power switch" row is gone, for every plane. `powerTick` in wm_phase reads `wm.telemetry()` five times a second: ON at once, OFF with "No signal" under it only after 3 s without it, so a short drop never blinks the button (his ask); the voltage in it is kept up to 5 s for the same reason. `wm.telemetry()` is nil when the radio has no telemetry source: the button shows "--" and the line "Plane power unknown", never a guessed ON or "Ready to start" (the flight tracker still assumes the link is there then, as before). `wmPower` is still read and written in place (positional storage).
+- **4.6.0 sensor rows without a switch** (Gihad, 2026-12-27: "Sensors aren't standard", so the picker stays): no "Find sensors" button (opening settings searches anyway) and no on/off per sensor. A row set to none is `on = false` in its old `wmOnS_` slot (positional storage unchanged), so a sensor switched off before 4.6.0 stays off, and the search and the duplicate check skip it. The sensor the form opened with stays stored behind an emptied row: picking the same one again keeps its history, a different one restarts it. Ethos can hand over none as nil or as a "---" Source; `wm.sensorChanged` takes both. `qa/sim/sensor_none_check.sh` does it through the real picker.
+- **One heavy job a wakeup** (4.3.0, found by the separate tester and on Gihad's real 80-flight history): a file slice (the history load, or `S.orphans`, a power-loss flight being recovered) and a sensor sample take turns (`sliceTurn` in `wm.wakeup`; the tick after a sample is the page's, `pageTurn`); the other planes' files, a Detail's timeline and the page's preparation (`S.loadedAt`) wait for them. The usual-range fold trims each metric at its own length, or all ten trimmed on one landing. Known and left (4.2.1 has it too): a history that was unreadable for a whole flight and comes back after it puts the load's end and that flight's judgement on one wakeup, 10k to 13k in the harness on long histories.
+- **Blank after a reload on Ethos 26.2.2 is an Ethos fault, not Wingman's** (2026-12-25, simulator only): a widget on screen while Ethos reloads can lose its callbacks and stay blank until the next reload or restart, a five-line widget too. No app code catches it, because Ethos no longer calls the app. 26.2.1 and cold starts are clean. `qa/sim/restart_check.sh` (workflow "Restart") tells the two apart: if the tiny widget fails as well, it is Ethos. The newest-firmware run takes the widget off before each reload.

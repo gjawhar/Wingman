@@ -10,3 +10,4 @@ dist/
 __pycache__/
 harness/out-fc/
 harness/out-ref-*/
+harness/out-dist/

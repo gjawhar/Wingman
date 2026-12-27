@@ -8,13 +8,18 @@
 set -u
 ET="${1:?ethos-tools dir}"; RADIO="${2:-X20RS}"; SEED="${3:-qa/datasets/out/shaped_like_gihad}"
 RUN="node $ET/simulation/run_wasm.js"
+# Pinned firmware (QA 2026-12-24): run_wasm takes the NEWEST release by default, and 26.2.2
+# arriving mid-cycle looked like an app fault. ETHOS_RELEASE= (empty) runs the newest.
+REL="${ETHOS_RELEASE-26.2.1}"; [ "$REL" = newest ] && REL=""; RELARG=""; [ -n "$REL" ] && RELARG="--release $REL"
 TAG="${FC_TAG:-}"   # a second run in the same job (the 1,000-flight worst case) gets its own folders
 OUT="qa-sim-out/fc-$RADIO${TAG:+-$TAG}"; ST="qa-sim-radio/fc-$RADIO${TAG:+-$TAG}"
 rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/macros" "$ST/documents"
-[ -d dist/FlightCount4 ] || { echo "no dist/FlightCount4: build first"; exit 1; }
-cp -r dist/FlightCount4 "$ST/scripts/"
+FC_SRC="${FC_SRC:-dist/FlightCount4}"   # Wingman repo: qa/fixtures/FlightCount-4.0.0 (frozen)
+WM_SRC="${WM_SRC:-Wingman}"             # Wingman repo: dist/Wingman (this build)
+[ -d "$FC_SRC" ] || { echo "no $FC_SRC: build first"; exit 1; }
+mkdir -p "$ST/scripts/FlightCount4" && cp -r "$FC_SRC"/. "$ST/scripts/FlightCount4/"
 ALONE="${FC_ALONE:-}"   # 1: Flight Count alone (its own worst case, without Wingman 3.1.0's known limits)
-[ -n "$ALONE" ] || cp -r Wingman "$ST/scripts/"
+[ -n "$ALONE" ] || { mkdir -p "$ST/scripts/Wingman" && cp -r "$WM_SRC"/. "$ST/scripts/Wingman/"; }
 cp qa/sim/macros/*.lua "$ST/macros/"
 if [ -d "$SEED/scripts/FlightCountData" ]; then
   cp -r "$SEED/scripts/FlightCountData" "$ST/scripts/"
@@ -40,7 +45,7 @@ shot() { $RUN resetBacklightTimer --port $PORT > /dev/null 2>&1; $RUN wait 2500 
 dismiss() { $RUN press ENTER --port $PORT > /dev/null 2>&1; sleep 1; $RUN press RTN --port $PORT > /dev/null 2>&1; sleep 1; }
 
 step "start $RADIO"
-$RUN --radio "$RADIO" --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
+$RUN --radio "$RADIO" $RELARG --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &
 SIM=$!
 up=0
 for i in $(seq 1 90); do

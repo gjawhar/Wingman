@@ -83,7 +83,6 @@ H06,FORM,form,Temperature limit,370,,,Ethos
 H07,FORM,form,Voltage limit,370,,,Ethos
 H08,FORM,form,Sensors,370,,,Ethos
 H09,FORM,form,Changing a sensor restarts that metric's history,770,,,Ethos
-H10,FORM,form,Find sensors,350,,,Ethos
 H11,FORM,form,"RPM, ground and air",270,,,Ethos
 H11,FORM,form,Cylinder 1 temp,270,,,Ethos
 H11,FORM,form,Cylinder 2 temp,270,,,Ethos
@@ -172,3 +171,17 @@ E06,FORM,form,Used to compare planes with the same engine later,770,,,Ethos
 E07,FORM,form,123 cc,350,,,Ethos
 N01,FORM,form,Flight Count 4.0.0,350,,,As the Wingman strings
 N01,STD 784x294,std,Flight Count failed to load:,776,,,As the Wingman strings
+W46,FULL split 4,s,Receiver battery critical,233,,,The app steps down to XS then to "Battery critical"
+W46,FULL split 4,s,Receiver battery low,233,,,Steps down the same way
+W46,STD split 4 readings,xs,Receiver battery critical,164,,,Steps down to "Battery critical"
+W46,STD split 4 readings,xs,Receiver battery low,164,,,Steps down the same way
+W46,STD Start,s,Receiver power unknown,445,,,Cut with ".."
+W46,FORM,form,Count a flight when,370,,,Ethos form: cut by Ethos
+W46,FORM,form,After it stays on for,370,,,Ethos form: cut by Ethos
+W46,FORM,form,Flight screen timer,370,,,Ethos form: cut by Ethos
+W46,FORM,form,Temperature alarm,370,,,Ethos form: cut by Ethos
+W46,FORM,form,Voltage alarm,370,,,Ethos form: cut by Ethos
+W46,FORM,form,Flights before Wingman,370,,,Ethos form: cut by Ethos
+W46,FORM,form,Delete all flights,370,,,Ethos form: cut by Ethos
+W46,FORM,form,Delete all 12345 flights,350,,,Ethos choice field
+W46,FORM,form,Receiver voltage,270,,,Ethos form: cut by Ethos

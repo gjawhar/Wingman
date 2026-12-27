@@ -1,5 +1,10 @@
 # QA checks on every push to any branch except main (main is never touched by QA).
 # Owner: the QA role. Playbook: qa/README.md.
+# The quick checks run on every push. The firmware simulator runs only when it is needed
+# (Gihad, 2026-12-22): a change to settings, saved data or how flights are recorded; a
+# commit message with [sim] or [release]; a pull request labelled sim or release; or a
+# manual run (Actions > QA > Run workflow). Every release needs one full simulator run on
+# its final head: push it with [release] in the message, or label the PR release.
 name: QA
 
 on:
@@ -50,14 +55,16 @@ jobs:
         run: |
           mkdir -p ~/Downloads
           python3 tools/make_zip.py HEAD "$(grep -o 'VERSION = "[^"]*"' Wingman/core.lua | cut -d'"' -f2)"
-      - name: Flight Count builds (app.json, lint, Lua 5.4 load check, create budget, Suite ZIP)
-        run: python3 tools/build.py flightcount --release flightcount-v$(python3 -c "import json;print(json.load(open('apps/flightcount/app.json'))['version'])")
-      - name: Flight Count runs the 3.1.0 counter harness and the two-apps-on-one-card tests
-        run: python3 harness/fc_run.py
-      - name: Flight Count's instruction budgets on a 1,000-flight log
-        run: python3 harness/fc_budget.py
-      - name: Flight Count's screens match the approved snapshots (byte for byte with 3.1.0's counter)
-        run: python3 harness/fc_render.py && python3 qa/snapshot_check.py --set flightcount-4.0.0 --out harness/out-fc
+      - name: Wingman builds (app.json, lint, Lua 5.4 load check, create budget)
+        run: python3 tools/build.py wingman
+      - name: Whole days on one card (counts, plane changes, card trouble)
+        run: python3 harness/wm_life.py
+      - name: 4f budgets on worst-case data (shaped like Gihad's, report_worst, 1,000 flights)
+        run: python3 qa/budget/wm_4f.py
+      - name: Contract test, Wingman beside Flight Count 4.0.0 as released (FLIGHTCOUNTDATA_SPEC.md)
+        run: python3 qa/contract/run.py
+      - name: Spec 1.1 kit checks C13-C15 (setups; 3.1.0 and Flight Count 4.0.0 on 1.1 data)
+        run: python3 qa/datasets/gen.py && python3 qa/contract/spec11.py
       - name: Self-tests (every planted bug must turn its check red)
         run: python3 qa/selftest.py
       - name: Keep the renders
@@ -70,14 +77,41 @@ jobs:
             harness/out-fc/
             dist/
 
-  simulator:
-    name: Ethos firmware simulator
+  sim-gate:
+    name: Does this push need the firmware simulator?
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          MSG: ${{ github.event.head_commit.message }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 qa/sim/needs_sim.py
+
+  simulator:
+    needs: sim-gate
+    if: needs.sim-gate.outputs.run == 'yes'
+    name: Ethos firmware simulator (${{ matrix.radio }}${{ matrix.flight && format(', whole flight, {0}', matrix.flight) || '' }}${{ matrix.fw && ', newest firmware, report only' || '' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # signed against the pinned 26.2.1; the newest release runs beside it and never blocks (QA 2026-12-24)
+    continue-on-error: ${{ matrix.fw == 'newest' }}
     strategy:
       fail-fast: false
       matrix:
-        radio: [X20RS, X20S]
+        include:   # screens on both radios; the 6-minute real-time flight as its own job, in parallel
+          - { radio: X20RS, flight: "" }
+          - { radio: X20S, flight: "" }
+          - { radio: X20RS, flight: "plain" }   # 4.6.0: a whole flight without and with timer and fuel
+          - { radio: X20RS, flight: "fuel" }
+          - { radio: X20RS, flight: "", fw: newest }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -98,31 +132,111 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TZ: UTC
+          WM_FLIGHT: ${{ matrix.flight }}     # a whole replayed flight on real firmware
+          WM_SKIP_OCR: ${{ matrix.flight }}   # the flight job skips the screen tests (the other jobs run them)
+          ETHOS_RELEASE: ${{ matrix.fw == 'newest' && 'newest' || '26.2.1' }}
         run: |
           python3 qa/datasets/gen.py
-          qa/sim/run_sim.sh ../ethos-tools ${{ matrix.radio }} Wingman qa/datasets/out/shaped_like_gihad
+          pip install -q -r tools/requirements.txt && python3 tools/build.py wingman
+          qa/sim/run_sim.sh ../ethos-tools ${{ matrix.radio }} dist/Wingman qa/datasets/out/shaped_like_gihad
       - name: Screenshots as notes, 1 (the cloud QA session can't download artifacts)
-        if: always() && matrix.radio == 'X20RS'
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
         run: |
-          cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 10-report-home-full_screen.png 10-report-home-full_screen_borderless.png
+          cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 10c-report-standard.png 10b-report.png
       - name: Screenshots as notes, 2
-        if: always() && matrix.radio == 'X20RS'
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 13-live-full_screen.png 13-live-full_screen_borderless.png
       - name: Screenshots as notes, 3
-        if: always() && matrix.radio == 'X20RS'
-        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 11-report-row-detail.png ocr-05-assistant-on.png
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-03-front-rows.png s4-04-flight-history.png
       - name: Screenshots as notes, 4
-        if: always() && matrix.radio == 'X20RS'
-        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py ocr-06-report-home.png ocr-03-settings.png
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-05-sensors.png s4-05b-sensors-end.png
+      - name: Screenshots as notes, smaller slot (4.2.0 wm_small)
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py $(ls | grep -E '^0[0-9]-wingman-2x1\.png$' | head -1) 05-wingman-full_screen_borderless.png
+      - name: Screenshots as notes, a reading's page with the other planes (4.6.0)
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 11-report-row-detail.png
+      - name: The standard reading's page, into the notes
+        if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 11b-detail-standard.png
+      - name: Screenshots as notes, 5 (in-flight run)
+        if: always() && matrix.flight
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 14-in-flight.png 15-after-flight.png
+      - name: Screenshots as notes, whole flight graph pages 1 (4.3.0)
+        if: always() && matrix.flight
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 16-report.png 17-detail-runup.png
+      - name: Screenshots as notes, whole flight graph pages 2 (4.3.0)
+        if: always() && matrix.flight
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 18-detail-ftrpm.png 19-detail-t2max.png
+      - name: Screenshots as notes, whole flight 2 (4.1 phases, power-up Start and early flight)
+        if: always() && matrix.flight
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 05-wingman-full_screen_borderless.png 14a-early-flight.png
       - name: Keep screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: simulator-${{ matrix.radio }}
+          name: simulator-${{ matrix.radio }}${{ matrix.flight && format('-flight-{0}', matrix.flight) || '' }}${{ matrix.fw && '-newest' || '' }}
           path: qa-sim-out/
 
+  simulator-upgrade:
+    needs: sim-gate
+    if: needs.sim-gate.outputs.run == 'yes'
+    name: Upgrade from Wingman ${{ matrix.from }} (firmware simulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ["d525edd", "d2511ab"]   # 4.2.0 and 4.3.0 (on the radio since 2026-12-25); move with each install
+    env:
+      WM_FROM: ${{ matrix.from }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Get FrSky ethos-tools
+        run: git clone --depth 1 https://github.com/FrSkyRC/ethos-tools.git ../ethos-tools && pip install -q -r ../ethos-tools/simulation/tests/requirements.txt pillow
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ethos-tools
+          key: ethos-sim-X20RS-v1
+      - name: Build this Wingman and the one on the radio
+        run: |
+          pip install -q -r tools/requirements.txt pillow
+          python3 tools/build.py wingman
+          git worktree add ../wm-from "$WM_FROM"
+          ( cd ../wm-from && python3 tools/build.py wingman )
+          python3 qa/datasets/gen.py
+      - name: Install over the radio's build with settings and flights saved
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TZ: UTC
+        run: qa/sim/run_sim_upgrade.sh ../ethos-tools X20RS ../wm-from/dist/Wingman dist/Wingman
+      - name: Screenshots as notes
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py u1-from-home.png u3-to-home.png
+      - name: Screenshots as notes, 2
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py u2-from-after-settings.png u4-to-after-settings.png
+      - name: Screenshots as notes, paging (4.2.1), the old build and this one
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py pg-from-two-wingman-b-2.png pg-to-two-wingman-b-2.png
+      - name: Screenshots as notes, paging with two Wingman pages (4.2.1)
+        if: always()
+        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py pg-from-two-wingman-a-early-2-1.png pg-to-two-wingman-a-early-2-1.png
+
   simulator-flightcount:
-    name: Flight Count on the Ethos firmware simulator
+    needs: sim-gate
+    if: needs.sim-gate.outputs.run == 'yes'
+    name: Wingman beside Flight Count 4.0.0 on the Ethos firmware simulator
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -143,21 +257,24 @@ jobs:
         with:
           path: ~/.cache/ethos-tools
           key: ethos-sim-${{ matrix.radio }}-v1
-      - name: Build Flight Count
-        run: pip install -q -r tools/requirements.txt pillow && python3 tools/build.py flightcount --zip
-      - name: Flight Count beside Wingman 3.1.0 on real firmware
+      - name: Build Wingman
+        run: pip install -q -r tools/requirements.txt pillow && python3 tools/build.py wingman
+      - name: Flight Count 4.0.0 (frozen) beside this Wingman build on real firmware
         env:
+          FC_SRC: qa/fixtures/FlightCount-4.0.0
+          WM_SRC: dist/Wingman
           GITHUB_TOKEN: ${{ github.token }}
           TZ: UTC
         run: |
           python3 qa/datasets/gen.py
           qa/sim/run_sim_fc.sh ../ethos-tools ${{ matrix.radio }}
-      - name: Flight Count worst case on real firmware (1,000-flight log, first wakeup ~118k instructions)
+      - name: Worst case on real firmware (1,000-flight log, both apps; 3.1.0 failed create here)
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TZ: UTC
           FC_TAG: big
-          FC_ALONE: 1   # Wingman 3.1.0 itself hits 26.2.1's create limit at this size (QA finding 2026-12-21)
+          FC_SRC: qa/fixtures/FlightCount-4.0.0
+          WM_SRC: dist/Wingman
         run: qa/sim/run_sim_fc.sh ../ethos-tools ${{ matrix.radio }} qa/datasets/out/big_log
       - name: Screenshots as notes, 1
         if: always() && matrix.radio == 'X20RS'

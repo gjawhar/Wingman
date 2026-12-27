@@ -38,7 +38,7 @@ PLANTS = [
      "Wingman/wm_history.lua",
      'key = "t2max",  label = "Cylinder 2 max temp", yellow = 15,   red = 25,',
      'key = "t2max",  label = "Cylinder 2 max temp", yellow = 150,  red = 250,',
-     ["harness/wm_replay.py"]),
+     ["harness/wm_replay.py", "--ref"]),
     ("a screen that changed without a sign-off",
      "Wingman/screen.lua", 'draw.tile(8, 8, 124, h - 16, "Today"', 'draw.tile(8, 8, 124, h - 16, "Tday"',
      ["harness/render.py", "&&", "qa/render_extra.py", "&&", "qa/snapshot_check.py"]),
@@ -61,6 +61,72 @@ PLANTS = [
      "qa/datasets/gen.py", "    m.flight(NOW - 3600)                    # two today\n",
      "    m.flight(NOW - 3600)                    # two today\n    m.rows.append(\"%d,%s,f,1,\" % (NOW - 900, date(NOW - 900)))\n",
      ["qa/datasets/gen.py", "&&", "qa/datasets/verify.py"]),
+    ("a run that was never counted replaces a flight's graph (4.3)",
+     "apps/wingman/wm_host.lua", "    if S.slotMarker[slot] == nil then return slot end\n", "",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("the ground run is kept in the flight's graph (4.3)",
+     "apps/wingman/wm_flight.lua",
+     'and S.state ~= "flight" then\n    S.win, S.winAt = {}, inp.now            -- on the ground: no timeline (4.3), only the running maxima\n'
+     '  elseif inp.now - S.winAt >= F.CFG.window then\n    local row = { t = inp.now - fl.countedAt,',
+     'and false then\n  elseif inp.now - S.winAt >= F.CFG.window then\n    local row = { t = inp.now - (fl.countedAt or fl.startAt),',
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("Plane power blinks off on a short telemetry drop (4.5)",
+     "apps/wingman/wm_phase.lua", "local POWER_GONE = 3\n", "local POWER_GONE = 0\n",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("the search fills a sensor row the pilot emptied (4.6)",
+     "apps/wingman/wm_host.lua", "    if s.on and (job.force or not s.src) then ", "    s.on = true if job.force or not s.src then ",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("a \"---\" picked in a sensor row counts as a sensor (4.6)",
+     "apps/wingman/wm_host.lua", ' and n ~= "---"          -- none', '          -- none',
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("a status colour without its reason in words (4.3)",
+     "apps/wingman/wm_detail.lua", '    return "Just outside the usual range, still normal."', '    return ""',
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("a reading on the edge makes the colors blink (4.6)",
+     "apps/wingman/wm_phase.lua", "local HOLD, GONE = 2, 5\n", "local HOLD, GONE = 0, 5\n",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("the battery colors ignore the voltage alarm (4.6)",
+     "apps/wingman/wm_phase.lua", "LOW.at, LOW.on, LOW.since = (alarm + 4) / 10, false, nil", "LOW.at, LOW.on, LOW.since = 7.6, false, nil",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("the spoken alarm without its warning tone (4.6)",
+     "apps/wingman/wm_host.lua", "  pcall(system.playTone, 2000, 200, 100)\n", "",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("an old \"Limit reached\" row shown as it was written (4.6)",
+     "apps/wingman/wm_history.lua", 'word = word == "Limit reached" and "Alarm" or word', "word = word",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("a touch-and-go counted twice (4.6)",
+     "apps/wingman/wm_widget.lua", "    core.oneAlways = true", "    core.oneAlways = false",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("no second flight after the ignition goes off (4.6)",
+     "apps/wingman/wm_host.lua", "    S.ignOff = nil\n    core.cycleOver()\n", "    S.ignOff = nil\n",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("landing with the switch still on counts the flight twice (4.6)",
+     "shared/counter/cnt_core.lua", "      if core.oneAlways then c.latched = true end\n", "",
+     ["tools/build.py", "wingman", "&&", "harness/wm_life.py"]),
+    ("another plane's flights stop counting (4.6)",
+     "apps/wingman/wm_host.lua", "    S.cycleKey, S.ignOff = k, nil\n    core.cycleOver()\n", "    S.cycleKey, S.ignOff = k, nil\n",
+     ["tools/build.py", "wingman", "&&", "harness/wm_life.py"]),
+    ("a waiting flight written to the wrong plane (4.6)",
+     "apps/wingman/wm_host.lua", "if sum.model ~= key() then", "if false then",
+     ["tools/build.py", "wingman", "&&", "harness/wm_life.py"]),
+    ("the flight in the air written as a lost one (4.6)",
+     "apps/wingman/wm_host.lua", " and not (slot == S.slot and F.current()) then", " then",
+     ["tools/build.py", "wingman", "&&", "harness/wm_life.py"]),
+    ("a fuel dropout hides Fuel critical (4.6)",
+     "apps/wingman/wm_phase.lua", "    if not fresh and G.ml and not noReading(", "    if false and not noReading(",
+     ["tools/build.py", "wingman", "&&", "harness/wm_life.py"]),
+    ("a reading's page stays over the Flight screen (4.6)",
+     "apps/wingman/wm_screens.lua", 'if not (ph and ph.phase() == "flight") then return v end', "if true then return v end",
+     ["tools/build.py", "wingman", "&&", "harness/wm_life.py"]),
+    ("settings lose their rows where Ethos has no groups (4.6)",
+     "apps/wingman/wm_settings.lua", '    return form.addLine((panel and "" or "  ") .. text)', '    if panel then return form.addLine(text) end',
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("another plane's figures mix two sensors (4.6)",
+     "apps/wingman/wm_detail.lua", "    if m then j.stop[m] = true end\n", "",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("a page that walks the whole flight log for every bar (4.6)",
+     "apps/wingman/wm_host.lua", "core.flightNumberAt(t.ts, at)", "core.flightNumberAt(t.ts)",
+     ["tools/build.py", "wingman", "&&", "qa/budget/wm_4f.py"]),
 ]
 
 
@@ -76,7 +142,7 @@ def run_cmd(cwd, cmd):
     for p in parts:
         r = subprocess.run([PY] + p, cwd=cwd, capture_output=True, text=True, env=dict(os.environ, TZ="UTC"))
         if r.returncode != 0:
-            return r.returncode, (r.stdout + r.stderr)[-400:]
+            return r.returncode, p[0]
     return 0, ""
 
 
@@ -88,7 +154,7 @@ def main():
     bad = 0
     for name, rel, find, repl, cmd in PLANTS:
         tmp = tempfile.mkdtemp(prefix="selftest-")
-        for d in ("Wingman", "harness", "qa", "tools", "template", "copy", "design", ".tools"):
+        for d in ("Wingman", "apps", "shared", "build", "harness", "qa", "tools", "template", "copy", "design", ".tools"):
             if os.path.isdir(os.path.join(ROOT, d)):
                 shutil.copytree(os.path.join(ROOT, d), os.path.join(tmp, d),
                                 ignore=shutil.ignore_patterns("out", "logs", "__pycache__", "luals"))
@@ -103,9 +169,9 @@ def main():
             shutil.rmtree(tmp)
             continue
         open(path, "w", encoding="utf-8").write(text.replace(find, repl))
-        code, tail = run_cmd(tmp, cmd)
+        code, who = run_cmd(tmp, cmd)
         if code != 0:
-            print("red     %s  (%s caught it)" % (name, cmd[0]))
+            print("red     %s  (%s caught it)" % (name, who))
         else:
             print("GREEN   %s: %s did NOT catch it" % (name, " ".join(cmd)))
             bad += 1

@@ -205,8 +205,12 @@ end)
 if lazyName then
   local before = #loads
   local mods = m.M
-  result.lazyLoaded = mods ~= nil and mods.need(lazyName) == true and #loads == before + 1
-  result.lazyCached = mods ~= nil and mods.need(lazyName) == true and #loads == before + 1
+  -- an app may load its lazy modules in the first wakeup (Wingman's assistant): then
+  -- need() must find it loaded and load nothing more
+  local already = mods ~= nil and mods.loaded ~= nil and mods.loaded[string.gsub(lazyName, "%.lua$", "")] == true
+  local want = already and before or before + 1
+  result.lazyLoaded = mods ~= nil and mods.need(lazyName) == true and #loads == want
+  result.lazyCached = mods ~= nil and mods.need(lazyName) == true and #loads == want
 end
 return result
 """

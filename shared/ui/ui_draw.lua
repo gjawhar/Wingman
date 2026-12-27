@@ -63,6 +63,11 @@ local FONT_OF = {}
 local curFont = nil
 function draw.begin() curFont = nil end
 
+-- A vertical origin for everything drawn below (Wingman 4.1: the Report drawn under the
+-- phase strip). 0 outside that one paint.
+local OY = 0
+function draw.originY(y) OY = y or 0 end
+
 function draw.font(size)
   local f = FONT_OF[size]
   if f then
@@ -128,7 +133,7 @@ function draw.text(x, y, text, color, size, maxW)
   if color then lcd.color(color) end
   text = tostring(text)
   if maxW then text = draw.fit(text, maxW, size) end
-  lcd.drawText(math.floor(x), math.floor(y), text)
+  lcd.drawText(math.floor(x), math.floor(y) + OY, text)
   -- no return: measuring every string after drawing it was a third of all lcd calls
 end
 
@@ -136,14 +141,14 @@ function draw.textRight(xr, y, text, color, size)
   if size then draw.font(size) end
   if color then lcd.color(color) end
   local w = size and draw.measure(size, text) or draw.size(text)
-  lcd.drawText(math.floor(xr - w), math.floor(y), tostring(text))
+  lcd.drawText(math.floor(xr - w), math.floor(y) + OY, tostring(text))
 end
 
 function draw.textCenter(xc, y, text, color, size)
   if size then draw.font(size) end
   if color then lcd.color(color) end
   local w = size and draw.measure(size, text) or draw.size(text)
-  lcd.drawText(math.floor(xc - w / 2), math.floor(y), tostring(text))
+  lcd.drawText(math.floor(xc - w / 2), math.floor(y) + OY, tostring(text))
 end
 
 function draw.label(x, y, text, p)
@@ -168,7 +173,7 @@ end
 
 function draw.rect(x, y, w, h, color)
   lcd.color(color)
-  lcd.drawFilledRectangle(math.floor(x), math.floor(y), math.max(0, math.floor(w)), math.max(0, math.floor(h)))
+  lcd.drawFilledRectangle(math.floor(x), math.floor(y) + OY, math.max(0, math.floor(w)), math.max(0, math.floor(h)))
 end
 
 -- Corner rows for a radius: { {rows, inset}, ... } from the edge inwards, rows
@@ -195,7 +200,7 @@ end
 -- a strip per corner row above and below a middle block. topOnly rounds the top
 -- corners only (chart bars standing on the baseline).
 function draw.round(x, y, w, h, r, color, topOnly)
-  x, y, w, h = math.floor(x), math.floor(y), math.floor(w), math.floor(h)
+  x, y, w, h = math.floor(x), math.floor(y) + OY, math.floor(w), math.floor(h)
   if w <= 0 or h <= 0 then return end
   r = math.floor(math.min(r, w / 2, h / 2))
   lcd.color(color)
@@ -215,6 +220,7 @@ function draw.round(x, y, w, h, r, color, topOnly)
 end
 
 function draw.dotted(x0, y0, x1, y1, color)
+  y0, y1 = y0 + OY, y1 + OY
   lcd.color(color)
   local ok = lcd.pen and rawget(_G, "DOTTED") and pcall(lcd.pen, DOTTED)
   if ok then

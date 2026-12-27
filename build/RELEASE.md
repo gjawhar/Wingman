@@ -1,6 +1,6 @@
 # Release SOP (build role)
 
-The one way an app from this repo is released. Status: proposal, 2026-12-21. Build owns
+The one way an app is released from its repo (each repo carries a copy). Status: proposal, 2026-12-21. Build owns
 this SOP and the tools; QA signs off before step 4; copywriting signs off the notes;
 Gihad publishes. Rehearsed in PM's drill 2 with the 3.1.0 ZIP (no push, tag or publish).
 
@@ -21,19 +21,25 @@ and `gh api` returns 403 when creating a release.
 
 ## Names and versions
 
-| | Plane health (Wingman) | Flight Count |
+| | Flight Count | Wingman |
 | --- | --- | --- |
-| app.json | `apps/wingman/app.json` | `apps/flightcount/app.json` |
-| Folder, key | `Wingman`, `flcnt20` | `FlightCount4`, new key (after probe P2) |
-| Tag | `wingman-v4.0.0` | `flightcount-v4.0.0` |
-| ZIP | `Wingman-v4.0.0.zip` | `FlightCount-v4.0.0.zip` (app.json `zipName`) |
-| Release title | `Wingman 4.0.0` | `Flight Count 4.0.0` |
+| Repo | `gjawhar/FlightCount` | `gjawhar/Wingman` (private until Gihad makes it public, before its first release) |
+| app.json | `apps/flightcount/app.json` | `apps/wingman/app.json` in its repo |
+| Folder, key | `FlightCount4`, `flcnt40` | `Wingman`, `flcnt20` |
+| Tag | `flightcount-v4.0.0` | `wingman-v4.0.0` |
+| ZIP | `FlightCount-v4.0.0.zip` (app.json `zipName`) | `Wingman-v4.0.0.zip` |
+| Release title | `Flight Count 4.0.0` | `Wingman 4.0.0` |
 
-Each app has its own version, tag, notes and release. A release changes one app only.
+Each repo releases its own app only. Tags keep the app prefix in both repos, so they
+never collide with the old `v3.x` Wingman tags that stay in `gjawhar/FlightCount`.
+Before a release, the other repo's pinned copy of this app's previous release must be
+green in its contract check, and after it QA pins the new release there (section 4 of
+QA's contract plan). A release that needs a new spec version waits until the matching
+spec PR is merged in both repos.
 Versions: X.Y.Z; Z for fixes, Y for features, X for a new storage or identity rule.
 3.1.0 and earlier used tags `v3.1.0`; those stay as they are.
 
-**One version, five places (proposed rule 10b).** `tools/build.py --release <tag>` refuses
+**One version, five places (BEST_PRACTICES 10b).** `tools/build.py --release <tag>` refuses
 unless all agree:
 
 1. `app.json` `version` (the only place a person types it)
@@ -72,6 +78,15 @@ builds `Wingman-v3.1.0.zip` from the tag with the same installer rules.
 QA runs CI, the simulator and the checklist on the exact commit the ZIP came from, and
 signs off on the PR. A change after sign-off means a new build and a new sign-off.
 
+**Simulator rule (Gihad, 2026-12-22).** Every release gets one full simulator run on the
+final head: the release commit's message carries `[release]` (or the PR has the
+`release` label), which makes CI's `sim-gate` job (`qa/sim/needs_sim.py`) run it, and
+QA's sign-off links that run. Between releases the simulator runs only when settings,
+saved data or flight recording change (`DATA_PATHS` in `needs_sim.py`), on `[sim]` or a
+`sim` label, or by hand; small wording or layout changes get the quick checks, then the
+radio. A new file that reads or writes storage or settings is added to `DATA_PATHS` in
+the same PR.
+
 ### 5. Merge
 
 Gihad squash-merges the PR to main. The ZIP is then rebuilt from the merge commit
@@ -90,7 +105,7 @@ signed in. Claude drives it; Gihad watches and can stop it.
 3. **Tag:** type `<tagPrefix><version>`, choose "Create new tag on publish", target `main`.
 4. **Title:** `<App> <version>`. **Body:** paste `RELEASE_NOTES.md` without its first heading.
 5. **Attach the ZIP:** in the page, fetch
-   `https://raw.githubusercontent.com/gjawhar/FlightCount/<sha>/release-staging/<ZipName>-v<version>.zip`
+   `https://raw.githubusercontent.com/gjawhar/<Repo>/<sha>/release-staging/<ZipName>-v<version>.zip`
    as a file and set it on the `#releases-upload` input; wait until the asset shows
    with the right name and size.
 6. Leave "Set as a pre-release" off; set "latest" only for Plane health releases

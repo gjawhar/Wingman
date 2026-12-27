@@ -1,0 +1,47 @@
+# Plane power from telemetry on the firmware simulator (4.5.0): a few minutes, only when the
+# phase screens or this check change.
+name: Power
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - "apps/wingman/wm_phase.lua"
+      - "apps/wingman/wm_host.lua"
+      - "qa/sim/macros/qa_power.lua"
+      - "qa/sim/power_check.sh"
+      - ".github/workflows/power.yml"
+permissions:
+  contents: read
+jobs:
+  power:
+    name: Receiver power, ${{ matrix.tag }} build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [old, new]
+    env:
+      TZ: UTC
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: git clone --depth 1 https://github.com/FrSkyRC/ethos-tools.git ../ethos-tools && pip install -q pillow
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ethos-tools
+          key: ethos-sim-X20RS-v1
+      - name: Build (old is 4.4.0, c88a58b)
+        run: |
+          pip install -q -r tools/requirements.txt
+          if [ "${{ matrix.tag }}" = old ]; then git worktree add ../wm c88a58b; else git worktree add ../wm HEAD; fi
+          ( cd ../wm && python3 tools/build.py wingman )
+      - name: Telemetry on, short drops, telemetry gone
+        run: qa/sim/power_check.sh ../ethos-tools X20RS ../wm/dist/Wingman ${{ matrix.tag }}
+      - if: always()
+        run: cd qa-sim-out/power-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py power-1-on.png power-4-gone.png

@@ -1,12 +1,13 @@
 # Architecture principles (build role)
 
-Status: proposal, 2026-12-21. Applies to every app built from this repo (Flight Count,
-Plane health / Wingman, and later family apps). Owner: build. Change by PR with build's
+Status: proposal, 2026-12-21; revised the same day for the two-repo strategy Gihad
+approved (each app has its own repo and all of its own code; the only link is the
+FlightCountData spec). Applies to Flight Count (this repo) and Wingman (its own repo,
+which carries a copy of these documents). Owner: build. Change by PR with build's
 review; disagreements go to Gihad with a recommendation.
 
-These sit on top of `BEST_PRACTICES.md` (the shared Ethos rules in the Throw Trainer
-repo, unchanged). Where a principle below needs a new BEST_PRACTICES rule, the rule is
-in `build/BEST_PRACTICES_PROPOSAL.md`, waiting for approval.
+These sit on top of `BEST_PRACTICES.md` at the repo root (the Ethos rulebook, identical
+in both repos, with the additions Gihad approved on 2026-12-21).
 
 ## The ten principles
 
@@ -15,16 +16,17 @@ in `build/BEST_PRACTICES_PROPOSAL.md`, waiting for approval.
    proves itself against golden files (harness output, instruction counts, renders), not
    by reading well.
 
-2. **One blueprint, separate installs.** Each app ships alone, as its own folder and ZIP,
-   with only the modules it lists. Shared blocks live once in `shared/`; an app adds
-   only its own files under `apps/`. A pilot who installs Flight Count carries no
-   health code.
+2. **One repo per app, and the repo owns all of it.** Each app ships alone, as its own
+   folder and ZIP, from its own repo, with no code taken from the other at build or run
+   time. A fix both apps need is made in each repo and tested in each. A pilot who
+   installs Flight Count carries no health code.
 
-3. **The data belongs to no app.** `scripts/FlightCountData/` is found or created by
-   whichever app starts first, accepted only if it holds family data, and never deleted,
-   replaced or rewritten by any app or ZIP. Logs are append-only; the only rewritten
-   file (models.csv) is re-read just before it is rewritten and written by
-   temp-and-rename. Any format change needs an upgrade path and an upgrade test.
+3. **The data folder is the contract.** `scripts/FlightCountData/` belongs to no app and
+   is described by one document, `FLIGHTCOUNTDATA_SPEC.md` (spec 1.0), byte-identical
+   at the root of both repos. Logs are append-only; the only rewritten file (models.csv)
+   is re-read just before it is rewritten. The same compatibility kit (`qa/contract/`)
+   runs in both repos on every push, against the other app's released code. Any format
+   change is a new spec version with an upgrade path, landed in both repos.
 
 4. **Nothing at power-up.** main.lua registers the widget and loads nothing; modules load
    on the first create, read or configure. Rare pages load on first open and cost no RAM
@@ -53,9 +55,11 @@ in `build/BEST_PRACTICES_PROPOSAL.md`, waiting for approval.
    `app.json`; nobody edits `dist/`. The harness, the simulator and the release ZIP all
    use the built folder, so what is tested is what ships.
 
-10. **Shared only when shared.** Code moves into `shared/` when a second app uses it, not
-    before. A shared change reruns every app's checks and needs build's review. Shared
-    code has one version for the whole repo; no per-app copies.
+10. **Standards are copied, code is not.** These build documents, the template, the
+    tools and the QA kit are copied into each repo and kept identical by a version line
+    and hashes; a standards change lands in both repos as two PRs. App code is never
+    copied across: each repo may grow its own counter, library and screens, and only
+    the spec says how they must agree.
 
 ## How they show up in a review
 
@@ -66,6 +70,6 @@ in the PR and in CLAUDE.md.
 ## What the principles deliberately do not do
 
 - No framework or class system: plain tables and functions, the way the radio runs fastest.
-- No speculative abstraction for future apps (electric, jet): the template plus
-  principle 10 is enough.
+- No speculative abstraction for future apps (electric, jet): a new app gets a new repo
+  from the template and the copied standards.
 - No code generation beyond stamping main.lua and writing app.lua.

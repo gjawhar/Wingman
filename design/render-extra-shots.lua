@@ -90,6 +90,9 @@ lcd = {
       curPen == DOTTED and ' stroke-dasharray="2 3"' or '')
   end,
   pen = function(v) curPen = v end,
+  drawFilledTriangle = function(x1, y1, x2, y2, x3, y3)
+    ops[#ops + 1] = string.format('<polygon points="%d,%d %d,%d %d,%d" fill="%s"/>', x1, y1, x2, y2, x3, y3, curCol)
+  end,
   drawFilledCircle = function(x, y, r)
     -- Ethos fills a (2r+1) px disc; r + 0.5 reproduces that footprint
     ops[#ops + 1] = string.format('<circle cx="%.1f" cy="%.1f" r="%.1f" fill="%s"/>', x + 0.5, y + 0.5, r + 0.5, curCol)
@@ -148,20 +151,39 @@ local function monthsOfFlying(counts, today)
   return rows
 end
 
-local W, CORE   -- current widget instance, its core
+local W, CORE, WM   -- current widget instance, its core, Wingman's host (4.0)
 
 local function freshBoot()
   local m = assert(loadfile("main.lua"))()
   m.init()
-  CORE = m.core
+  CORE = m.core or (m.M and m.M.core)
+  APPM = m.M
+  WM = m.M   -- the app table; its .wm appears once Wingman loads
   W = REG.create()
   REG.read(W)
+  -- 4.0 loads the counter log and the flight history in slices across wakeups (rule 4e):
+  -- tick until both are in, as the radio does in its first fraction of a second
+  if m.M then
+    for _ = 1, 400 do
+      REG.wakeup(W)
+      local wmod = m.M.wm
+      if not CORE.S.job and wmod and wmod.S and not (wmod.S.ld or wmod.S.find)
+         and (wmod.S.loadedKey ~= nil or wmod.S.loadError ~= nil) then break end
+    end
+  end
 end
 
 local shots = {}
 local function shot(name, w, h, note)
   CW, CH = w, h
   ops = {}
+  W.winW, W.winH = w, h       -- the slot's size, known from earlier frames on the radio (4.0 Detail pixels)
+  if APPM and APPM.wmph then                      -- 4.2.1: the phase screens are laid out for the size last painted
+    REG.paint(W)
+    APPM.wmph.P.prepAt = nil
+    if SHOT_STEP then SHOT_STEP() end             -- a full frame, not the lite one of a slide
+    ops = {}
+  end
   REG.wakeup(W)
   REG.paint(W)
   local bg = DARK and "#2c2c2c" or "#dcdcdc"   -- Ethos's own screen colour behind the widget
@@ -169,6 +191,7 @@ local function shot(name, w, h, note)
   f:write(string.format('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" font-family="Roboto,Helvetica,Arial,sans-serif"><rect width="%d" height="%d" fill="%s"/>\n',
     w, h, w, h, w, h, bg))
   f:write(table.concat(ops, "\n")); f:write("\n</svg>\n"); f:close()
+  for i = #shots, 1, -1 do if shots[i].name == name then table.remove(shots, i) end end   -- a re-shot replaces
   shots[#shots + 1] = { name = name, w = w, h = h, note = note or "" }
 end
 
@@ -341,21 +364,210 @@ do
   shot("fs_detail_runup", 800, 480, "x")
   W.view, W.detailKey, W.detailSel = "detail", "t2max", nil
   shot("std_detail_t2", 784, 294, "x")
+  if WM and WM.wm then
+    local APP_M = WM
+    local WM = WM.wm
+    -- 4.0 detail redraw with a timeline: a made-up 12-minute trace for the last flight
+    local rep = WM.report()
+    local tr = { n = 0, t = {}, rpm = {}, t1 = {}, t2 = {}, volt = {}, vfr24 = {}, vfr9 = {}, rssi24 = {}, rssi9 = {}, eng = {} }
+    for i = 1, 300 do
+      local s = i * 2.4
+      local warm = math.min(1, s / 300)
+      tr.n = i
+      tr.t[i] = s
+      tr.rpm[i] = (i % 25 < 8) and 6650 or 3100
+      tr.t1[i] = 150 + 72 * warm + (i % 7)
+      tr.t2[i] = 150 + 140 * warm + (i % 9) + ((i > 200 and i < 240) and 8 or 0)
+      tr.volt[i], tr.eng[i] = 7.9, 1
+      tr.vfr24[i], tr.vfr9[i], tr.rssi24[i], tr.rssi9[i] = false, false, false, false
+    end
+    WM.S.traceCache, WM.S.detailCache = { ts = rep.ts, trace = tr, counted = 150 }, nil
+    for _ = 1, 4 do REG.wakeup(W) end
+    shot("std_detail_t2_trace", 784, 294, "4.0 detail with a timeline (made-up trace)")
+    W.detailSel = nil
+    shot("fs_detail_t2_trace", 800, 480, "4.0 detail at full screen (made-up trace)")
+    W.view, W.detailKey, W.detailSel = "detail", "t1max", nil
+    for _ = 1, 4 do REG.wakeup(W) end
+    shot("std_detail_t1_trace", 784, 294, "4.0 detail, a normal reading")
+    -- 4.0: full-throttle RPM right after the upgrade marker: one line where the bars go
+    if APP_M and APP_M.wmh then
+      local Hh = APP_M.wmh
+      Hh.addRow(Hh.sensorLine(os.time() - 86400 * 30, "ftRpm", "4.0 full-throttle rule"))   -- before every flight shown: as on the radio after the upgrade
+      WM.S.detailCache, WM.S.reportCache = nil, nil
+      W.view, W.detailKey, W.detailSel = "detail", "ftRpm", nil
+      for _ = 1, 4 do REG.wakeup(W) end
+      shot("std_detail_ft_relearn", 784, 294, "4.0 detail, full-throttle RPM relearning (no bars yet)")
+      W.detailSel = nil
+      for _ = 1, 2 do REG.wakeup(W) end
+      shot("fs_detail_ft_relearn", 800, 480, "4.0 detail, full-throttle RPM relearning at full screen")
+    end
+    -- 4.6.0: a reading's page with other planes on the radio
+    local idx = CORE.S.index
+    for q, pl in ipairs({ { "M2", "CARF EXTRA 330", 278, 304 }, { "M3", "PITTS", 241, 262 }, { "M4", "AJ SLICK 230", 233, 251 } }) do
+      local out = {}
+      for i = 1, 8 do
+        out[#out + 1] = wmRow(ts[i] - q * 1000, { dur = 400, t1 = pl[3] + i % 5, t2 = pl[4] + i % 4, ru = 7120 + i * 5, ft = 7380 + i * 7,
+          sag = 0.26, vfr24 = 82, vfr9 = 83, r24 = 41, r9 = 46 }, words())
+      end
+      FS[DATA .. pl[1] .. "_wm.csv"] = table.concat(out)
+      idx[#idx + 1] = { key = pl[1], file = pl[1] .. ".bin", rxid = "", name = pl[2], created = "", v1 = "" }
+    end
+    WM.S.others, WM.S.detailCache = nil, nil
+    for _, k in ipairs({ "t2max", "runup" }) do
+      W.view, W.detailKey = "detail", k
+      for _, sz in ipairs({ { "std", 784, 294 }, { "fs", 800, 480 } }) do
+        for _ = 1, 2 do                                -- first: the size reaches wakeup
+          shot(sz[1] .. "_others_" .. k, sz[2], sz[3], "4.6 a reading with the other planes")
+          for _ = 1, 200 do REG.wakeup(W) end
+        end
+        shot(sz[1] .. "_others_" .. k, sz[2], sz[3], "4.6 a reading with the other planes")
+      end
+    end
+    for q = 2, 4 do table.remove(idx) FS[DATA .. "M" .. q .. "_wm.csv"] = nil end
+    WM.S.others, WM.S.detailCache = nil, nil
+    W.view = "home"
+  end
   W.view = "home"
   local LV = { ["LEFT TEMP"] = 221, ["RIGHT TEMP"] = 268, ["ENGINE RPM"] = 6290, ["RxBatt"] = 7.9 }
   for k, n in pairs({ rpm = "ENGINE RPM", t1 = "LEFT TEMP", t2 = "RIGHT TEMP", volt = "RxBatt" }) do
     STORE["wmSrc_" .. k] = { name = function() return n end, value = function() return LV[n] end, unit = function() return 22 end, state = function() return true end }
   end
-  STORE.wmLive = SWITCH
   SW.on = true
   freshBoot()
   for _ = 1, 20 do REG.wakeup(W) end
-  shot("std_live", 784, 294, "x")
-  shot("fs_live", 800, 480, "x")
-  DARK = false
-  shot("std_live_day", 784, 294, "x")
-  DARK = true
-  STORE.wmLive = nil
+  -- 4.1 (W-25 to W-29): the phase screens, each forced on and prepared by wakeups
+  if WM and WM.wmph and WM.wm then   -- 4.x builds only (the 3.1.0 baseline run has no WM)
+    local PH, c = WM.wmph, WM.wm.cfg()
+    local OFF = { state = function() return false end, name = function() return "SA" end }
+    local ON = { state = function() return true end, name = function() return "SB" end }
+    -- the tracker samples five times a second by os.clock: a clock that steps with each wakeup
+    local realClock, ck = os.clock, 1000
+    os.clock = function() return ck end
+    SHOT_STEP = function() ck = ck + 2 end
+    -- a model picture (lcd.drawBitmap drawn as a placeholder: sky, ground, a plane shape)
+    local realBitmap, realLoad, realDraw = model.bitmap, lcd.loadBitmap, lcd.drawBitmap
+    model.bitmap = function() return "skywing.png" end
+    lcd.loadBitmap = function(f)
+      if f ~= "/bitmaps/models/skywing.png" then return { width = function() return 0 end, height = function() return 0 end } end
+      return { width = function() return 300 end, height = function() return 280 end }
+    end
+    lcd.drawBitmap = function(x, y, bmp, w, h)
+      lcd.color(lcd.RGB(142, 197, 234)) lcd.drawFilledRectangle(x, y, w, h)
+      lcd.color(lcd.RGB(59, 107, 58)) lcd.drawFilledRectangle(x, y + h - math.floor(h * 0.16), w, math.floor(h * 0.16))
+      local cx, cy, s2 = x + w // 2, y + math.floor(h * 0.45), math.min(w, h) / 220
+      lcd.color(lcd.RGB(217, 84, 43))
+      lcd.drawFilledRectangle(math.floor(cx - 80 * s2), math.floor(cy - 8 * s2), math.floor(160 * s2), math.floor(16 * s2))
+      lcd.drawFilledRectangle(math.floor(cx + 4 * s2), math.floor(cy - 80 * s2), math.floor(16 * s2), math.floor(160 * s2))
+    end
+    PH.P.pic, PH.P.picTried = nil, nil
+    local realTick = PH.tick
+    PH.tick = function(now)           -- the phase and the power are set by each shot; the colours are the app's own
+      local phase, power, eng, by = PH.P.phase, PH.P.power, PH.P.engClock, PH.P.byTimer
+      PH.P.phase = "start"           -- an idle tracker would end the Flight
+      realTick(now)
+      PH.P.phase, PH.P.power, PH.P.engClock, PH.P.byTimer = phase, power, eng, by
+    end
+    local function phaseShots(name, phase, note)
+      PH.P.phase, W.peek = phase, nil
+      W.view = "home"
+      for _, sz in ipairs({ { "std", 784, 294 }, { "fs", 800, 480 } }) do
+        shot(sz[1] .. "_" .. name, sz[2], sz[3], note)     -- first: the size reaches wakeup
+        for _ = 1, 30 do ck = ck + 0.1 REG.wakeup(W) end
+        shot(sz[1] .. "_" .. name, sz[2], sz[3], note)
+      end
+    end
+    -- Start: power on, ignition switch still killing (Ignition off)
+    PH.P.power, c.kill = true, ON
+    phaseShots("phase_start", "start", "Start: power on, ignition off")
+    c.kill = OFF
+    phaseShots("phase_start_ready", "start", "4.1 Start: ready to start")
+    DARK = false
+    phaseShots("phase_start_day", "start", "4.1 Start, day")
+    DARK = true
+    PH.P.power, c.kill = nil, nil
+    phaseShots("phase_start_notset", "start", "4.1 Start: no ignition switch, telemetry unknown")
+    PH.P.power, c.kill = false, ON
+    phaseShots("phase_start_nosignal", "start", "4.5 Start: no telemetry (OFF, No signal)")
+    DARK = false
+    phaseShots("phase_start_nosignal_day", "start", "4.5 Start, day: no telemetry")
+    DARK = true
+    PH.P.power, c.kill = true, OFF
+    -- 4.2.0: no Warm-up; Start carries the temps, the voltage and the RPM
+    -- the engine running 3 min 10 s (the tracker is idle here: its answer is forced)
+    local realRun = WM.wmf.engineRunning
+    WM.wmf.engineRunning = function() return (LV["ENGINE RPM"] or 0) > 0 end
+    PH.P.engClock = ck - 190
+    LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 1910, 214, 222
+    phaseShots("phase_start_running", "start", "4.2 Start: engine running, warm")
+    LV["LEFT TEMP"], LV["RIGHT TEMP"] = 120, 135
+    phaseShots("phase_start_cold", "start", "4.2 Start: engine running, cold")
+    LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"], LV["RxBatt"] = 6840, 352, 381, 7.2
+    phaseShots("phase_start_hot_vlow", "start", "4.2 Start: hot cylinder 2, battery very low (red)")
+    DARK = false
+    phaseShots("phase_start_hot_vlow_day", "start", "4.2 Start, day: hot, very low")
+    DARK = true
+    LV["RxBatt"] = 7.9
+    WM.wmf.engineRunning, PH.P.engClock = realRun, nil
+    LV["ENGINE RPM"], LV["LEFT TEMP"], LV["RIGHT TEMP"] = 5210, 228, 271
+    phaseShots("phase_flight_notimer", "flight", "4.1 Flight, no timer chosen")
+    local left = 222
+    local realGet = model.getTimer
+    model.getTimer = function(i)
+      return { value = function() return left end, direction = function() return -1 end, start = function() return 300 end,
+               name = function() return "Flight" end }
+    end
+    c.timer = 1
+    phaseShots("phase_flight_green", "flight", "4.1 Flight: time left")
+    left = 52
+    phaseShots("phase_flight_yellow", "flight", "4.1 Flight: land soon")
+    left = -15
+    phaseShots("phase_flight_red", "flight", "4.1 Flight: over time")
+    DARK = false
+    phaseShots("phase_flight_red_day", "flight", "4.1 Flight: over time, day")
+    DARK = true
+    left = 222
+    c.tank = 1000
+    local used = 360
+    c.fuel = { name = function() return "Fuel" end, value = function() return used end, unit = function() return 77 end }
+    phaseShots("phase_flight_fuel", "flight", "4.6 Flight: the time and the fuel")
+    used = 760
+    phaseShots("phase_flight_fuel_low", "flight", "4.6 Flight: fuel low")
+    used, left = 880, 40
+    phaseShots("phase_flight_fuel_critical", "flight", "4.6 Flight: fuel critical, land soon")
+    left, used = 4271, 360
+    phaseShots("phase_flight_fuel_hour", "flight", "4.6 Flight: over an hour left, with fuel")
+    used = nil
+    phaseShots("phase_flight_nofuel", "flight", "4.6 Flight: no fuel data")
+    model.getTimer = realGet
+    c.fuel, c.tank, c.timer = nil, 0, 0
+    PH.P.power, c.kill = true, OFF
+    LV["ENGINE RPM"] = 0
+    LV["RxBatt"] = 7.5
+    phaseShots("phase_start_lowbatt", "start", "4.2 Start: plane battery low (yellow)")
+    LV["RxBatt"] = 6.9
+    phaseShots("phase_flight_vlow", "flight", "4.2 Flight: plane battery very low (red tile)")
+    LV["RxBatt"] = 7.5
+    phaseShots("phase_flight_low", "flight", "4.2 Flight: plane battery low (yellow tile)")
+    LV["RxBatt"] = 7.9
+    LV["ENGINE RPM"] = 6290
+    PH.P.phase = "report"
+    phaseShots("phase_report", "report", "4.1 Report under the phase strip")
+    PH.P.power, c.kill = nil, nil
+    SHOT_STEP = nil
+    os.clock, model.bitmap, lcd.loadBitmap, lcd.drawBitmap = realClock, realBitmap, realLoad, realDraw
+    PH.tick = realTick
+  else
+    -- the 3.1.0 baseline run: its live screen, as before 4.1 (qa/snapshots/wingman-3.1.0)
+    STORE.wmLive = SWITCH
+    freshBoot()
+    for _ = 1, 20 do REG.wakeup(W) end
+    shot("std_live", 784, 294, "x")
+    shot("fs_live", 800, 480, "x")
+    DARK = false
+    shot("std_live_day", 784, 294, "x")
+    DARK = true
+    STORE.wmLive = nil
+  end
   SW.on = false
   freshBoot()
   for _ = 1, 20 do REG.wakeup(W) end

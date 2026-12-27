@@ -225,7 +225,7 @@ if grep -q 'wmLayout' "$ST/scripts/Wingman/wm_host.lua"; then
   done
   note "layout stored, then read back by the shipped files after a reload: $(LAYOUT_ROW ocr-layout-kept)"
   [ "$(LAYOUT_ROW ocr-layout-kept)" = "split screen" ] || FAILS="$FAILS split-screen-not-kept"
-fi
+else FAILS="$FAILS no-layout-setting"; fi
 qa/sim/page_check.sh "$ET" $PORT "$ST" "$OUT/model-full.json" "$OUT" to > "$OUT/page-to.txt" 2>&1 || FAILS="$FAILS paging-leaves-marks"
 note "paging, to: $(tail -4 "$OUT/page-to.txt" | tr '\n' ' ')"
 $RUN getLog --port $PORT > "$OUT/log-page.json" 2>&1

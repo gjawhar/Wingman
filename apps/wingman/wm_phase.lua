@@ -199,6 +199,7 @@ function ph.tick(now)
     if P.key ~= nil then setPhase("start", "model") end
     P.key, P.pic, P.picTried, P.name = k, nil, nil, nil
     P.fuelUsed, P.fuelAt, P.fuelHist, P.runFresh = nil, nil, nil, nil
+    if P.d then P.d.hot1, P.d.hot2 = nil, nil end
     LOW.on, LOW.since, VLOW.on, VLOW.since = false, nil, false, nil
   end
   local tnow = os.clock()
@@ -673,7 +674,7 @@ local function splitLayout(w, h, top, tall, n)
     local x, y = 12 + ((i - 1) % cols) * (tw + gap), y0 + ((i - 1) // cols) * (th + gap)
     local nx, ny, nh, nw = x + 158, y + 16, th - 32, tw - 192
     if rows == 1 then
-      local lab = tall and 44 or 32                 -- the label's room above the number
+      local lab = tall and 44 or 38                 -- the label's room above the number
       nh = math.min((tw - 40) * 10 // 27, th - lab - 16)
       nx, ny, nw = x + 14, y + lab + (th - lab - 14 - nh) // 2, tw - 22
     end
@@ -683,38 +684,43 @@ local function splitLayout(w, h, top, tall, n)
   return S
 end
 
--- One reading's digits: made again only when the number shown changes, and two at most in
--- one wakeup (about 1.5k instructions each, 4f); the rest wait for the next one (S.owed).
-local function splitNumber(S, i, k, text)
-  local t = S[i]
-  if t.g and t.k == k then return end
-  if S.left <= 0 then S.owed = true return end
-  S.left, S.made = S.left - 1, (S.made or 0) + 1
-  t.k = k
-  t.g = bigNumber(SPLIT[i], t.nx, t.ny, t.nh, t.nw, k and text(k) or "--")
-end
-local function voltText(k) return string.format("%.1f", k / 10) end
-
 -- Over the limit at once; back only 3 degrees under it, so a temp sitting on the limit
 -- doesn't blink the whole box (as the voltage did, 4.3.1).
 local function tooHot(was, v, lim) return v ~= nil and (v > lim or (was == true and v > lim - 3)) end
 
-local function prepareSplit(d, w, h, top, tall)
+-- The readings' digits: a number is made again only when it changes, and two numbers at most
+-- in one wakeup, the big one included (about 1.5k instructions each, 4f). The rest wait for
+-- the next wakeup (S.owed), which starts with them, so no reading can keep another waiting.
+local function prepareSplit(d, w, h, top, tall, big)
   local n = d.cyl == 2 and 4 or 3
   local S = splitLayout(w, h, top, tall, n)
   d.split = S
+  if d.hotLim ~= d.lim then d.hotLim, d.hot1, d.hot2 = d.lim, nil, nil end
   d.hot1, d.hot2 = tooHot(d.hot1, d.t1, d.lim), n == 4 and tooHot(d.hot2, d.t2, d.lim)
-  S.left, S.owed = 2, nil
-  splitNumber(S, 1, d.t1 and math.floor(d.t1 + 0.5), tostring)
-  if n == 4 then splitNumber(S, 2, d.t2 and math.floor(d.t2 + 0.5), tostring) end
-  -- the RPM moves all the time: new digits once a second, or at a step of 100 (as the page
-  -- repaints), not five times a second (garbage, the flight's memory peak: 4f)
-  local r, t, at = d.rpm and math.floor(d.rpm / 10 + 0.5) * 10, S[n - 1], os.clock()
-  if not (r and t.k) or not t.at or at < t.at or at - t.at >= 1 or math.abs(r - t.k) >= 100 then
-    splitNumber(S, n - 1, r, rpmText)
-    if t.k == r then t.at = at end
+  local g, at = P.flightDigits, os.clock()
+  local left, first = (g and g.str == big) and 2 or 1, S.owed or 1
+  S.owed = nil
+  for q = 0, n - 1 do
+    local i = (first - 1 + q) % n + 1
+    local t, k = S[i], nil
+    if i == n then k = d.rxv and math.floor(d.rxv * 10 + 0.5)
+    elseif i == n - 1 then
+      -- the RPM moves all the time: new digits once a second, or at a step of 100 (as the
+      -- page repaints), not five times a second (garbage, the flight's memory peak: 4f)
+      k = d.rpm and math.floor(d.rpm / 10 + 0.5) * 10
+      if k and t.k and t.at and at >= t.at and at - t.at < 1 and math.abs(k - t.k) < 100 then k = t.k end
+    else
+      k = i == 1 and d.t1 or i == 2 and d.t2 or nil
+      k = k and math.floor(k + 0.5)
+    end
+    if t.g == nil or t.k ~= k then
+      if left > 0 then
+        left, S.made, t.k, t.at = left - 1, (S.made or 0) + 1, k, at
+        t.g = bigNumber(SPLIT[i], t.nx, t.ny, t.nh, t.nw,
+          k == nil and "--" or i == n and string.format("%.1f", k / 10) or i == n - 1 and rpmText(k) or tostring(k))
+      elseif not S.owed then S.owed = i end
+    end
   end
-  splitNumber(S, n, d.rxv and math.floor(d.rxv * 10 + 0.5), voltText)
   return S
 end
 
@@ -847,9 +853,9 @@ function ph.prepare(widget, now)
     local unitW = unit and draw.measure(tall and "xl" or "l", unit) + 8 or 0
     local dy = top + (tall and 52 or 40)
     if c.layout == 2 then
-      local S = prepareSplit(d, w, h, top, tall)
+      local S = prepareSplit(d, w, h, top, tall, big)
       mw, dh, dy = math.floor((w - 24) * 0.66), S.dh, S.dy
-    else d.split = nil end
+    else d.split, d.hot1, d.hot2 = nil, nil, nil end
     local g = bigNumber("flightDigits", 30, dy, dh, mw - 36 - unitW, big)
     if d.split then
       -- the words go right of the number: the largest font that fits
@@ -861,9 +867,9 @@ function ph.prepare(widget, now)
         if draw.measure(d.wordF, label) > room then d.wordF = "std" end
         if draw.measure(d.wordF, label) > room then d.wordF = "s" end
       end
-      if sub ~= d.subFor then
+      if sub ~= d.subFor or tall ~= d.subTall then
         -- "Flow 28 ml/min, about 12 min": two lines on the full page
-        d.subFor = sub
+        d.subFor, d.subTall = sub, tall
         local a, b
         if sub and tall then a, b = string.match(sub, "^(.-), (.+)$") end
         d.sub1, d.sub2 = a or sub, b

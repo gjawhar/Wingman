@@ -36,16 +36,6 @@ end
 
 local function inside(b, x, y) return x >= b.x and x < b.x + b.w and y >= b.y and y < b.y + b.h end
 
-local function clockText(ts)
-  ts = math.floor(ts or 0)
-  local h = tonumber(os.date("%H", ts))
-  local m = os.date("%M", ts)
-  local suffix = h >= 12 and "PM" or "AM"
-  h = h % 12
-  if h == 0 then h = 12 end
-  return h .. ":" .. m .. " " .. suffix
-end
-
 -- ---------------------------------------------------------------- home mark
 
 -- The home screen's Flight report button, right edge at xr: the result mark (square
@@ -110,41 +100,21 @@ function scr.drawLastFlight() return nil end
 -- ---------------------------------------------------------------- report
 
 -- 3.1 (Gihad, 2026-12-14): with Wingman on, the Report is the home page, one font size
--- bigger than before, no hint line, no Back button. A count tile (Today, Lifetime)
--- opens the counter page with the month and year and the chart.
+-- bigger than before, no hint line, no Back button. 4.6.0 (Gihad, 2026-12-27: "Flights
+-- today is much more important than lifetime"; the alarms are on Start): the flights today
+-- large, the result, Lifetime small. A problem with the counter or the card takes a line of
+-- its own there.
 -- Two arrangements, picked by the slot's height:
---   panel (standard layout, ~784 x 294-314): a narrow left panel (flight, result, time,
---     limits, the count tile) beside the table;
---   band (Ethos full-screen layout, ~800 x 480): the panel's facts in a band across the
+--   panel (standard layout, ~784 x 294-314): a narrow left panel beside the table;
+--   band (Ethos full-screen layout, ~800 x 480): the same facts in a band across the
 --     top, so the table gets the whole width and the larger font.
 -- Full metric names when they fit, the short ones ("Cyl 1 max temp") when not.
 -- Everything is measured once per report and slot size (reportLayout), never in a
 -- warm paint.
 
 local PANEL_X, PANEL_W = 14, 136
-local TILE_H = 96
 local BAND_MIN_H = 400            -- this tall or more: the band arrangement
-local BAND_TILE_W, BAND_TILE_H = 164, 74
-
-local function durText(sec)
-  sec = math.floor((sec or 0) + 0.5)
-  if sec < 60 then return sec .. " s" end
-  if sec >= 3600 then return math.floor(sec / 3600) .. " h " .. math.floor(sec % 3600 / 60) .. " min" end
-  return math.floor(sec / 60) .. " min " .. (sec % 60) .. " s"
-end
-
--- "Landed 4:31 PM" and "6 min 37 s" (Gihad, 2026-12-14: "4:31 PM - 6:37" read as two clock
--- times). Another day puts the date on the second line.
-local function whenLines(rep, now)
-  local ts = rep.ts and math.floor(rep.ts) or nil
-  if not ts then return "", durText(rep.dur) end
-  local d = os.date("%Y-%m-%d", ts)
-  local dur = durText(rep.dur)
-  if d ~= os.date("%Y-%m-%d", now) then
-    dur = tonumber(string.sub(d, 6, 7)) .. "/" .. tonumber(string.sub(d, 9, 10)) .. ", " .. dur
-  end
-  return "Landed " .. clockText(ts), dur
-end
+local BAND_H = 64
 
 local function resultSquare(rep, p)
   local sq = nil
@@ -202,48 +172,13 @@ local function reportLayout(rep, w, h)
   L.headFont = L.band and "s" or "xs"
   local _, headH = draw.measure(L.headFont, "0")
   if L.band then
-    -- the band: Flight / number | result | landed + duration | limits | count tile
-    local _, xsH = draw.measure("xs", "0")
-    local numW, numH = draw.measure("xxl", tostring(rep.number or "--"))
-    L.bandH = math.max(8 + xsH + 4 + numH + 14, 8 + BAND_TILE_H + 12)
-    L.tableX = 14
-    L.numY = 8 + xsH + 4
-    L.resX = 14 + numW + 18
-    local _, bH = draw.measure("b", "0")
-    L.resY = L.numY + math.floor((numH - bH) / 2)
-    L.resSq = L.resY + math.floor((bH - 11) / 2)
-    L.resF = "b"
-    local x = L.resX + 17 + draw.measure("b", rep.result or "") + 24
-    L.tile = { x = w - 12 - BAND_TILE_W, y = 8, w = BAND_TILE_W, h = BAND_TILE_H }
-    local l1, l2 = whenLines(rep, os.time())
-    if rep.empty then l1, l2 = rep.landed, rep.learning end
-    local lim = string.format("%d%s limit", math.floor((rep.tempLimit or 0) + 0.5), rep.tempC and "°C" or "°F")
-      .. ((rep.limitTemp or rep.limitVolt) and " reached" or "")
-    for _, f in ipairs({ "std", "s" }) do
-      local ww = math.max(draw.measure(f, l1), draw.measure(f, l2))
-      local lw = draw.measure(f, lim)
-      if x + ww + 24 + lw <= L.tile.x - 10 or f == "s" then
-        L.infoF, L.whenX, L.limX = f, x, x + ww + 24
-        break
-      end
-    end
-    local _, iH = draw.measure(L.infoF, "0")
-    L.whenY1 = math.max(8, math.floor((L.bandH - 4 - iH - 6 - iH) / 2))
-    L.whenY2 = L.whenY1 + iH + 6
+    L.bandH, L.tableX = BAND_H, 14
     L.headY = L.bandH + 6
     L.top = L.headY + headH + 10
   else
     L.tableX = 166
     L.headY = 4
     L.top = L.headY + headH + 6
-    L.tile = { x = PANEL_X - 4, y = h - TILE_H - 6, w = PANEL_W + 4, h = TILE_H }
-    -- 4.1: under the phase strip the panel is 34 px shorter; the limits go on one XS line
-    -- ("Limits 375°F, 7.2 V", copy) so they stay clear of the count tile
-    if L.tile.y < 192 then
-      local deg = rep.tempC and "°C" or "°F"
-      L.compactLim = draw.fit("Limits " .. string.format("%d%s", math.floor(rep.tempLimit + 0.5), deg) .. ", "
-        .. string.format("%.1f V", rep.voltLimit), PANEL_W + 4, "xs")   -- fitted here, never in paint
-    end
   end
   local avail = h - L.top - 2
   L.pitch = n > 0 and math.floor(avail / n) or 26
@@ -262,52 +197,49 @@ local function reportLayout(rep, w, h)
   return L
 end
 
-local function focusFrame(b, p, on)
-  if on then
-    draw.round(b.x, b.y, b.w, b.h, 8, p.acc)
-    draw.round(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 6, p.tile)
-  else
-    draw.round(b.x, b.y, b.w, b.h, 8, p.tile)
-  end
-end
-
--- The mini counter (W-13): Today and Lifetime, with the counter's own status on the
--- last line in its short form (3.1.0: "Flight count >"). It opens nothing.
--- wide: the band's tile, the two counts side by side.
-local function countTile(b, p, selected, lite, wide)
-  focusFrame(b, p, selected)
-  if lite then return end
-  local v = core.cachedView(os.time())
+-- The top line's texts and places (4.6.0): the flights today, the result, Lifetime, and a
+-- problem in the counter's own words. Made again only when one of them changed, in wakeup;
+-- a paint makes them itself only on the frame that finds them changed.
+local function topLine(rep, L)
+  local now = os.time()
+  local v = core.cachedView(now)
   local sc = scr.screen
-  local x, xr = b.x + 12, b.x + b.w - 12
-  local todayCol = sc and sc.todayColor(v, p) or p.text
-  local today = v.ready and tostring(v.today or 0) or "--"
-  local life = v.ready and tostring(v.lifetime or 0) or "--"
-  if wide then
-    local x2 = b.x + math.floor(b.w * 0.4)
-    draw.label(x, b.y + 8, "Today", p)
-    draw.text(x, b.y + 24, today, todayCol, "lb")
-    draw.label(x2, b.y + 8, "Lifetime", p)
-    draw.text(x2, b.y + 24, life, p.text, "lb")
-  else
-    draw.label(x, b.y + 12, "Today", p)
-    draw.textRight(xr, b.y + 4, today, todayCol, "lb")
-    draw.label(x, b.y + 44, "Lifetime", p)
-    draw.textRight(xr, b.y + 36, life, p.text, "lb")
-  end
-  local kind, text, extra = nil, nil, nil
+  local today, life = v.ready and v.today or nil, v.ready and v.lifetime or nil
+  local T = L.T
+  if T and T.at == now and T.today == today and T.life == life then return T end   -- the status words: once a second
+  local kind, text, short
   if sc then
-    local ok, k, t, e = pcall(sc.status, v, core.counter(), core.cfg())
-    if ok then kind, text, extra = k, t, e end
+    local ok, k, t, s = pcall(sc.status, v, core.counter(), core.cfg())
+    if ok and (k == "bad" or k == "warn") then kind, text, short = k, t, s end
   end
-  local line = (type(extra) == "string" and extra) or text or ""
-  local col = p.sub
-  if kind == "counting" then line, col = text, p.warn
-  elseif kind == "just" then col = p.acc
-  elseif kind == "bad" then col = p.bad
-  elseif kind == "warn" then col = p.warn
-  elseif kind == "note" then line, col = text, p.text end
-  draw.text(x, b.y + b.h - 22, line, col, "xs", b.w - 24)
+  local warn = type(short) == "string" and short or text
+  if T and T.today == today and T.life == life and T.warn == warn then T.at = now return T end
+  T = { at = now, today = today, life = life, warn = warn, bad = kind == "bad" }
+  T.n = today and tostring(today) or "--"
+  T.word = today == 1 and "flight today" or "flights today"
+  T.lifeS = "Lifetime " .. (life and tostring(life) or "--")
+  T.result = rep.result or ""
+  T.learn = rep.empty and rep.learning ~= "" and rep.learning or nil
+  if L.band then
+    T.wordX = 14 + draw.measure("xxl", T.n) + 10
+    T.resX = math.max(T.wordX + draw.measure("std", T.word) + 60, 236)
+    T.resF = "lb"
+    local resEnd = T.resX + 26 + draw.measure("lb", T.result)
+    T.learnX = resEnd + 16
+    if T.learn then resEnd = T.learnX + draw.measure("s", T.learn) end
+    if warn then T.warnS = draw.fit(warn, L.w - 14 - resEnd - 20, "s") end
+  else
+    -- the panel is narrow: a smaller font before a word is cut
+    T.resF = "b"
+    for _, f in ipairs({ "b", "sb", "xsb" }) do
+      T.resF = f
+      if draw.measure(f, T.result) <= PANEL_W - 17 then break end
+    end
+    T.result = draw.fit(T.result, PANEL_W - 17, T.resF)
+    if warn then T.warnS = draw.fit(warn, PANEL_W, "xs") end
+  end
+  L.T = T
+  return T
 end
 
 -- 4.1 (4f): the Report's layout is measured in wakeup, under the phase strip, so the
@@ -318,7 +250,9 @@ function scr.prepareReport(widget)
   local rep = wm.S.reportCache and wm.report()
   if not rep then return end
   local top = M.wmph.stripLayout(w, h >= 400).h + 8
-  reportLayout(rep, w, h - top)
+  local L = reportLayout(rep, w, h - top)
+  local was = L.T
+  if topLine(rep, L) ~= was and was then widget.wantPaint = true lcd.invalidate() end
 end
 
 local function paintReport(widget, w, h, p)
@@ -342,44 +276,30 @@ local function paintReport(widget, w, h, p)
     if sel == i then draw.round(L.tableX - 6, y - 3, w - L.tableX - 2, L.rowH - 1, 4, p.tile) end
     square(L.colStatus, y + L.sqOff, colour(p, r.colour))
   end
-  countTile(L.tile, p, false, lite, L.band)
   if L.band then draw.rect(12, L.bandH - 4, w - 24, 1, p.grid)
   else draw.rect(L.tableX - 12, 8, 1, h - 16, p.grid) end
   if lite then return end
+  local T = topLine(rep, L)
   local sq = resultSquare(rep, p)
-  local l1, l2
-  if rep.empty then l1, l2 = rep.landed, rep.learning else l1, l2 = whenLines(rep, os.time()) end
-  local deg = rep.tempC and "°C" or "°F"
-  local tl = string.format("%d%s", math.floor(rep.tempLimit + 0.5), deg) .. (rep.limitTemp and " reached" or "")
-  local vl = string.format("%.1f V", rep.voltLimit) .. (rep.limitVolt and " reached" or "")
+  local dayCol = (T.today or 0) > 0 and p.acc or T.today and p.text or p.sub
+  local resCol = sq and p.text or p.sub
+  local warnCol = T.bad and p.bad or p.warn
   if L.band then
-    draw.text(14, 8, "Flight", p.sub, "xs")
-    draw.number(14, L.numY, rep.number, { "xxl", "xl" }, L.resX - 30, p.text, true)
-    if sq then square(L.resX, L.resSq, sq) draw.text(L.resX + 17, L.resY, rep.result, p.text, L.resF)
-    else draw.text(L.resX, L.resY, rep.result, p.sub, L.resF) end
-    local c1 = p.text
-    if l1 == "" then l1, l2, c1 = l2, "", p.sub end
-    draw.text(L.whenX, L.whenY1, l1, c1, L.infoF)
-    draw.text(L.whenX, L.whenY2, l2, p.sub, L.infoF)
-    draw.text(L.limX, L.whenY1, tl .. (rep.limitTemp and "" or " limit"), rep.limitTemp and p.bad or p.text, L.infoF)
-    draw.text(L.limX, L.whenY2, vl .. (rep.limitVolt and "" or " limit"), rep.limitVolt and p.bad or p.text, L.infoF)
+    draw.text(14, 2, T.n, dayCol, "xxl")
+    draw.text(T.wordX, 20, T.word, p.text, "std")
+    if sq then draw.rect(T.resX, 24, 16, 16, sq) end
+    draw.text(T.resX + (sq and 26 or 0), 18, T.result, resCol, "lb")
+    if T.learn then draw.text(T.learnX, 24, T.learn, p.sub, "s") end
+    draw.textRight(w - 14, T.warnS and 8 or 24, T.lifeS, p.sub, "s")
+    if T.warnS then draw.textRight(w - 14, 34, T.warnS, warnCol, "s") end
   else
-    draw.text(PANEL_X, 6, "Flight", p.sub, "xs")
-    draw.number(PANEL_X, 20, rep.number, { "xl", "lb" }, PANEL_W, p.text, true)
-    if sq then square(PANEL_X, 66, sq) draw.text(PANEL_X + 17, 62, rep.result, p.text, "sb", PANEL_W - 17)
-    else draw.text(PANEL_X, 62, rep.result, p.sub, "sb", PANEL_W) end
-    local c1 = p.text
-    if l1 == "" then l1, l2, c1 = l2, "", p.sub end   -- no landed line yet: the next one moves up
-    draw.text(PANEL_X, 88, l1, c1, "s", PANEL_W)
-    draw.text(PANEL_X, 107, l2, p.sub, "s", PANEL_W)
-    if L.compactLim then
-      -- copy: one XS line, the approved "Limits" kept; red when either limit was reached
-      draw.text(PANEL_X, 132, L.compactLim, (rep.limitTemp or rep.limitVolt) and p.bad or p.text, "xs")
-    else
-      draw.text(PANEL_X, 134, "Limits", p.sub, "xs")
-      draw.text(PANEL_X, 150, tl, rep.limitTemp and p.bad or p.text, "s", PANEL_W)
-      draw.text(PANEL_X, 170, vl, rep.limitVolt and p.bad or p.text, "s", PANEL_W)
-    end
+    draw.text(PANEL_X, 2, T.n, dayCol, "xxl")
+    draw.text(PANEL_X, 56, T.word, p.text, "s")
+    if sq then square(PANEL_X, 108, sq) end
+    draw.text(PANEL_X + (sq and 17 or 0), T.resF == "b" and 100 or 104, T.result, resCol, T.resF)
+    if T.learn then draw.text(PANEL_X, 128, T.learn, p.sub, "s", PANEL_W) end
+    if T.warnS then draw.text(PANEL_X, h - 48, T.warnS, warnCol, "xs") end
+    draw.text(PANEL_X, h - 26, T.lifeS, p.sub, "s", PANEL_W)
   end
   -- table
   if n == 0 then
@@ -420,7 +340,7 @@ end
 -- The smaller slots' screen is its own file, wm_small.lua (4.2.0, memory): loaded by the
 -- first wakeup of a widget in a smaller slot and kept; a full-page widget never loads it.
 scr.square, scr.shortLabel, scr.shortWord = square, shortLabel, shortWord
-scr.resultSquare, scr.whenLines = resultSquare, whenLines
+scr.resultSquare = resultSquare
 function scr.paintSmall(widget, w, h)
   if M.wmsmall then return M.wmsmall.paint(widget, w, h) end
   draw.begin()
@@ -433,7 +353,6 @@ end
 
 function scr.view(widget)
   if widget.full == false then widget.homeReport = false return "home" end   -- smaller slots: scr.paintSmall
-  if widget.view == "compare" then return "compare" end   -- W-24, opened from settings
   -- 4.1 (W-25, Gihad 2026-12-23): the full page follows the flight by phase. The live
   -- screen and its switch are gone (W-03, W-23); Start and Flight are (4.2.0: no Warm-up)
   -- wm_phase's screens, and the Report phase is the 4.0 Report under the phase strip
@@ -460,7 +379,6 @@ function scr.paint(widget, w, h, view)
   local p = draw.palette()
   if PHASE_VIEW[view] then
     M.wmph.paint(widget, w, h, view)
-    if core.cfg().border then lcd.color(p.grid) lcd.drawRectangle(0, 0, w, h) end
     return
   end
   draw.rect(0, 0, w, h, p.bg)
@@ -481,26 +399,12 @@ function scr.paint(widget, w, h, view)
     if measuring then widget.stripOwed = true widget.stripH, widget.stripX, widget.stripW = top, L.x, L.cw
     else M.wmph.strip(widget, w, h >= 400, p, "report", widget.lite == true) end
   elseif view == "detail" then paintDetail(widget, w, h, p)
-  elseif view == "compare" then
-    if M.wmcmp then M.wmcmp.paint(widget, w, h, p) else draw.text(18, 10, "Loading...", p.sub, "s") end
   else paintReport(widget, w, h, p) end
-  if core.cfg().border then
-    lcd.color(p.grid)
-    lcd.drawRectangle(0, 0, w, h)
-  end
 end
 
 local function openDetail(widget, key)
   widget.detailKey = key
-  widget.detailSel = nil
   widget.view = "detail"
-end
-
-local function nextChange(widget)
-  local d = widget.detailKey and wm.detail(widget.detailKey)
-  if not d or d.changeCount < 2 then return end
-  local i = d.changeIndex % d.changeCount + 1
-  openDetail(widget, d.changes[i])
 end
 
 -- Returns true when the event was used.
@@ -513,11 +417,6 @@ function scr.event(widget, category, value, x, y)
   local back = isKey and (value == KEY_EXIT_BREAK or value == KEY_RTN_BREAK)
   local right = isKey and value == KEY_ROTARY_RIGHT
   local left = isKey and value == KEY_ROTARY_LEFT
-  if view == "compare" then
-    if M.wmcmp then return M.wmcmp.event(widget, category, value, x, y) end
-    if back or isTouch then widget.view = "home" return true end
-    return false
-  end
   -- 4.1: a tap on the phase strip shows that phase for 10 s (W-25.6); on a phase screen a
   -- tap elsewhere does nothing (those screens have no buttons)
   if PHASE_VIEW[view] or view == "report" then
@@ -564,22 +463,9 @@ function scr.event(widget, category, value, x, y)
     return false
   end
   if view == "detail" then
-    if back then widget.view = "report" return true end
-    if right or left then
-      local d = widget.detailKey and wm.detail(widget.detailKey)
-      local hasNext = d and d.changeCount > 1 and d.changeIndex > 0
-      if hasNext then widget.detailSel = (widget.detailSel == 1) and 2 or 1 end
-      return true
-    end
-    if enter then
-      if widget.detailSel == 1 then nextChange(widget) else widget.view = "report" end
-      return true
-    end
-    if isTouch then
-      if widget.dBack and inside(widget.dBack, x, y) then widget.view = "report" return true end
-      if widget.dNext and inside(widget.dNext, x, y) then nextChange(widget) return true end
-      return true
-    end
+    -- Back is the only button (4.6.0: no "Next change"; tap another row on the Report)
+    if back or enter or (isTouch and widget.dBack and inside(widget.dBack, x, y)) then widget.view = "report" return true end
+    return (right or left or isTouch) and true or false
   end
   return false
 end

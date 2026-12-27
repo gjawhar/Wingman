@@ -181,6 +181,7 @@ local function shot(name, w, h, note)
   if APPM and APPM.wmph then                      -- 4.2.1: the phase screens are laid out for the size last painted
     REG.paint(W)
     APPM.wmph.P.prepAt = nil
+    if SHOT_STEP then SHOT_STEP() end             -- a full frame, not the lite one of a slide
     ops = {}
   end
   REG.wakeup(W)
@@ -400,54 +401,31 @@ do
       for _ = 1, 2 do REG.wakeup(W) end
       shot("fs_detail_ft_relearn", 800, 480, "4.0 detail, full-throttle RPM relearning at full screen")
     end
-    -- 4.0 Compare (W-24): the last 4 flights on setup 1 (new carb, 24x10), the rest
-    -- before any setup; a second plane with its own flights
-    local last4 = {}
-    for i = #ts - 3, #ts do last4[tostring(ts[i])] = true end
-    local out = {}
-    for line in FS[DATA .. "M1_wm.csv"]:gmatch("[^\n]+") do
-      out[#out + 1] = line
-      local t = line:match("^(%d+),flight,")
-      if t and last4[t] then out[#out + 1] = t .. ",fsetup,1" end
-    end
-    FS[DATA .. "M1_wm.csv"] = table.concat(out, "\n") .. "\n"
-    FS[DATA .. "M1_setups.csv"] = ts[#ts - 3] .. ",setup,1,GP-76,24,10,New carb\n"
-    local carf = {}
-    for i = 1, 8 do
-      carf[#carf + 1] = wmRow(ts[i], { dur = 400, t1 = 278 + i % 5, t2 = 304 + i % 4, ru = 7120 + i * 5, ft = 7380 + i * 7,
-        sag = 0.26, vfr24 = 82, vfr9 = 83, r24 = 41, r9 = 46 }, words())
-    end
-    FS[DATA .. "M2_wm.csv"] = table.concat(carf)
+    -- 4.6.0: a reading's page with other planes on the radio
     local idx = CORE.S.index
-    idx[#idx + 1] = { key = "M2", file = "carf.bin", rxid = "", name = "CARF EXTRA 330", created = "", v1 = "" }
-    WM.S.loadedKey, WM.S.setupKey, WM.S.loadTriedAt = nil, nil, nil
-    for _ = 1, 400 do REG.wakeup(W) if WM.S.loadedKey and WM.S.setupKey == CORE.S.key and not WM.S.sj then break end end
-    W.view, W.cmp = "compare", nil
-    for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
-    shot("std_compare_self", 784, 294, "4.0 Compare: this plane's setup vs its flights before any setup")   -- first: the size reaches wakeup
-    shot("std_compare_self", 784, 294, "4.0 Compare: this plane's setup vs its flights before any setup")
-    shot("fs_compare_self", 800, 480, "4.0 Compare at full screen")   -- first: the size reaches wakeup
-    shot("fs_compare_self", 800, 480, "4.0 Compare at full screen")
-    M_EVENT = true
-    REG.event(W, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
-    for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
-    shot("std_compare_other", 784, 294, "4.0 Compare: against another plane")   -- first: the size reaches wakeup
-    shot("std_compare_other", 784, 294, "4.0 Compare: against another plane")
-    shot("fs_compare_other", 800, 480, "4.0 Compare: another plane at full screen")   -- first: the size reaches wakeup
-    shot("fs_compare_other", 800, 480, "4.0 Compare: another plane at full screen")
-    W.view, W.cmp = "home", nil
-    table.remove(idx)
-    FS[DATA .. "M2_wm.csv"], FS[DATA .. "M1_setups.csv"] = nil, nil
-    -- nothing else to compare with: no setups and no other plane with a flight (copy E15)
-    WM.S.loadedKey, WM.S.setupKey, WM.S.setup, WM.S.loadTriedAt = nil, nil, nil, nil
-    for _ = 1, 400 do REG.wakeup(W) if WM.S.loadedKey and WM.S.setupKey == CORE.S.key and not WM.S.sj then break end end
-    W.view, W.cmp = "compare", nil
-    for _ = 1, 400 do REG.wakeup(W) if W.cmp and W.cmp.built then break end end
-    for _, sz in ipairs({ { "std", 784, 294 }, { "fs", 800, 480 } }) do
-      shot(sz[1] .. "_compare_empty", sz[2], sz[3], "4.0 Compare: nothing to compare with yet")   -- first: the size reaches wakeup
-      shot(sz[1] .. "_compare_empty", sz[2], sz[3], "4.0 Compare: nothing to compare with yet")
+    for q, pl in ipairs({ { "M2", "CARF EXTRA 330", 278, 304 }, { "M3", "PITTS", 241, 262 }, { "M4", "AJ SLICK 230", 233, 251 } }) do
+      local out = {}
+      for i = 1, 8 do
+        out[#out + 1] = wmRow(ts[i] - q * 1000, { dur = 400, t1 = pl[3] + i % 5, t2 = pl[4] + i % 4, ru = 7120 + i * 5, ft = 7380 + i * 7,
+          sag = 0.26, vfr24 = 82, vfr9 = 83, r24 = 41, r9 = 46 }, words())
+      end
+      FS[DATA .. pl[1] .. "_wm.csv"] = table.concat(out)
+      idx[#idx + 1] = { key = pl[1], file = pl[1] .. ".bin", rxid = "", name = pl[2], created = "", v1 = "" }
     end
-    W.view, W.cmp = "home", nil
+    WM.S.others, WM.S.detailCache = nil, nil
+    for _, k in ipairs({ "t2max", "runup" }) do
+      W.view, W.detailKey = "detail", k
+      for _, sz in ipairs({ { "std", 784, 294 }, { "fs", 800, 480 } }) do
+        for _ = 1, 2 do                                -- first: the size reaches wakeup
+          shot(sz[1] .. "_others_" .. k, sz[2], sz[3], "4.6 a reading with the other planes")
+          for _ = 1, 200 do REG.wakeup(W) end
+        end
+        shot(sz[1] .. "_others_" .. k, sz[2], sz[3], "4.6 a reading with the other planes")
+      end
+    end
+    for q = 2, 4 do table.remove(idx) FS[DATA .. "M" .. q .. "_wm.csv"] = nil end
+    WM.S.others, WM.S.detailCache = nil, nil
+    W.view = "home"
   end
   W.view = "home"
   local LV = { ["LEFT TEMP"] = 221, ["RIGHT TEMP"] = 268, ["ENGINE RPM"] = 6290, ["RxBatt"] = 7.9 }
@@ -465,6 +443,7 @@ do
     -- the tracker samples five times a second by os.clock: a clock that steps with each wakeup
     local realClock, ck = os.clock, 1000
     os.clock = function() return ck end
+    SHOT_STEP = function() ck = ck + 2 end
     -- a model picture (lcd.drawBitmap drawn as a placeholder: sky, ground, a plane shape)
     local realBitmap, realLoad, realDraw = model.bitmap, lcd.loadBitmap, lcd.drawBitmap
     model.bitmap = function() return "skywing.png" end
@@ -482,7 +461,12 @@ do
     end
     PH.P.pic, PH.P.picTried = nil, nil
     local realTick = PH.tick
-    PH.tick = function() end          -- the phase is set by each shot, not by the (idle) tracker
+    PH.tick = function(now)           -- the phase and the power are set by each shot; the colours are the app's own
+      local phase, power, eng, by = PH.P.phase, PH.P.power, PH.P.engClock, PH.P.byTimer
+      PH.P.phase = "start"           -- an idle tracker would end the Flight
+      realTick(now)
+      PH.P.phase, PH.P.power, PH.P.engClock, PH.P.byTimer = phase, power, eng, by
+    end
     local function phaseShots(name, phase, note)
       PH.P.phase, W.peek = phase, nil
       W.view = "home"
@@ -494,7 +478,7 @@ do
     end
     -- Start: power on, ignition switch still killing (Ignition off)
     PH.P.power, c.kill = true, ON
-    phaseShots("phase_start", "start", "4.1 Start: power on, ignition off")
+    phaseShots("phase_start", "start", "Start: power on, ignition off")
     c.kill = OFF
     phaseShots("phase_start_ready", "start", "4.1 Start: ready to start")
     DARK = false
@@ -532,25 +516,30 @@ do
       return { value = function() return left end, direction = function() return -1 end, start = function() return 300 end,
                name = function() return "Flight" end }
     end
-    c.show, c.timer, c.timY, c.timR = 1, 1, 1, 0
+    c.timer = 1
     phaseShots("phase_flight_green", "flight", "4.1 Flight: time left")
     left = 52
-    c.modes[1].sw, c.modes[1].text = ON, "Expo tuning"
-    phaseShots("phase_flight_yellow", "flight", "4.1 Flight: land soon, tuning badge")
+    phaseShots("phase_flight_yellow", "flight", "4.1 Flight: land soon")
     left = -15
-    c.modes[2].sw, c.modes[2].text = ON, "Rates"
-    phaseShots("phase_flight_red", "flight", "4.1 Flight: over time, two modes on")
+    phaseShots("phase_flight_red", "flight", "4.1 Flight: over time")
     DARK = false
     phaseShots("phase_flight_red_day", "flight", "4.1 Flight: over time, day")
     DARK = true
-    c.modes[1].sw, c.modes[2].sw = nil, nil
+    left = 222
+    c.tank = 1000
+    local used = 360
+    c.fuel = { name = function() return "Fuel" end, value = function() return used end, unit = function() return 77 end }
+    phaseShots("phase_flight_fuel", "flight", "4.6 Flight: the time and the fuel")
+    used = 760
+    phaseShots("phase_flight_fuel_low", "flight", "4.6 Flight: fuel low")
+    used, left = 880, 40
+    phaseShots("phase_flight_fuel_critical", "flight", "4.6 Flight: fuel critical, land soon")
+    left, used = 4271, 360
+    phaseShots("phase_flight_fuel_hour", "flight", "4.6 Flight: over an hour left, with fuel")
+    used = nil
+    phaseShots("phase_flight_nofuel", "flight", "4.6 Flight: no fuel data")
     model.getTimer = realGet
-    c.show, c.tank = 2, 1000
-    c.fuel = { name = function() return "Fuel" end, value = function() return 360 end, unit = function() return 77 end }
-    phaseShots("phase_flight_fuel", "flight", "4.1 Flight: fuel left")
-    c.fuel = nil
-    phaseShots("phase_flight_nofuel", "flight", "4.1 Flight: no fuel data")
-    c.show, c.tank, c.timer = 1, 0, 0
+    c.fuel, c.tank, c.timer = nil, 0, 0
     PH.P.power, c.kill = true, OFF
     LV["ENGINE RPM"] = 0
     LV["RxBatt"] = 7.5
@@ -559,15 +548,12 @@ do
     phaseShots("phase_flight_vlow", "flight", "4.2 Flight: plane battery very low (red tile)")
     LV["RxBatt"] = 7.5
     phaseShots("phase_flight_low", "flight", "4.2 Flight: plane battery low (yellow tile)")
-    c.layout = 2
-    phaseShots("phase_split_warn", "flight", "4.4 Flight, split: plane battery low")
     LV["RxBatt"] = 7.9
     LV["ENGINE RPM"] = 6290
-    phaseShots("phase_split", "flight", "4.4 Flight, split")
-    c.layout = 1
     PH.P.phase = "report"
     phaseShots("phase_report", "report", "4.1 Report under the phase strip")
     PH.P.power, c.kill = nil, nil
+    SHOT_STEP = nil
     os.clock, model.bitmap, lcd.loadBitmap, lcd.drawBitmap = realClock, realBitmap, realLoad, realDraw
     PH.tick = realTick
   else

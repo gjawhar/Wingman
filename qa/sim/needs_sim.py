@@ -15,9 +15,9 @@ import sys
 # Files whose change means settings, saved data or flight recording may change, plus the
 # simulator kit itself. Wording and layout files (screens, compare, draw) are not here.
 DATA_PATHS = [
-    r"^apps/wingman/wm_(flight|history|host|settings|widget)\.lua$",
+    r"^apps/wingman/wm_(config|flight|history|host|settings|widget)\.lua$",
     r"^shared/counter/cnt_(core|config)\.lua$",
-    r"^src/(wm_(flight|history|host|settings|widget)|cnt_(core|config))\.lua$",
+    r"^src/(wm_(config|flight|history|host|settings|widget)|cnt_(core|config))\.lua$",
     r"^src/(fc_widget)\.lua$",
     r"^template/main\.lua\.in$",
     r"^FLIGHTCOUNTDATA_SPEC\.md$",

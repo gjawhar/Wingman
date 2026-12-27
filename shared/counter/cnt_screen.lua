@@ -13,6 +13,8 @@ local screen = {}
 -- pcall'd: status() -> kind, text, short; mark() -> { text, colour };
 -- headerButton(xr, y, p, focused) -> rect; panel(widget, x, y, w, h, p, lite) -> rect.
 -- No hooks = the plain counter (Flight Count).
+-- screen.words: an app's own wording for the status line (Wingman 4.6.0), all optional.
+screen.words = {}
 
 local function shortDate(date)            -- "2026-09-26" -> "9/26/26"
   if not date or #date < 10 then return "" end
@@ -50,9 +52,10 @@ end
 function screen.status(v, inst, cfg)
   -- the third value, when a string, is the short form (a narrow line, Wingman's mini counter);
   -- 4.0 short forms: copy H30 (tile only; the status line keeps the long forms)
+  local W = screen.words
   if v.error then return "bad", "Can't read flight log - retrying", "Can't read log" end
   if not v.ready then return "sub", "Loading...", "Loading..." end
-  if inst.state == "noswitch" then return "warn", "No trigger switch - set one in widget settings", "No trigger" end
+  if inst.state == "noswitch" then return "warn", W.noSwitch or "No trigger switch - set one in widget settings", W.noSwitchShort or "No trigger" end
   if inst.state == "counting" then return "counting", "Counting " .. (inst.left or 0) .. " s", inst.progress end
   if v.just then return "just", "Flight " .. v.just .. " logged", "Flight logged" end
   if v.note then return "note", v.note end
@@ -65,9 +68,10 @@ function screen.status(v, inst, cfg)
     local okw, kind, text, short = pcall(hk.status)
     if okw and kind then return kind, text, short end
   end
-  if inst.state == "counted" then return "sub", "Counted - power-cycle to count again", "Counted" end
+  if inst.state == "counted" then return "sub", W.counted or "Counted - power-cycle to count again", "Counted" end
   local sw = switchName(cfg) or "?"
-  return "idle", "Trigger " .. sw .. " - " .. (cfg.delay or 0) .. " s delay", "Trigger " .. sw
+  local tr = W.trigger or "Trigger"
+  return "idle", tr .. " " .. sw .. " - " .. (cfg.delay or 0) .. " s delay", tr .. " " .. sw
 end
 
 -- Today is the hero: accent once there is something to celebrate.

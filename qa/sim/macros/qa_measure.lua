@@ -38,33 +38,20 @@ if ok and type(checks) == "table" then
 else
   row("copy", "", "", "", "", "", "", "", "firmware_checks.lua: " .. tostring(checks))
 end
--- QA extras: Compare's empty right side (copy E15, Gihad 2026-12-22), 186 px room at full screen
-for _, c in ipairs({ { "FONT_BOLD", "Nothing to compare yet" }, { "FONT_S_BOLD", "Nothing to compare yet" }, { "FONT_S", "Fly another plane" },
-                     { "FONT_S", "with Wingman" }, { "FONT_XS", "Fly another plane" } }) do
-  local f = _G[c[1]]
-  if f then
-    lcd.font(f); local w = lcd.getTextSize(c[2])
-    row("copy", "E15", c[1], '"' .. c[2] .. '"', tostring(w), "", "186", "", (w <= 186) and "fits" or "over")
+-- 4.6.0: the new words at their tightest places (wm_phase, wm_detail; rooms from the layout).
+-- The app picks a smaller font or shorter words where they don't fit, so "over" is only news.
+for _, c in ipairs({
+  { "FONT_S", "Receiver battery critical", 233 }, { "FONT_XS", "Receiver battery critical", 164 },   -- standard page: 3 readings, 4 readings
+  { "FONT_S", "Receiver battery low", 233 }, { "FONT_XS", "Receiver battery low", 164 },
+  { "FONT_XS", "Receiver", 144 }, { "FONT_L", "remaining", 150 }, { "FONT_XL", "remaining", 240 },
+  { "FONT_L", "Receiver power unknown", 409 }, { "FONT_S", "Receiver power unknown", 445 },
+  { "FONT_XS", "Fuel remaining", 120 }, { "FONT_S", "Other planes, typical over their last 10 flights", 700 },
+}) do
+  local fo = _G[c[1]]
+  if fo then
+    lcd.font(fo); local w = lcd.getTextSize(c[2])
+    row("copy", "W46", c[1], '"' .. c[2] .. '"', tostring(w), "", tostring(c[3]), "", (w <= c[3]) and "fits" or "over")
   end
-end
--- QA extras 4.1 (build asked 2026-12-23): compact limits line under the phase strip (FONT_XS, 140 px),
--- and the Start screen line with no switches set (worst case: picture shown). Full screen 800 wide uses
--- FONT_L, room 409 with a picture.
-local function wd(font, t) local fo = _G[font]; if not fo then return nil end lcd.font(fo); return (lcd.getTextSize(t)) end
-for _, t in ipairs({ "Limits 375\u{B0}F, 7.2 V", "Limits 210\u{B0}C, 12.6 V" }) do
-  local w = wd("FONT_XS", t)
-  if w then row("copy", "W41-lim", "FONT_XS", '"' .. t .. '"', tostring(w), "", "140", "", (w <= 140) and "fits" or "over") end
-end
-local MSG = "Plane power unknown"
-local wl = wd("FONT_L", MSG)
-if wl then row("copy", "W41-start-fs", "FONT_L", '"' .. MSG .. '"', tostring(wl), "", "409", "", (wl <= 409) and "fits" or "over") end
--- 1c11b7a layout at 784x294: the message alone in the right column (x 327 to 772 with a picture: 445 px);
--- the batteries on the name's row, right edge 770, the name fitted to 392 px from x 14: battery room 356 (8 px gap)
-local ws = wd("FONT_STD", MSG)
-if ws then row("copy", "W41-start-std", "FONT_STD", '"' .. MSG .. '"', tostring(ws), "", "445", "", (ws <= 445) and "fits" or "over") end
-for _, b in ipairs({ "Plane 7.4 V, radio 7.9 V", "Plane low 12.6 V, radio 12.6 V", "Plane --, radio 7.9 V" }) do
-  local wb = wd("FONT_S", b)
-  if wb then row("copy", "W41-batt-std", "FONT_S", '"' .. b .. '"', tostring(wb), "", "356", "", (wb <= 356) and "fits" or "over") end
 end
 local f = io.open("/documents/qa_measure.csv", "w")
 if f then f:write(table.concat(out, "\n") .. "\n"); f:close() end

@@ -258,7 +258,7 @@ def test_synthetic():
     # 4. a big change, then New normal -> next flight Normal
     sm = scenario_full_flight(host, base=100000.0, t2peak=340.0)
     check(sm["result"]["flags"]["t2max"]["level"] == "red", "40 over is red")
-    adopt = H.adoptLine(sm["ts"], T(["t2max"]))
+    adopt = "%d,adopt,t2max" % sm["ts"]        # written by versions before 4.6.0, still read
     H.addRow(adopt)
     host.lines.append(adopt)
     sm = scenario_full_flight(host, base=110000.0, t2peak=340.0)

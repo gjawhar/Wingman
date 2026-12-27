@@ -187,21 +187,21 @@ ALWAYS_ON=""; grep -q 'return { on = true, kill = nil' "$APP/wm_host.lua" 2>/dev
 if [ -n "${WM_SKIP_OCR:-}" ]; then
   note "screen tests skipped in this job (WM_SKIP_OCR): the whole-flight job"
 elif [ -n "$ALWAYS_ON" ] && [ -d "$ET/simulation/tests" ]; then
-  # 4.x: plane health always on (W-01). Seed made-up setups (spec 1.1) for Compare, then the
-  # settings form, the Plane rows and the Compare screen through the real UI.
+  # 4.6.0: the settings page through the real UI. Setups files from 4.0 to 4.5 are seeded too:
+  # they stay on the card, and nothing reads or changes them any more.
   python3 qa/sim/seed_setups.py "$ST/scripts/FlightCountData" | tr '\n' ' ' | sed 's/^/setups seeded: /' >> "$OUT/summary.txt"; echo >> "$OUT/summary.txt"
   reload_all > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1; dismiss
   $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1; $RUN wait 5000 --port $PORT > /dev/null 2>&1
   cp qa/sim/tests/test_*.py "$ET/simulation/tests/"
   ( cd "$ET/simulation" && timeout 900 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr" wingman_settings4 ) > "$OUT/ocr.txt" 2>&1
   OCR_EXIT=$?; [ $OCR_EXIT -eq 0 ] || FAILS="$FAILS ocr-test"
-  note "ocr 4.x exit $OCR_EXIT: $(grep -E 'QA OCR (row|settings reached|Propeller|after settings|compare|report)|FAIL|PASS' "$OUT/ocr.txt" | tr '\n' ' ' | head -c 2600)"
+  note "ocr 4.x exit $OCR_EXIT: $(grep -E 'QA OCR (front row|settings reached|Sensors|report)|FAIL|PASS' "$OUT/ocr.txt" | tr '\n' ' ' | head -c 2600)"
   find "$OUT/ocr" -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
-  # 4.1.1 (build, 2026-12-23): settings, Compare and the Detail let go when left; each twice
+  # 4.1.1 (build, 2026-12-23): settings and a reading's page let go when left; each twice
   if grep -q 'wm_unload' "$APP/wm_widget.lua" 2>/dev/null; then
     ( cd "$ET/simulation" && timeout 900 python3 tests/run_tests.py --port $PORT --out "$OLDPWD/$OUT/ocr-reopen" wingman_reopen ) > "$OUT/ocr-reopen.txt" 2>&1
     RO=$?; [ $RO -eq 0 ] || FAILS="$FAILS reopen-test"
-    note "reopen exit $RO: $(grep -E 'QA OCR (compare-[12]:|after compare|report [12]|detail|after detail|detail skipped)|FAIL|PASS' "$OUT/ocr-reopen.txt" | cut -c1-230 | tr '\n' ' ' | head -c 3000)"
+    note "reopen exit $RO: $(grep -E 'QA OCR (home between|report [12]|detail|after detail|detail skipped)|FAIL|PASS' "$OUT/ocr-reopen.txt" | cut -c1-230 | tr '\n' ' ' | head -c 3000)"
     find "$OUT/ocr-reopen" -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null
     $RUN readFile /scripts/FlightCountData/diag.csv --port $PORT > "$OUT/diag-reopen.json" 2>&1
     note "load/unload rows: $(python3 -c 'import sys,re; t=open(sys.argv[1]).read().replace("\\n","\n"); print(" | ".join(re.findall(r"(?:wm_unload|wm_replay|wm_load)[^,\n]*,[^,\n]*", t)[-14:]))' "$OUT/diag-reopen.json")"
@@ -251,10 +251,19 @@ PY
     $RUN wait 5000 --port $PORT > /dev/null 2>&1
     shot "10-report-home-$LAYOUT"     # no ENTER/RTN here: they would act on the widget
   done
-  # tap the first table row: the row's detail page (W-10.3 path), then back
-  $RUN touch 400 200 --port $PORT > /dev/null 2>&1; shot "11-report-row-detail"
-  $RUN press RTN --port $PORT > /dev/null 2>&1; shot "12-back-from-detail"
-  # Live screen: the fixture also treats the live switch as on, and 3.1.0's own simulator
+  # the Report's tab, then a row of its table: that reading's page, with the other planes under
+  # the graph (4.6.0), on both page sizes; then back. Red when the page did not open.
+  $RUN touch 660 20 --port $PORT > /dev/null 2>&1; shot "10b-report"
+  $RUN touch 400 187 --port $PORT > /dev/null 2>&1; $RUN wait 8000 --port $PORT > /dev/null 2>&1; shot "11-report-row-detail"
+  $RUN touch 735 450 --port $PORT > /dev/null 2>&1; shot "12-back-from-detail"
+  $RUN applyModelJson "$OUT/model-fx-full_screen.json" --port $PORT > /dev/null 2>&1; $RUN wait 6000 --port $PORT > /dev/null 2>&1
+  for Y in 75 90 105; do $RUN touch 660 $Y --port $PORT > /dev/null 2>&1; $RUN wait 800 --port $PORT > /dev/null 2>&1; done
+  shot "10c-report-standard"
+  $RUN touch 400 250 --port $PORT > /dev/null 2>&1; $RUN wait 8000 --port $PORT > /dev/null 2>&1; shot "11b-detail-standard"
+  python3 -c 'import sys
+s = [open(p, "rb").read() for p in sys.argv[1:]]
+sys.exit(0 if len(set(s)) == len(s) else 1)' "$OUT/10-report-home-full_screen_borderless.png" "$OUT/10b-report.png" "$OUT/11-report-row-detail.png" "$OUT/10-report-home-full_screen.png" "$OUT/10c-report-standard.png" "$OUT/11b-detail-standard.png" || FAILS="$FAILS reading-page-not-opened"
+  # Flight screen (the shots keep their old name, 13-live): 3.1.0's own simulator
   # replay (scripts/Wingman/replay.csv, read only when system.getVersion().simulation) feeds
   # live values: left cylinder over its limit, receiver under 7.2 V. No key press after the
   # widget is placed: Enter, Return or a touch dismisses the Live screen (3.1.0 behaviour).
@@ -280,11 +289,11 @@ PY
     # the second state flew it again, so one replay gave two rows. QA, 2026-12-22.)
     $RUN applyModelJson "$OUT/model-fx-full_screen_borderless.json" --port $PORT > /dev/null 2>&1
     $RUN wait 2000 --port $PORT > /dev/null 2>&1
-    # 4.4.0: WM_FLIGHT names the Flight layout this flight is flown on, split or big (the default)
-    [ "$WM_FLIGHT" = split ] || WM_FLIGHT=big
-    if [ "$WM_FLIGHT" = split ]; then
-      sed -i 's/show = 1, layout = 1,/show = 1, layout = 2, --[[ QA fixture ]]/' "$ST/scripts/Wingman/wm_host.lua"
-      grep -q 'layout = 2, --\[\[ QA fixture' "$ST/scripts/Wingman/wm_host.lua" || FAILS="$FAILS split-fixture-not-set"
+    # 4.6.0: WM_FLIGHT=fuel flies with a timer picked and a fuel panel (the radio battery's 8 V
+    # stands in for 8 ml used of a 40 ml tank); WM_FLIGHT=plain with neither
+    if [ "$WM_FLIGHT" = fuel ]; then
+      sed -i 's/timer = 0, fuel = nil, tank = 0,/timer = 1, fuel = system.getSource({ category = CATEGORY_SYSTEM, member = MAIN_VOLTAGE }), tank = 40, --[[ QA fixture ]]/' "$ST/scripts/Wingman/wm_host.lua"
+      grep -q 'tank = 40, --\[\[ QA fixture' "$ST/scripts/Wingman/wm_host.lua" || FAILS="$FAILS fuel-fixture-not-set"
     fi
     python3 qa/sim/make_flight_replay.py "$ST/scripts/Wingman/replay.csv" "$FSECS" > /dev/null
     $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-before.json" 2>&1
@@ -297,17 +306,17 @@ PY
       if [ -z "${SHOT_EARLY:-}" ]; then shot "14a-early-flight"; SHOT_EARLY=1; fi
       if [ -z "$SHOT_MID" ] && [ $(( $(date +%s) - T0 )) -ge $HALF ]; then shot "14-in-flight"; SHOT_MID=1; fi
     done
-    python3 qa/sim/split_check.py "$OUT/14-in-flight.png" "$WM_FLIGHT" \
-      && note "Flight layout shown in flight: $WM_FLIGHT" || FAILS="$FAILS flight-layout-not-shown"
+    python3 qa/sim/split_check.py "$OUT/14-in-flight.png" split \
+      && note "Flight screen shown in flight" || FAILS="$FAILS flight-screen-not-shown"
     shot "15-after-flight"
     $RUN getLog --port $PORT > "$OUT/log-flight.json" 2>&1
     $RUN readFile /scripts/FlightCountData/M1_wm.csv --port $PORT > "$OUT/wm-after.json" 2>&1
     FB=$(grep -o ',flight,' "$OUT/wm-before.json" | wc -l); FA=$(grep -o ',flight,' "$OUT/wm-after.json" | wc -l)
-    # 4.3.0: the graph pages themselves. "Show details" on the pop-up closes it over the Report;
-    # then three rows of the table are tapped: the run-up page (bars, no graph), full-throttle
+    # 4.3.0: the graph pages themselves (4.6.0: no pop-up in front of the Report any more):
+    # three rows of the table are tapped: the run-up page (bars, no graph), full-throttle
     # RPM and cylinder 2. Back is tapped to leave (RTN never reaches an unfocused widget).
-    $RUN press ENTER --port $PORT > /dev/null 2>&1; $RUN wait 4000 --port $PORT > /dev/null 2>&1; shot "16-report"
-    for ROW in "17-detail-runup 272" "18-detail-ftrpm 302" "19-detail-t2max 212"; do
+    shot "16-report"
+    for ROW in "17-detail-runup 253" "18-detail-ftrpm 286" "19-detail-t2max 187"; do
       $RUN touch 300 ${ROW#* } --port $PORT > /dev/null 2>&1; $RUN wait 4000 --port $PORT > /dev/null 2>&1; shot "${ROW% *}"
       $RUN touch 735 450 --port $PORT > /dev/null 2>&1; $RUN wait 3000 --port $PORT > /dev/null 2>&1
     done

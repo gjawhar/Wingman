@@ -4,7 +4,7 @@
 -- At full-page sizes the widget follows the flight through three phases, each its own
 -- screen under a strip that names all three: Start (the plane's picture, the cylinder
 -- temps, the power and ignition buttons with the plane voltage and RPM in them), Flight
--- (time or fuel left in green, yellow, red) and Report (the 4.0 report, unchanged, under
+-- (the time left in green, yellow, red, with the fuel beside it) and Report (the 4.0 report, unchanged, under
 -- the strip). The phases replace the 4.0 live screen and its switch (W-03, W-23).
 -- Mockups: team/design/wingman-switch-values/ (vals.js start3 is the reference for Start;
 -- team/design/wingman-flight-screen/flight.js for Flight).
@@ -43,7 +43,6 @@ local INDEX = { start = 1, flight = 2, report = 3 }
 local NPH = #PHASES
 local PEEK_SEC = 10            -- a tap on the strip shows that phase this long (W-25.6)
 local PREP_SEC = 0.2           -- the readings behind the phase screens, five times a second
-local MODE_MAX = 12            -- tuning-mode text, characters (copy)
 
 local P = { phase = "start", key = nil }
 ph.P = P
@@ -64,12 +63,12 @@ local function ignition()
   return not k
 end
 
--- Plane power is the telemetry (4.5.0, Gihad 2026-12-27: "if telemetry is on, the airplane
+-- Receiver power is the telemetry (4.5.0, Gihad 2026-12-27: "if telemetry is on, the airplane
 -- is on"; one plane's only switch cuts the receiver's power). On at once, off only after 3 s
 -- without it, so a short drop never blinks the button. nil = this radio cannot say: never a
 -- guessed ON.
 local POWER_GONE = 3
-local powerGone, voltGone, keptV
+local powerGone, keptV
 local function powerTick(t)
   local tel = wm.telemetry()
   if tel == false and P.power then
@@ -110,7 +109,7 @@ end
 -- when the engine starts on the ground (newRun), and on a model change.
 local function fuelTick(now)
   local c = wm.cfg()
-  local src = c.show == 2 and wm.asSrc(c.fuel) or nil
+  local src = wm.asSrc(c.fuel)
   if not src then P.fuelIsFlow, P.fuelAt = nil, nil return end
   local okU, u = pcall(src.unit, src)
   local flowUnit = rawget(_G, "UNIT_MILLILITER_PER_MINUTE")
@@ -127,10 +126,10 @@ end
 
 -- ---------------------------------------------------------------- the phase machine
 
--- A new run from the ground: the fuel used starts at zero (copy: "Fuel left counts down
+-- A new run from the ground: the fuel used starts at zero (copy: "Fuel remaining counts down
 -- from a full tank each time you start the engine on the ground").
 local function newRun()
-  P.fuelUsed, P.fuelHist = 0, nil
+  P.fuelUsed = 0
   P.runFresh = true
 end
 
@@ -150,7 +149,6 @@ local function setPhase(to, why)
   else P.pwDigits, P.igDigits, P.sl = nil, nil, nil end   -- the picture (a firmware bitmap) stays, as in 4.1
   if P.phase == "flight" then
     P.flightDigits, P.split, P.split1, P.split2, P.split3, P.split4 = nil, nil, nil, nil, nil, nil
-    if P.d then P.d.hot1, P.d.hot2 = nil, nil end   -- "too hot" is that flight's, not the next one's
   end
   P.engOffInReport = nil
   P.phase, P.since, P.lastWhy = to, os.time(), why
@@ -159,39 +157,80 @@ end
 
 function ph.phase() return P.phase end
 
--- The plane battery's level: the 3.1.0 live screen's steps (Gihad 2026-12-24), under 7.6 V
--- low (yellow), under 7.4 V very low (red). A step is taken only once the voltage has been
--- past it for 2 s without a break, and given back only after 2 s at 0.05 V above it (the
--- page then reads 7.7, or 7.5 for red): a voltage sitting right on the edge blinked yellow
--- on and off (Gihad 2026-12-26, 4.3.1). Each step has its own clock, so a voltage hovering
--- at 7.4 still turns yellow. The spoken alarm has its own limit and hold (wm_flight).
-local VOLT_HOLD, VOLT_BACK, VOLT_GONE = 2, 0.05, 5
-local LOW, VLOW = { at = 7.6, on = false }, { at = 7.4, on = false }
-ph.voltSteps = { LOW, VLOW }
-
-local function voltStep(s, v, t)
-  local want
-  if s.on then want = v < s.at + VOLT_BACK else want = v < s.at end
-  if want == s.on then s.since = nil return end
+-- The colors wait 2 s: a reading has to stay past a step for 2 s without a break before the
+-- color comes, and back for 2 s before it goes, so a reading sitting on the edge never blinks
+-- (the voltage did, Gihad 2026-12-26, 4.3.1; the temperatures and the fuel since 4.6.0).
+-- `back` is how far the reading must come back. Each step has its own clock.
+local HOLD, GONE = 2, 5
+local function step(s, past, t)
+  if past == s.on then s.since = nil return end
   if not s.since or t < s.since then s.since = t end
-  if t - s.since >= VOLT_HOLD then s.on, s.since = want, nil end
+  if t - s.since >= HOLD then s.on, s.since = past, nil end
 end
 
+-- No reading: under 1 s the wait goes on (else a flickering sensor would hide a low battery:
+-- tester); under 5 s the color is kept for when the reading is back; after that it is
+-- forgotten, so a fresh battery doesn't start out yellow. True once forgotten.
+local function noReading(g, t, a, b)
+  if not g.at or t < g.at then g.at = t end
+  if t - g.at >= 1 then a.since, b.since = nil, nil end
+  if t - g.at < GONE then return false end
+  a.on, b.on = false, false
+  return true
+end
+
+-- The receiver battery's level follows the voltage alarm (Gihad 2026-12-27): yellow under
+-- the alarm + 0.4 V, red under the alarm + 0.2 V. Counted in tenths, so 7.2 V gives 7.6 and
+-- 7.4 exactly. The spoken alarm itself has its own hold (wm_flight).
+local VOLT_BACK = 0.05
+local LOW, VLOW = { at = 7.6, on = false }, { at = 7.4, on = false }
+local voltGap = {}
+ph.voltSteps = { LOW, VLOW }
+
 local function voltTick(t)
+  local alarm = math.floor((tonumber(wm.cfg().voltLimit) or 72) + 0.5)
+  if P.voltAt ~= alarm then                         -- a new alarm, or another plane
+    P.voltAt = alarm
+    LOW.at, LOW.on, LOW.since = (alarm + 4) / 10, false, nil
+    VLOW.at, VLOW.on, VLOW.since = (alarm + 2) / 10, false, nil
+  end
   local lv = wm.has().volt and wm.live()
   local v = lv and lv.volt
-  if v then
-    voltGone, keptV = nil, v
-    voltStep(LOW, v, t)
-    voltStep(VLOW, v, t)
+  if not v then
+    if noReading(voltGap, t, LOW, VLOW) then keptV = nil end
     return
   end
-  -- no reading: under 1 s the 2 s wait goes on (else a flickering sensor would hide a low
-  -- battery: tester); under 5 s the level is kept for when the reading is back; after that it
-  -- is forgotten, so a fresh battery doesn't start out yellow
-  if not voltGone or t < voltGone then voltGone = t end
-  if t - voltGone >= 1 then LOW.since, VLOW.since = nil, nil end
-  if t - voltGone >= VOLT_GONE then LOW.on, VLOW.on, keptV = false, false, nil end
+  voltGap.at, keptV = nil, v
+  step(LOW, v < LOW.at + (LOW.on and VOLT_BACK or 0), t)
+  step(VLOW, v < VLOW.at + (VLOW.on and VOLT_BACK or 0), t)
+end
+
+-- The cylinders: hot (red, "too hot") over the alarm, back 3 degrees under it; cold (grey)
+-- under 150°F, back 3 degrees over it. The number and its box follow the same state.
+local TEMP_BACK = 3
+local HOT, COLD = { { on = false }, { on = false } }, { { on = false }, { on = false } }
+local tempGap = { {}, {} }
+ph.tempSteps = { HOT, COLD }
+
+local function tempTick(t)
+  local lim, celsius = wm.tempLimit(), wm.tempIsCelsius()
+  if P.tempAt ~= lim then
+    P.tempAt = lim
+    for i = 1, 2 do HOT[i].on, HOT[i].since, COLD[i].on, COLD[i].since, COLD[i].new = false, nil, false, nil, true end
+  end
+  local lv, has, cold = wm.live(), wm.has(), celsius and 66 or 150
+  for i = 1, 2 do
+    local h, c = HOT[i], COLD[i]
+    local v = lv and has[i == 1 and "t1" or "t2"] and lv[i == 1 and "t1" or "t2"]
+    if not v then
+      if noReading(tempGap[i], t, h, c) then c.new = true end
+    else
+      tempGap[i].at = nil
+      step(h, v > lim - (h.on and TEMP_BACK or 0), t)
+      if c.new then c.on, c.new = v < cold, nil          -- the first reading: grey at once
+      else step(c, v < cold + (c.on and TEMP_BACK or 0), t) end
+    end
+  end
 end
 
 -- Once per wakeup (any widget): moves the phase on.
@@ -208,13 +247,13 @@ function ph.tick(now)
   if k ~= P.key then
     if P.key ~= nil then setPhase("start", "model") end
     P.key, P.pic, P.picTried, P.name = k, nil, nil, nil
-    P.fuelUsed, P.fuelAt, P.fuelHist, P.runFresh = nil, nil, nil, nil
-    if P.d then P.d.hot1, P.d.hot2 = nil, nil end
-    LOW.on, LOW.since, VLOW.on, VLOW.since = false, nil, false, nil
+    P.fuelUsed, P.fuelAt, P.runFresh = nil, nil, nil
+    P.voltAt, P.tempAt = nil, nil                  -- the colors start over (voltTick, tempTick)
     P.power, powerGone, keptV, P.fuelTickAt = nil, nil, nil, nil     -- read again on this very tick
   end
   local tnow = os.clock()
   voltTick(tnow)
+  tempTick(tnow)
   if not P.fuelTickAt or tnow < P.fuelTickAt or tnow - P.fuelTickAt >= 0.2 then
     P.fuelTickAt = tnow
     fuelTick(tnow)
@@ -356,28 +395,33 @@ local function digitsWidth(h, str)
 end
 
 -- Rectangles {x, y, w, h ...} and circles {x, y, r ...} for str at (x, y), height h.
--- A circle shared by two segments is drawn once.
-local function digits(x, y, h, str)
-  local rects, circs = {}, {}
+-- A circle shared by two segments is drawn once. A running timer makes new digits every
+-- second, so nothing is thrown away here but one small table: the lists of the number made
+-- before in the same place (`old`) are filled again (4.6.0, the flight's memory peak: 4f).
+local RECTS, CIRCS, NR, NC = nil, nil, 0, 0          -- the lists being filled
+local CORNER, SERIAL = { 0, 0, 0, 0, 0, 0 }, 0       -- which corners this digit already has
+local function circ(cx, cy, r)
+  local n = NC
+  CIRCS[n + 1], CIRCS[n + 2], CIRCS[n + 3] = cx, cy, r
+  NC = n + 3
+end
+local function corner(k, cx, cy, r)
+  if CORNER[k] == SERIAL then return end
+  CORNER[k] = SERIAL
+  circ(cx, cy, r)
+end
+local function bar(rx, ry, rw, rh)
+  local n, l = NR, RECTS
+  l[n + 1], l[n + 2], l[n + 3], l[n + 4] = rx, ry, rw, rh
+  NR = n + 4
+end
+local function has(on, seg) return string.find(on, seg, 1, true) ~= nil end
+
+local function digits(x, y, h, str, old)
+  RECTS, CIRCS, NR, NC = old and old.rects or {}, old and old.circs or {}, 0, 0
   local w, gap, half = math.floor(h * 0.5), math.floor(h * 0.16), math.floor(h / 2)
   local t2 = math.max(4, math.floor(h * 0.12))
   local r2 = math.floor((t2 - 1) / 2)     -- a filled circle is 2r+1 wide: never wider than the bar
-  local seen = {}
-  local function circ(cx, cy, r)
-    local k = cx * 4096 + cy
-    if seen[k] then return end
-    seen[k] = true
-    local n = #circs
-    circs[n + 1], circs[n + 2], circs[n + 3] = cx, cy, r
-  end
-  local function rect(rx, ry, rw, rh)
-    local n = #rects
-    rects[n + 1], rects[n + 2], rects[n + 3], rects[n + 4] = rx, ry, rw, rh
-  end
-  local function cap(x1, y1, x2, y2)
-    circ(x1, y1, r2) circ(x2, y2, r2)
-    if y1 == y2 then rect(x1, y1 - r2, x2 - x1, t2) else rect(x1 - r2, y1, t2, y2 - y1) end
-  end
   for i = 1, #str do
     local ch = string.sub(str, i, i)
     if ch == ":" or ch == "," then
@@ -402,22 +446,27 @@ local function digits(x, y, h, str)
     else
       local on = SG[ch] or ""
       if ch == "1" then
-        cap(x + math.floor(w / 2), y + r2, x + math.floor(w / 2), y + h - r2)   -- centred 1 (design)
+        local cx, y1, y2 = x + math.floor(w / 2), y + r2, y + h - r2          -- centred 1 (design)
+        circ(cx, y1, r2) circ(cx, y2, r2)
+        bar(cx - r2, y1, t2, y2 - y1)
       else
+        SERIAL = SERIAL + 1
         local L, R, T, Mi, B = x + r2, x + w - r2, y + r2, y + half, y + h - r2
-        local function has(s) return string.find(on, s, 1, true) ~= nil end
-        if has("a") then cap(L, T, R, T) end
-        if has("g") then cap(L, Mi, R, Mi) end
-        if has("d") then cap(L, B, R, B) end
-        if has("f") then cap(L, T, L, Mi) end
-        if has("b") then cap(R, T, R, Mi) end
-        if has("e") then cap(L, Mi, L, B) end
-        if has("c") then cap(R, Mi, R, B) end
+        local len = R - L
+        if has(on, "a") then corner(1, L, T, r2) corner(2, R, T, r2) bar(L, T - r2, len, t2) end
+        if has(on, "g") then corner(3, L, Mi, r2) corner(4, R, Mi, r2) bar(L, Mi - r2, len, t2) end
+        if has(on, "d") then corner(5, L, B, r2) corner(6, R, B, r2) bar(L, B - r2, len, t2) end
+        if has(on, "f") then corner(1, L, T, r2) corner(3, L, Mi, r2) bar(L - r2, T, t2, Mi - T) end
+        if has(on, "b") then corner(2, R, T, r2) corner(4, R, Mi, r2) bar(R - r2, T, t2, Mi - T) end
+        if has(on, "e") then corner(3, L, Mi, r2) corner(5, L, B, r2) bar(L - r2, Mi, t2, B - Mi) end
+        if has(on, "c") then corner(4, R, Mi, r2) corner(6, R, B, r2) bar(R - r2, Mi, t2, B - Mi) end
       end
       x = x + w + gap
     end
   end
-  return { rects = rects, circs = circs, right = x - gap }
+  for k = #RECTS, NR + 1, -1 do RECTS[k] = nil end         -- what a longer number left
+  for k = #CIRCS, NC + 1, -1 do CIRCS[k] = nil end
+  return { rects = RECTS, circs = CIRCS, right = x - gap }
 end
 
 -- A number that keeps its size while its text stays: rebuilt only when it changes.
@@ -427,7 +476,7 @@ local function bigNumber(slot, x, y, h, maxW, str)
   local hh = h
   local dw = digitsWidth(h, str)
   if dw > maxW and dw > 0 then hh = math.floor(h * maxW / dw) end
-  local d = digits(x, y + (h - hh), hh, str)
+  local d = digits(x, y + (h - hh), hh, str, g)
   d.str, d.x, d.y, d.h0, d.maxW, d.hh = str, x, y, h, maxW, hh
   P[slot] = d
   return d
@@ -516,59 +565,46 @@ local function timerReading(c)
   return v, left
 end
 
--- Fuel (W-28): millilitres used from a "used" sensor (ml) or added up from a flow
--- sensor (ml/min). The flow shown is the sensor's own (ml/min) or the last minute's use.
-local function fuelReading(c, now)
-  local src = wm.asSrc(c.fuel)
-  if not src then P.fuelUsed, P.fuelFlow = nil, nil return nil end
-  local v = srcValue(src)
-  if v == nil then return nil end
-  if P.fuelIsFlow then
-    -- a flow sensor: the millilitres are added up in ph.tick (every phase, the ground run included)
-    return P.fuelUsed or 0, v
-  end
-  -- a "used" sensor: the flow over the last minute or so
-  local hist = P.fuelHist or {}
-  P.fuelHist = hist
-  hist[#hist + 1] = { now, v }
-  while #hist > 2 and now - hist[1][1] > 60 do table.remove(hist, 1) end
-  local flow = nil
-  if #hist >= 2 and now - hist[1][1] >= 10 then
-    flow = (v - hist[1][2]) * 60 / (now - hist[1][1])
-    if flow < 0 then flow = 0 end
-  end
-  return v, flow
+-- Fuel: millilitres used, from a "used" sensor (ml) or added up from a flow sensor (ml/min)
+-- in ph.tick (every phase, the ground run included). nil = no reading.
+local function fuelReading(c)
+  if P.fuelIsFlow then return srcValue(c.fuel) and (P.fuelUsed or 0) or nil end
+  return srcValue(c.fuel)
 end
 
-local function flowLine(flow, left)
-  if not flow then return nil end
-  local f = math.floor(flow + 0.5)
-  if f <= 0 then return string.format("Flow %d ml/min", 0) end   -- copy: no "about" at zero
-  local mins = left and left / flow
-  if not mins or mins < 0 then return string.format("Flow %d ml/min", f) end
-  if mins < 1 then return string.format("Flow %d ml/min, under 1 min", f) end
-  return string.format("Flow %d ml/min, about %d min", f, math.floor(mins))
-end
-
--- The first tuning mode whose switch is on, then "+1" when several are (W-29).
-local function modeText(c)
-  local first, n = nil, 0
-  for i = 1, 3 do
-    local m = c.modes and c.modes[i]
-    if m and m.sw and switchOn(m.sw) and m.text and m.text ~= "" then
-      n = n + 1
-      if not first then first = string.sub(m.text, 1, MODE_MAX) end
-    end
+-- The fuel beside the timer (Gihad 2026-12-27), only with a fuel sensor and a tank size set:
+-- percent, millilitres and a bar; yellow at 30% of the tank, red at 15%. Texts are made
+-- again only when they change.
+local FUEL_LOW, FUEL_VLOW = { on = false }, { on = false }
+ph.fuelSteps = { FUEL_LOW, FUEL_VLOW }
+local function fuelPanel(c, now)
+  local tank = tonumber(c.tank) or 0
+  if tank <= 0 or not wm.asSrc(c.fuel) then return nil end
+  local G = P.fuel or {}
+  P.fuel = G
+  local used = fuelReading(c)
+  if not used then
+    FUEL_LOW.on, FUEL_LOW.since, FUEL_VLOW.on, FUEL_VLOW.since = false, nil, false, nil
+    if G.ml ~= false then G.ml, G.pct, G.mlS, G.frac, G.level, G.label = false, "--", "No fuel data", 0, nil, "Fuel remaining" end
+    return G
   end
-  if not first then return nil end
-  if n > 1 then return first .. " +1" end
-  return first
+  local left = math.max(0, tank - used)
+  local ml, pct = math.floor(left + 0.5), math.floor(left / tank * 100 + 0.5)
+  step(FUEL_LOW, pct <= 30, now)
+  step(FUEL_VLOW, pct <= 15, now)
+  local level = FUEL_VLOW.on and "vlow" or FUEL_LOW.on and "low" or nil
+  if G.ml ~= ml or G.tank ~= tank or G.level ~= level then
+    G.ml, G.tank, G.level, G.frac = ml, tank, level, math.min(1, left / tank)
+    G.pct, G.mlS = math.min(100, pct) .. "%", ml .. " ml"
+    G.label = level == "vlow" and "Fuel critical" or level and "Fuel low" or "Fuel remaining"
+  end
+  return G
 end
 
-local function tempColour(v, lim, celsius, p)
+local function tempColour(v, i, p)
   if not v then return p.sub end
-  if v > lim then return p.bad end
-  if v < (celsius and 66 or 150) then return p.sub end   -- cold: grey under 150°F (W-27)
+  if HOT[i].on then return p.bad end
+  if COLD[i].on then return p.sub end                    -- cold: grey under 150°F (W-27)
   return p.text
 end
 
@@ -614,17 +650,19 @@ end
 -- The value in a switch button (Gihad 2026-12-24: "The voltage should be in the ON button
 -- when the airplane is on. The RPM should be in the ignition button when ignition is
 -- active"; "Larger font... Bold as well"): bold Rounded digits on the right, about twice
--- the height of ON, V in bold; the plane battery low in a yellow pill ("Low"), very low
--- in a red one ("Very low"). Rebuilt only when the text, level or button changes.
+-- the height of ON, V in bold; the receiver battery low in a yellow pill ("Low"), critical
+-- in a red one ("Critical"). Rebuilt only when the text, level or button changes.
 local function buttonValue(slot, b, tall, num, unit, level)
   local g = P[slot]
+  local was = g
   -- compared field by field: no key string made five times a second (memory peak, 4f)
   if g and g.num == num and g.unit == unit and g.level == level and g.b == b then return g end
   local dh = tall and math.min(96, b.h - 52) or math.min(58, b.h - 34)
+  if level and not tall then dh = math.min(dh, 50) end      -- the pill stays clear of the alarm's text
   local uf = tall and "lb" or "b"
   local uw = unit and math.floor(draw.measure(uf, unit)) + 6 or 0
   local onW = math.floor(draw.measure(tall and "xxl" or "l", "LIVE"))
-  local word = level == "vlow" and "Very low" or level == "low" and "Low" or nil
+  local word = level == "vlow" and "Critical" or level == "low" and "Low" or nil
   local lf = tall and "b" or "sb"
   local lw = word and math.floor(draw.measure(lf, word)) or 0
   -- the room right of ON / LIVE: the digits shrink rather than run into the word
@@ -647,7 +685,7 @@ local function buttonValue(slot, b, tall, num, unit, level)
   else
     x = b.x + b.w - 18 - uw - nw
   end
-  g.d = digits(x, dy, dh, num)
+  g.d = digits(x, dy, dh, num, was and was.d)
   if unit then g.ux, g.uy = x + nw + 6, dy + dh - math.floor(select(2, draw.measure(uf, unit))) + 2 end
   P[slot] = g
   return g
@@ -690,10 +728,6 @@ local function splitLayout(w, h, top, tall, n)
   return S
 end
 
--- Over the limit at once; back only 3 degrees under it, so a temp sitting on the limit
--- doesn't blink the whole box (as the voltage did, 4.3.1).
-local function tooHot(was, v, lim) return v ~= nil and (v > lim or (was == true and v > lim - 3)) end
-
 -- The readings' digits: a number is made again only when it changes, and two numbers at most
 -- in one wakeup, the big one included (about 1.5k instructions each, 4f). The rest wait for
 -- the next wakeup (S.owed), which starts with them, so no reading can keep another waiting.
@@ -702,8 +736,22 @@ local function prepareSplit(d, w, h, top, tall, big)
   local was = P.split
   local S = splitLayout(w, h, top, tall, n)
   d.split = S
-  if d.hotLim ~= d.lim then d.hotLim, d.hot1, d.hot2 = d.lim, nil, nil end
-  d.hot1, d.hot2 = tooHot(d.hot1, d.t1, d.lim), n == 4 and tooHot(d.hot2, d.t2, d.lim)
+  -- the receiver's words: one line of the largest font that fits, or three rows beside the number
+  local rx = S[n]
+  if rx.level ~= d.rxLevel then
+    rx.level = d.rxLevel
+    rx.note = d.rxLevel and (d.rxLevel == "vlow" and "critical" or "low") or nil
+    if rx.note and not rx.side then
+      for _, words in ipairs({ "Receiver battery ", "Battery " }) do
+        rx.line = words .. rx.note
+        for _, f in ipairs({ "std", "s", "xs" }) do
+          rx.lineF = f
+          if draw.measure(f, rx.line) <= rx.w - 20 then words = nil break end
+        end
+        if not words then break end
+      end
+    end
+  end
   local g, at = P.flightDigits, os.clock()
   -- the big number is made again for a new text and for a new page size
   local left, first = (g and g.str == big and g.h0 == S.dh and S == was) and 2 or 1, S.owed or 1
@@ -771,7 +819,8 @@ function ph.prepare(widget, now)
   d.celsius = wm.tempIsCelsius()
   d.lim = wm.tempLimit()
   d.rxLevel = d.rxv ~= nil and (VLOW.on and "vlow" or LOW.on and "low") or nil   -- voltTick
-  d.rxLow = d.rxLevel ~= nil
+  d.hot1, d.hot2 = d.t1 ~= nil and HOT[1].on, d.t2 ~= nil and HOT[2].on              -- tempTick
+  d.cold1, d.cold2 = COLD[1].on, COLD[2].on
   d.w, d.h = w, h
   local tall = h >= 400
   ph.stripLayout(w, tall)
@@ -795,6 +844,13 @@ function ph.prepare(widget, now)
       d.txt = "Radio battery " .. volts(d.txv)                                 -- copy
       d.nameS = draw.fit(P.name or "", w - 28 - draw.measure(tall and "s" or "xs", d.txt) - 16, tall and "l" or "std")
     end
+    -- the alarms beside their readings (Gihad 2026-12-27: "on the start screen where it's most relevant")
+    local va = tonumber(c.voltLimit) or 72
+    if P.alarmT ~= d.lim or P.alarmV ~= va then
+      P.alarmT, P.alarmV = d.lim, va
+      d.tAlarm, d.vAlarm = math.floor(d.lim + 0.5) .. "° alarm", string.format("%.1f V alarm", va / 10)
+    end
+    d.hasV = has.volt
     -- the status line: an ignition switch not set never blocks "Ready to start" (W-26.5), but
     -- it needs the plane's telemetry: a radio that cannot tell is not ready either (tester,
     -- 4.5.0). The engine running gives its running time (copy F03).
@@ -803,7 +859,7 @@ function ph.prepare(widget, now)
     if P.engClock and F.engineRunning() then
       run = math.max(0, math.floor(now - P.engClock))            -- both os.clock
     elseif ready then msg = "Ready to start"
-    else msg = d.pw == nil and "Plane power unknown" or d.pw == false and "Power off" or "Ignition off" end
+    else msg = d.pw == nil and "Receiver power unknown" or "" end   -- off is on the buttons already (4.6.0)
     local mk = msg or run
     if mk ~= P.msgK or P.msgW ~= L.msgW then
       P.msgK, P.msgW = mk, L.msgW
@@ -822,66 +878,43 @@ function ph.prepare(widget, now)
     end
   elseif shown == "flight" then
     local fl = F.current()
-    local big, unit, label, state, sub, subGrey = nil, nil, nil, "none", nil, false
-    if c.show == 2 then                                 -- fuel
-      local tank = tonumber(c.tank) or 0
-      local used, flow = fuelReading(c, now)
-      label = "Fuel left"
-      if used == nil or tank <= 0 then
-        big, unit, sub, subGrey = "---", nil, "No fuel data", true
-      else
-        local left = math.max(0, tank - used)
-        local yAt = (tonumber(c.fuelY) or 0) > 0 and c.fuelY or math.floor(tank * 0.30 + 0.5)
-        local rAt = (tonumber(c.fuelR) or 0) > 0 and c.fuelR or math.floor(tank * 0.15 + 0.5)
-        big, unit = tostring(math.floor(left + 0.5)), "ml"
-        if left <= rAt then state, label = "red", "Fuel low: land"
-        elseif left <= yAt then state, label = "yellow", "Fuel low"
-        else state = "green" end
-        sub = flowLine(flow, left)
-      end
-    else                                                -- timer (or nothing chosen)
-      local v, left = timerReading(c)
-      if v == nil then
-        local since = fl and fl.countedAt
-        big, label = mmss(since and math.max(0, now - since) or 0), "Flight time"   -- nothing chosen (W-28.6)
-      elseif left == nil then
-        big, label = mmss(v), "Flight time"
-      else
-        local yAt, rAt = (tonumber(c.timY) or 1) * 60, (tonumber(c.timR) or 0) * 60
-        big = mmss(left)
-        if left <= rAt then state, label = "red", "Over time"
-        elseif left <= yAt then state, label = "yellow", "Land soon"
-        else state, label = "green", "Time left" end
-      end
+    local big, label, state = nil, nil, "none"
+    local v, left = timerReading(c)
+    if v == nil then
+      local since = fl and fl.countedAt
+      big, label = mmss(since and math.max(0, now - since) or 0), "Flight time"   -- no timer picked (W-28.6)
+    elseif left == nil then
+      big, label = mmss(v), "Flight time"
+    else
+      -- yellow with a minute left, red at zero (fixed since 4.6.0)
+      big = mmss(left)
+      if left <= 0 then state, label = "red", "Over time"
+      elseif left <= 60 then state, label = "yellow", "Land soon"
+      else state, label = "green", "Time remaining" end
     end
-    d.big, d.unit, d.label, d.state, d.sub, d.subGrey = big, unit, label, state, sub, subGrey
-    d.mode = modeText(c)
-    local mw = tall and w - 24 or math.floor((w - 24) * 0.66)
-    local dh = tall and 190 or 150
-    local unitW = unit and draw.measure(tall and "xl" or "l", unit) + 8 or 0
-    local dy = top + (tall and 52 or 40)
-    if c.layout == 2 then
-      local S = prepareSplit(d, w, h, top, tall, big)
-      mw, dh, dy = math.floor((w - 24) * 0.66), S.dh, S.dy
-    else d.split, d.hot1, d.hot2 = nil, nil, nil end
-    local g = bigNumber("flightDigits", 30, dy, dh, mw - 36 - unitW, big)
-    if d.split then
-      -- the words go right of the number: the largest font that fits
-      local x = g.right + unitW + (tall and 34 or 26)
-      if x ~= d.wordX or label ~= d.wordFor then
-        d.wordX, d.wordFor = x, label
-        local room = w - 26 - x
-        d.wordF = tall and "xl" or "l"
-        if draw.measure(d.wordF, label) > room then d.wordF = "std" end
-        if draw.measure(d.wordF, label) > room then d.wordF = "s" end
-      end
-      if sub ~= d.subFor or tall ~= d.subTall then
-        -- "Flow 28 ml/min, about 12 min": two lines on the full page
-        d.subFor, d.subTall = sub, tall
-        local a, b
-        if sub and tall then a, b = string.match(sub, "^(.-), (.+)$") end
-        d.sub1, d.sub2 = a or sub, b
-      end
+    d.big, d.label, d.state = big, label, state
+    d.fuel = fuelPanel(c, t)
+    local S = prepareSplit(d, w, h, top, tall, big)
+    -- the fuel's box: under the words on the full page, right of them on the standard one,
+    -- where an hour's digits leave them their room
+    if d.fuel and not S.fx then
+      if tall then S.fx, S.fy, S.fw, S.fh = w - 266, top + 92, 240, S.mh - 104
+      else S.fx, S.fy, S.fw, S.fh = w - 270, top + 10, 248, S.mh - 20 end
+    end
+    local mw = math.floor((w - 24) * 0.66) - 36
+    if d.fuel and not tall then mw = S.fx - 30 - 170 end
+    local g = bigNumber("flightDigits", 30, S.dy, S.dh, mw, big)
+    -- the words go right of the number: the largest font that fits; "Time remaining" on
+    -- two rows (Gihad 2026-12-27)
+    local x, fuel = g.right + (tall and 34 or 26), d.fuel ~= nil
+    if x ~= d.wordX or label ~= d.wordFor or fuel ~= d.wordFuel then
+      d.wordX, d.wordFor, d.wordFuel = x, label, fuel
+      local a, b = string.match(label, "^(Time) (remaining)$")
+      d.word1, d.word2 = a or label, b
+      local room = (fuel and not tall and S.fx - 10 or w - 26) - x
+      d.wordF = tall and "xl" or "l"
+      if draw.measure(d.wordF, b or label) > room then d.wordF = "std" end
+      if draw.measure(d.wordF, b or label) > room then d.wordF = "s" end
     end
   end
   d.phase = shown
@@ -893,10 +926,10 @@ function ph.prepare(widget, now)
   same(1, shown) same(2, d.pw) same(3, d.ig) same(4, d.rxv and math.floor(d.rxv * 10 + 0.5))
   same(5, d.txv and math.floor(d.txv * 10 + 0.5)) same(6, d.rpm and math.floor(d.rpm / 100))
   same(7, d.t1 and math.floor(d.t1 + 0.5)) same(8, d.t2 and math.floor(d.t2 + 0.5)) same(9, d.big)
-  same(10, d.label) same(11, d.sub) same(12, d.mode) same(13, d.msg) same(14, P.pic ~= nil) same(15, P.name)
+  same(10, d.label) same(11, d.fuel and d.fuel.ml) same(12, d.fuel and d.fuel.level) same(13, d.msg) same(14, P.pic ~= nil) same(15, P.name)
   same(16, w) same(17, d.state) same(18, d.rxLevel) same(19, d.cyl) same(20, h)
   same(21, d.split) same(22, d.hot1) same(23, d.hot2)
-  same(24, d.split and d.split.made)
+  same(24, d.split and d.split.made) same(25, d.cold1) same(26, d.cold2) same(27, d.tAlarm) same(28, d.vAlarm)
   if d.split and d.split.owed then P.prepAt = nil end        -- the digits left over: next wakeup
   if changed then P.dver = (P.dver or 0) + 1 end
 end
@@ -946,13 +979,15 @@ local function strip(widget, w, tall, p, shown, lite)
 end
 ph.strip = strip
 
--- Plane power / Ignition tile (W-26.2): green with ON or LIVE when on, OFF when off, with
+-- Receiver power / Ignition tile (W-26.2): green with ON or LIVE when on, OFF when off, with
 -- offSub under it (4.5.0: "No signal", the radio cannot tell off from out of reach);
 -- "Not set" when no ignition switch is set, "--" when the radio cannot tell the power.
-local function switchTile(x, y, w, h, label, on, onWord, tall, p, offSub)
+-- note: the alarm, small in the top right corner.
+local function switchTile(x, y, w, h, label, on, onWord, tall, p, offSub, note)
   local live = on == true
   box(x, y, w, h, 10, p, live and p.acc or nil)
   draw.text(x + 18, y + 12, label, live and p.accInk or p.sub, tall and "std" or "s")
+  if note then draw.textRight(x + w - 18, y + (tall and 16 or 10), note, live and p.accInk or p.sub, tall and "s" or "xs") end
   local word = on == nil and (offSub and "--" or "Not set") or (live and onWord or "OFF")
   local f = on == nil and (tall and "l" or "std") or (tall and "xxl" or "l")
   local up = on == nil and (tall and 44 or 32) or (tall and 56 or 40)
@@ -963,34 +998,19 @@ local function switchTile(x, y, w, h, label, on, onWord, tall, p, offSub)
   draw.text(x + 18, y + h - up, word, live and p.accInk or p.sub, f)
 end
 
--- A small reading tile. level "low": yellow, "<label> low"; "vlow": red, "<label> very low"
--- (copy F03: colour never stands alone).
-local function small(x, y, w, h, label, value, col, tall, p, level)
-  if level then
-    local red = level == "vlow"
-    local ink = red and p.badInk or p.warnInk
-    draw.round(x, y, w, h, 8, red and p.badBlock or p.warn)
-    draw.text(x + 12, y + 8, label .. (red and " very low" or " low"), ink, "xs")
-    draw.text(x + 12, y + (tall and 28 or 24), value, ink, tall and "l" or "std")
-    return
-  end
-  box(x, y, w, h, 8, p)
-  draw.text(x + 12, y + 8, label, p.sub, "xs")
-  draw.text(x + 12, y + (tall and 28 or 24), value, col or p.text, tall and "l" or "std")
-end
-
--- A cylinder temp on Start (4.2.0): the value, and a bar up to the alarm limit (red tick),
+-- A cylinder temp on Start (4.2.0): the value, and a bar up to the alarm (red tick),
 -- grey while cold, red over the limit (the Warm-up tiles' rule, W-27).
-local function tempTile(t, v, tall, p, d)
+local function tempTile(t, v, i, tall, p, d)
   box(t.x, t.y, t.w, t.h, 10, p)
   draw.text(t.x + 12, t.y + 8, t.label, p.sub, tall and "s" or "xs")
-  draw.text(t.x + 12, t.y + (tall and 30 or 22), v and (math.floor(v + 0.5) .. "°") or "--", tempColour(v, d.lim, d.celsius, p), t.f)
+  draw.text(t.x + 12, t.y + (tall and 30 or 22), v and (math.floor(v + 0.5) .. "°") or "--", tempColour(v, i, p), t.f)
+  draw.textRight(t.x + t.w - 12, t.y + (tall and 10 or 8), d.tAlarm or "", p.sub, "xs")
   local lo = d.celsius and 38 or 100
   local bx, bw, bh = t.x + 12, t.w - 24, tall and 8 or 6
   local by = t.y + t.h - (tall and 18 or 12)
   local frac = v and math.max(0, math.min(1, (v - lo) / math.max(1, d.lim - lo))) or 0
   draw.rect(bx, by, bw, bh, p.bar)
-  if frac > 0 then draw.rect(bx, by, math.floor(bw * frac), bh, (v < (d.celsius and 66 or 150)) and p.sub or p.acc) end
+  if frac > 0 then draw.rect(bx, by, math.floor(bw * frac), bh, COLD[i].on and p.sub or p.acc) end
   draw.rect(bx + bw - 2, by - 4, 2, bh + 8, p.bad)
 end
 
@@ -998,7 +1018,7 @@ local function paintValue(g, dim, p)
   if not g then return end
   local col = dim and p.accDim or p.accInk
   if g.pill then
-    local red = g.word == "Very low"
+    local red = g.word == "Critical"
     local pl = g.pill
     draw.round(pl.x, pl.y, pl.w, pl.h, 14, red and p.badBlock or p.warn)
     col = red and p.badInk or p.warnInk
@@ -1027,9 +1047,9 @@ local function paintStart(widget, w, h, p, top, d)
     local ok = pcall(lcd.drawBitmap, pb.x + math.floor((pb.w - bw) / 2), pb.y + math.floor((pb.h - bh2) / 2), pic.bmp, bw, bh2)
     if not ok then P.pic = nil end
   end
-  for i, t in ipairs(L.temps) do tempTile(t, i == 1 and d.t1 or d.t2, tall, p, d) end
+  for i, t in ipairs(L.temps) do tempTile(t, i == 1 and d.t1 or d.t2, i, tall, p, d) end
   local b = L.pw
-  switchTile(b.x, b.y, b.w, b.h, "Plane power", d.pw, "ON", tall, p, "No signal")
+  switchTile(b.x, b.y, b.w, b.h, "Receiver power", d.pw, "ON", tall, p, "No signal", d.hasV and d.vAlarm or nil)
   if d.pw == true then paintValue(d.pwVal, d.pwDim, p) end
   b = L.ig
   switchTile(b.x, b.y, b.w, b.h, "Ignition", d.ig, "LIVE", tall, p)
@@ -1037,14 +1057,20 @@ local function paintStart(widget, w, h, p, top, d)
   draw.text(L.msgX, L.msgY, d.msg or "", d.msgOn and p.acc or p.sub, d.msgF or "std")
 end
 
--- One reading of the split screen. note: why the box is coloured ("low", "too hot").
+-- One reading of the Flight screen. note: why the box is coloured ("too hot", or the
+-- receiver battery's "low" / "critical", with its words made in prepareSplit).
 local function splitTile(t, label, unit, col, tall, p, note, red)
   local ink = note and (red and p.badInk or p.warnInk)
   box(t.x, t.y, t.w, t.h, 10, p, note and (red and p.badBlock or p.warn) or nil)
   local lx, ly, lf = t.x + 14, t.y + 8, t.w < 170 and "s" or tall and "l" or "std"
   if t.side then
     lx, ly = t.x + 18, t.y + t.h // 2 - (note and 32 or 18)
-    if note then draw.text(lx, ly + 34, note, ink, lf) end
+    if note and unit == "V" then                      -- "Receiver" / "battery" / "low"
+      ly, lf = t.y + t.h // 2 - 45, "std"
+      draw.text(lx, ly + 28, "battery", ink, lf)
+      draw.text(lx, ly + 56, note, ink, lf)
+    elseif note then draw.text(lx, ly + 34, note, ink, lf) end
+  elseif note and unit == "V" then lx, label, lf = t.x + 10, t.line, t.lineF
   elseif note then label = label .. " " .. note end
   draw.text(lx, ly, label, ink or p.sub, lf)
   local g = t.g
@@ -1060,73 +1086,43 @@ local function paintSplit(S, p, d, tall)
   for i = 1, n - 2 do
     local v, hot = d.t1, d.hot1
     if i == 2 then v, hot = d.t2, d.hot2 end
-    splitTile(S[i], i == 1 and "Cyl 1" or "Cyl 2", "°", tempColour(v, d.lim, d.celsius, p), tall, p, hot and "too hot" or nil, true)
+    splitTile(S[i], i == 1 and "Cyl 1" or "Cyl 2", "°", tempColour(v, i, p), tall, p, hot and "too hot" or nil, true)
   end
   splitTile(S[n - 1], "RPM", nil, p.text, tall, p)
   local red = d.rxLevel == "vlow"
-  splitTile(S[n], "Plane", "V", p.text, tall, p, red and "very low" or d.rxLevel and "low" or nil, red)
+  splitTile(S[n], "Receiver", "V", p.text, tall, p, S[n].note, red)
 end
 
-local function paintFlight(widget, w, h, p, top, d)
+-- The fuel, in a box of its own on the timer's (4.6.0).
+local function paintFuel(G, S, p, tall)
+  local x, y, w, h = S.fx, S.fy, S.fw, S.fh
+  local red = G.level == "vlow"
+  local bg = red and p.badBlock or G.level and p.warn or p.tile
+  local ink = red and p.badInk or G.level and p.warnInk
+  box(x, y, w, h, 10, p, bg)
+  draw.text(x + 14, y + 8, G.label, ink or p.sub, tall and "std" or "s")
+  draw.text(x + 14, y + (tall and 32 or 28), G.pct, ink or p.text, "xxl")
+  draw.textRight(x + w - 14, y + (tall and 54 or 50), G.mlS, ink or p.sub, tall and "std" or "s")
+  local bx, by, bw = x + 14, y + h - 16, w - 28
+  draw.rect(bx, by, bw, 8, ink or p.bar)
+  if ink then draw.rect(bx + 1 + math.floor((bw - 2) * G.frac), by + 1, math.ceil((bw - 2) * (1 - G.frac)), 6, bg)
+  elseif G.frac > 0 then draw.rect(bx, by, math.floor(bw * G.frac), 8, p.acc) end
+end
+
+-- Flight (4.6.0: the split screen is the only one): the time in the top half, with its words
+-- right of it and the fuel under or beside them; the readings large below.
+local function paintFlight(w, h, p, top, d)
   local tall = h >= 400
-  local gap = 12
-  local st, S = d.state or "none", d.split
+  local st, S = d.state, d.split
   local fill = st == "red" and p.badBlock or st == "yellow" and p.warn or st == "green" and p.acc or nil
   local ink = st == "red" and p.badInk or st == "yellow" and p.warnInk or st == "green" and p.accInk or p.text
-  local sc = d.subGrey and p.sub or ink
-  local mh = S and S.mh or h - top - 8 - (tall and 86 + gap or 0)
-  local mw = (S or tall) and w - 24 or math.floor((w - 24) * 0.66)
-  box(12, top, mw, mh, 12, p, fill)
-  -- the words over the number, or right of it on the split screen
-  local lx, ly, lf = 30, top + 12, tall and "std" or "s"
-  if S then lx, ly, lf = d.wordX, top + (tall and 14 or 8), d.wordF end
-  draw.text(lx, ly, d.label or "", ink, lf)
-  if d.mode then
-    local mf = tall and "b" or "sb"
-    local tw, tht = draw.measure(mf, d.mode)
-    local bw, bh2 = tw + 28, tht + 10
-    local bx, by = 12 + mw - bw - 14, top + 10
-    if S then bx, by = math.min(lx, bx), top + mh - bh2 - (tall and 18 or 14) end
-    draw.round(bx, by, bw, bh2, math.floor(bh2 / 2), p.info)
-    draw.text(bx + 14, by + 5, d.mode, p.infoInk, mf)
-  end
-  local g = P.flightDigits
-  paintDigits(g, sc)
-  if d.unit and g then
-    draw.text(g.right + 8, g.y + g.h0 - (tall and 40 or 30), d.unit, ink, tall and "xl" or "l")
-  end
-  if S then
-    if d.sub1 then draw.text(lx, top + (tall and 62 or 40), d.sub1, sc, tall and "std" or "s") end
-    if d.sub2 then draw.text(lx, top + 92, d.sub2, sc, "std") end
-    paintSplit(S, p, d, tall)
-    return
-  end
-  if d.sub then draw.text(30, top + mh - (tall and 40 or 30), d.sub, sc, tall and "std" or "s") end
-  local function tv(v) return v and (math.floor(v + 0.5) .. "°") or "--" end
-  local items = { { "Cyl 1", tv(d.t1), tempColour(d.t1, d.lim, d.celsius, p) } }
-  if d.cyl == 2 then items[#items + 1] = { "Cyl 2", tv(d.t2), tempColour(d.t2, d.lim, d.celsius, p) } end
-  items[#items + 1] = { "RPM", rpmText(d.rpm) or "--", nil }
-  items[#items + 1] = { "Plane", volts(d.rxv), nil, d.rxLevel }
-  if tall then
-    local n = #items
-    local ty, tw4 = h - 86 - 8 + 6, math.floor((w - 24 - (n - 1) * 10) / n)
-    for i, it in ipairs(items) do small(12 + (i - 1) * (tw4 + 10), ty, tw4, 80, it[1], it[2], it[3], true, p, it[4]) end
-  else
-    local rx = 12 + mw + gap
-    local rw = w - rx - 12
-    local n = #items
-    local sh = math.floor((mh - (n - 1) * 8) / n)
-    for i, it in ipairs(items) do
-      local y = top + (i - 1) * (sh + 8)
-      local red = it[4] == "vlow"
-      box(rx, y, rw, sh, 8, p, red and p.badBlock or it[4] and p.warn or nil)
-      local ink = red and p.badInk or p.warnInk
-      -- copy F03: "Plane very low" on the red tile where it fits (it does at 784 wide)
-      local lab = red and "Plane very low" or it[4] and "Plane low" or it[1]
-      draw.text(rx + 10, y + math.floor((sh - 18) / 2), lab, it[4] and ink or p.sub, "s")
-      draw.textRight(rx + rw - 10, y + math.floor((sh - 25) / 2), it[2], it[4] and ink or it[3] or p.text, "std")
-    end
-  end
+  box(12, top, w - 24, S.mh, 12, p, fill)
+  local ly = top + (tall and 12 or 6)
+  draw.text(d.wordX, ly, d.word1 or "", ink, d.wordF)
+  if d.word2 then draw.text(d.wordX, ly + (tall and 36 or 28), d.word2, ink, d.wordF) end
+  paintDigits(P.flightDigits, ink)
+  if d.fuel and S.fx then paintFuel(d.fuel, S, p, tall) end
+  paintSplit(S, p, d, tall)
 end
 
 -- Paints a phase screen (Start, Flight). The Report is wm_screens' own,
@@ -1148,7 +1144,7 @@ function ph.paint(widget, w, h, shown)
   end
   widget.waitAt = nil
   if shown == "start" then paintStart(widget, w, h, p, top, d)
-  else paintFlight(widget, w, h, p, top, d) end
+  else paintFlight(w, h, p, top, d) end
 end
 
 -- A tap on the strip shows that phase for 10 s (W-25.6). Returns true when used.
@@ -1164,6 +1160,5 @@ function ph.stripTap(widget, x, y)
   return true
 end
 
-ph.MODE_MAX = MODE_MAX
 M.wmph = ph
 end

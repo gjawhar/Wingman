@@ -106,10 +106,9 @@ function H.flightLine(sum, result)
   return table.concat(f, ",")
 end
 
-function H.shownLine(ts) return fmt(ts) .. ",shown" end
-function H.adoptLine(ts, metrics) return fmt(ts) .. ",adopt," .. table.concat(metrics, ";") end
-function H.fsetupLine(ts, id) return fmt(ts) .. ",fsetup," .. tostring(id) end   -- spec 1.1
 function H.sensorLine(ts, metric, name) return fmt(ts) .. ",sensor," .. metric .. "," .. tostring(name or "") end
+
+local FSETUP = { kind = "fsetup" }          -- read as a good line, kept nowhere
 
 local function parseLine(line)
   if line == "" or string.sub(line, 1, 1) == "#" then return nil end
@@ -133,7 +132,8 @@ local function parseLine(line)
     r.status = {}
     for item in string.gmatch(f[base + 6] or "", "[^;]+") do
       local k, colour, word = string.match(item, "^(%w+):(%a+):(.+)$")
-      if k then r.status[k] = { word = word, colour = colour } end
+      -- 4.6.0 says "Alarm" (Gihad 2026-12-27); rows written before it say "Limit reached"
+      if k then r.status[k] = { word = word == "Limit reached" and "Alarm" or word, colour = colour } end
     end
     return r
   elseif kind == "shown" then
@@ -144,21 +144,10 @@ local function parseLine(line)
     return { kind = "adopt", ts = ts, metrics = metrics }
   elseif kind == "sensor" then
     return { kind = "sensor", ts = ts, metric = f[3], name = f[4] }
-  elseif kind == "fsetup" then                 -- spec 1.1: joined onto its flight row by ts
-    return { kind = "fsetup", ts = ts, id = tonumber(f[3] or "") }
+  elseif kind == "fsetup" then                 -- spec 1.1: the plane's setup, not used since 4.6.0
+    return FSETUP
   end
   return nil
-end
-
--- An fsetup row sets .setup on the flight row with the same ts (the last one wins);
--- it is not kept as a row of its own. Returns true when it was one.
-local function joinSetup(rows, r)
-  if r.kind ~= "fsetup" then return false end
-  for i = #rows, math.max(1, #rows - 6), -1 do
-    local fr = rows[i]
-    if fr.kind == "flight" and fr.ts == r.ts then fr.setup = r.id break end
-  end
-  return true
 end
 
 -- Load the whole file content (chunked reading is the host's business).
@@ -178,7 +167,7 @@ function H.loadBegin(list)
   H.reset()
   H.version = (H.version or 0) + 1
   local total = #list
-  -- 2 x KEEP: since spec 1.1 every flight row is followed by its fsetup line
+  -- 2 x KEEP: from spec 1.1 to 4.5.0 every flight row was followed by its fsetup line
   return { list = list, i = math.max(1, total - (2 * H.KEEP + 20) + 1), total = total, skipped = 0 }
 end
 
@@ -189,7 +178,7 @@ function H.loadStep(job, maxLines)
   for i = job.i, stop do
     local r = parseLine(list[i])
     if r then
-      if not joinSetup(rows, r) then rows[#rows + 1] = r end
+      if r ~= FSETUP then rows[#rows + 1] = r end
     else job.skipped = job.skipped + 1 end
     job.i = i + 1                    -- per line: a slice cut short resumes at the next line
   end
@@ -221,7 +210,7 @@ end
 
 function H.addRow(line)
   local r = parseLine(line)
-  if r and joinSetup(S.rows, r) then return nil end
+  if r == FSETUP then return nil end
   if r then S.rows[#S.rows + 1] = r; H.version = (H.version or 0) + 1 end
   return r
 end
@@ -462,12 +451,12 @@ function H.evaluate(sum, opts)
           result.status[k] = { word = "Normal", colour = "green" }
         end
       end
-      -- a limit that fired overrides the word for that metric
+      -- an alarm that went off overrides the word for that metric
       if (k == "t1max" or k == "t2max") and sum.limitTemp then
-        result.status[k] = { word = "Limit reached", colour = "red" }
+        result.status[k] = { word = "Alarm", colour = "red" }
         result.popup = true
       elseif k == "sag" and sum.limitVolt then
-        result.status[k] = { word = "Limit reached", colour = "red" }
+        result.status[k] = { word = "Alarm", colour = "red" }
         result.popup = true
       end
     end
@@ -502,27 +491,21 @@ function H.adoptedFor(flightRow)
   return out
 end
 
--- The most recent flight row, and whether a pop-up was shown for it.
+-- The most recent flight row.
 -- The newest flight by timestamp, not by file position: a recovered incomplete row or a
 -- clock set back can append an older flight after a newer one (wakeup work; <= KEEP rows).
 function H.lastFlight()
   -- kept until the rows change: the load's last step and the Report's first build both
   -- ask, a tick apart (4f: ~3.6k a walk over 600 rows)
   local c = S.lastFlightMemo
-  if c and c.ver == H.version and c.n == #S.rows then return c.last, c.shown end
-  local last, shown = nil, false
+  if c and c.ver == H.version and c.n == #S.rows then return c.last end
+  local last = nil
   for i = 1, #S.rows do
     local r = S.rows[i]
     if r.kind == "flight" and (not last or r.ts >= last.ts) then last = r end
   end
-  if last then
-    for i = 1, #S.rows do
-      local r = S.rows[i]
-      if r.kind == "shown" and r.ts == last.ts then shown = true break end
-    end
-  end
-  S.lastFlightMemo = { ver = H.version, n = #S.rows, last = last, shown = shown }
-  return last, shown
+  S.lastFlightMemo = { ver = H.version, n = #S.rows, last = last }
+  return last
 end
 
 M.wmh = H

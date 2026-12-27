@@ -50,10 +50,10 @@ def big():
     return files
 
 
-def run(data, split):
+def run(data, fuel):
     os.chdir(DIST)
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute("DIST_MODE = true WEIGH_DATA = {} WEIGH_ON = true SPLIT_ON = %s" % ("true" if split else "false"))
+    lua.execute("DIST_MODE = true WEIGH_DATA = {} WEIGH_ON = true FUEL_ON = %s" % ("true" if fuel else "false"))
     g = lua.globals()
     for k, v in data.items():
         g.WEIGH_DATA[k] = v
@@ -74,20 +74,26 @@ LIMITS = [  # (result key, limit, what)
     ("paint_report_fs", 10000, "Report paint, full screen"),
     ("paint_report_std", 10000, "Report paint, standard slot"),
     ("paint_detail_fs", 10000, "detail page paint, full screen"),
+    ("others_max", 10000, "heaviest wakeup while the other planes are read"),
+    ("paint_others_fs", 10000, "detail page with other planes, full screen"),
+    ("paint_others_std", 10000, "detail page with other planes, standard slot"),
 ]
 # Wingman memory limits, KB (Gihad 2026-12-22: about 10% above 4.0.0's 580/1,304 and 676/1,561).
 # (held after boot, peak in a flight). report_worst has a small history; it is held to the Gihad-shaped figures.
 MEM_LIMITS = {"shaped_like_gihad": (650, 1450), "report_worst": (650, 1450),
               "big (1,000 flights, 599-row history)": (750, 1750)}   # peak 1,750: Gihad 2026-12-24 (4.2.0)
+# With a countdown running (every real flight) the peak was never measured before 4.6.0. The
+# same measurement on the installed 4.3.0 gives 1,525 KB and 1,735 KB: no version may need more.
+TIMER_PEAK = {"shaped_like_gihad": 1530, "big (1,000 flights, 599-row history)": 1750}
 SETS = {"shaped_like_gihad": dataset("shaped_like_gihad"), "report_worst": dataset("report_worst"),
         "big (1,000 flights, 599-row history)": big()}
 fails = 0
-for name, split in [(n, s) for n in SETS for s in (False, True)]:    # 4.4.0: both Flight layouts
-    r = run(SETS[name], split)
-    print("== %s, Flight screen: %s" % (name, "split" if split else "big timer"))
-    if r.get("split_seen") != ("true" if split else "false"):
+for name, fuel in [(n, s) for n in SETS for s in (False, True)]:    # 4.6.0: without and with a timer and the fuel
+    r = run(SETS[name], fuel)
+    print("== %s, Flight screen: %s" % (name, "timer and fuel" if fuel else "flight time"))
+    if r.get("flight_seen") != "true":
         fails += 1
-        print("FAIL the chosen Flight layout was not the one painted (split seen: %s)" % r.get("split_seen"))
+        print("FAIL the Flight screen (with its fuel) was not painted: %s" % r.get("flight_seen"))
     for key, limit, what in LIMITS:
         v = int(r.get(key, 0))
         ok = v <= limit
@@ -96,12 +102,14 @@ for name, split in [(n, s) for n in SETS for s in (False, True)]:    # 4.4.0: bo
     ok = r.get("view_after") == "report" and r.get("view_detail") == "detail"
     fails += 0 if ok else 1
     print("%s %-52s %s / %s" % ("OK  " if ok else "FAIL", "the flight reached the Report, then the detail page", r.get("view_after"), r.get("view_detail")))
-    vok = str(r.get("view_compare", "")).startswith("compare built=true") and r.get("view_after_compare") != "compare"
-    print("%s %-52s %s / %s" % ("OK  " if vok else "FAIL", "settings opened, Compare built, then left", r.get("view_compare"), r.get("view_after_compare")))
+    vok = r.get("view_others") == "detail others=true" and r.get("view_after_visit") in ("report", "home")
+    print("%s %-52s %s / %s" % ("OK  " if vok else "FAIL", "settings, then a reading with other planes, then left", r.get("view_others"), r.get("view_after_visit")))
     fails += 0 if vok else 1
     held_lim, peak_lim = MEM_LIMITS[name]
+    if fuel:
+        peak_lim = TIMER_PEAK.get(name, peak_lim)
     for key, lim, what in (("held_kb", held_lim, "memory held after power-up (KB)"),
-                           ("held_visited_kb", held_lim, "memory held after settings + Compare (KB)"),
+                           ("held_visited_kb", held_lim, "memory held after settings + a reading (KB)"),
                            ("flight_peak_kb", peak_lim, "memory peak in a flight, after them (KB)")):
         v = int(r.get(key, 0))
         ok = v <= lim

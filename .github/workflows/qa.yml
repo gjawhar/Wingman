@@ -107,8 +107,8 @@ jobs:
         include:   # screens on both radios; the 6-minute real-time flight as its own job, in parallel
           - { radio: X20RS, flight: "" }
           - { radio: X20S, flight: "" }
-          - { radio: X20RS, flight: "split" }   # 4.4.0: a whole flight on each Flight layout
-          - { radio: X20RS, flight: "big" }
+          - { radio: X20RS, flight: "plain" }   # 4.6.0: a whole flight without and with timer and fuel
+          - { radio: X20RS, flight: "fuel" }
           - { radio: X20RS, flight: "", fw: newest }
     steps:
       - uses: actions/checkout@v4
@@ -140,22 +140,22 @@ jobs:
       - name: Screenshots as notes, 1 (the cloud QA session can't download artifacts)
         if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
         run: |
-          cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 10-report-home-full_screen.png 10-report-home-full_screen_borderless.png
+          cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 10c-report-standard.png 10b-report.png
       - name: Screenshots as notes, 2
         if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 13-live-full_screen.png 13-live-full_screen_borderless.png
       - name: Screenshots as notes, 3
         if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
-        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-07-compare-wheel-after-tap1.png s4-07-compare-wheel-after-tap2.png
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-03-front-rows.png s4-04-flight-history.png
       - name: Screenshots as notes, 4
         if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
-        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-06-compare-tap3.png s4-05-compare-next1.png
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py s4-05-sensors.png s4-05b-sensors-end.png
       - name: Screenshots as notes, smaller slot (4.2.0 wm_small)
         if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py $(ls | grep -E '^0[0-9]-wingman-2x1\.png$' | head -1) 05-wingman-full_screen_borderless.png
-      - name: Screenshots as notes, 4.1.1 reopen (the Detail, twice)
+      - name: Screenshots as notes, a reading's page with the other planes (4.6.0)
         if: always() && matrix.radio == 'X20RS' && !matrix.flight && !matrix.fw
-        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py r-detail-1.png r-detail-2.png
+        run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 11-report-row-detail.png 11b-detail-standard.png
       - name: Screenshots as notes, 5 (in-flight run)
         if: always() && matrix.flight
         run: cd qa-sim-out/X20RS && python3 ../../qa/sim/shots_to_notes.py 14-in-flight.png 15-after-flight.png
@@ -227,12 +227,6 @@ jobs:
       - name: Screenshots as notes, paging with two Wingman pages (4.2.1)
         if: always()
         run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py pg-from-two-wingman-a-early-2-1.png pg-to-two-wingman-a-early-2-1.png
-      - name: Screenshots as notes, bench phases 1 (4.1.1)
-        if: always()
-        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py b1-low-idle-on.png b2-timer-running.png
-      - name: Screenshots as notes, bench phases 2 (4.1.1)
-        if: always()
-        run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py b3-timer-reset.png b5-ignition-off.png
 
   simulator-flightcount:
     needs: sim-gate

@@ -8,6 +8,7 @@ ET="${1:?ethos-tools}"; RADIO="${2:-X20RS}"; APP="${3:?dist}"; TAG="${4:-new}"
 RUN="node $ET/simulation/run_wasm.js"
 REL="${ETHOS_RELEASE-26.2.1}"
 OUT="qa-sim-out/sensors-$TAG"; ST="qa-sim-radio/sensors-$TAG"; PORT=8775
+export QA_ROW="Receiver voltage"; [ "$TAG" = old ] && export QA_ROW="Voltage sag"      # its name before 4.6.0
 rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/documents" "$ST/macros"
 cp -r "$APP" "$ST/scripts/Wingman"; cp qa/sim/macros/qa_sensors.lua "$ST/macros/"
 $RUN --radio "$RADIO" ${REL:+--release $REL} --root-directory "$ST" --serve --port $PORT --shots-dir "$OUT" > "$OUT/sim.log" 2>&1 &

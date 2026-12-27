@@ -135,6 +135,7 @@ system = {
 }
 local formLines, formFields, formLast = 0, {}, nil
 local formTexts = {}
+formGroups = {}
 local function field(kind)
   local f = { kind = kind, line = formLast, value = function(self, v) self.v = v end, enable = function(self, b) self.enabled = b end, suffix = function() end, decimals = function() end, default = function() end, step = function(self, v) self.stepBy = v end }
   formFields[#formFields + 1] = f
@@ -145,8 +146,15 @@ local function formField(lineText, kind)
   return nil
 end
 form = {
-  clear = function() formLines, formFields, formLast = 0, {}, nil end,
+  clear = function() formLines, formFields, formLast, formGroups = 0, {}, nil, {} end,
   addLine = function(text) formLines = formLines + 1 formLast = text formTexts[#formTexts + 1] = text return { text = text } end,
+  -- Ethos's folded groups (26.2.1; seen working in the simulator, 2026-12-27)
+  addExpansionPanel = function(title)
+    formTexts[#formTexts + 1] = title
+    formGroups[title] = {}
+    return { open = function(self, b) formGroups[title].open = b end,
+             addLine = function(self, text) formLines = formLines + 1 formLast = text formTexts[#formTexts + 1] = text formGroups[title][text] = true return { text = text } end }
+  end,
   addSwitchField = function() return field("switch") end,
   addSourceField = function() return field("source") end,
   addSensorField = function(ln, r, get, set) local f = field("sensor") f.rect, f.get, f.set = r, get, set return f end,
@@ -335,20 +343,28 @@ if DIST_MODE then
   -- 4.0 (W-01): always on. No switch; the Wingman rows are on the page from the start,
   -- and the boot has already searched the sensors. Rebuilding the page searches none.
   check("4.0: no Wingman switch, the Wingman rows are there at once",
-    sw == nil and formField("Ignition switch (ends the flight)", "switch") ~= nil, formLines)
-  -- 4.1 (W-23, W-26 to W-29): the flight screen's rows; the live screen switch is gone
-  check("4.2: settings have the flight-screen rows, no live screen, Low idle or (4.5) Plane power switch",
-    formField("Plane power switch") == nil and formField("Low idle switch") == nil and formField("Flight screen shows", "choice") ~= nil and formField("Flight screen layout", "choice") ~= nil
-    and formField("Timer", "choice") ~= nil and formField("Tank size", "number") ~= nil and formField("Yellow at", "number") ~= nil
-    and formField("Red at", "number") ~= nil and formField("Tuning mode 1", "switch") ~= nil and formField("Tuning mode 3", "text") ~= nil
-    and formField("Live screen switch") == nil)
+    sw == nil and formField("Ignition switch", "switch") ~= nil, formLines)
+  -- 4.6.0 (Gihad 2026-12-27): nineteen rows, the seven used most first, two folded groups
   do
-    local y = formField("Yellow at", "number")
-    check("4.1: Yellow at defaults to 1 min left with a timer", y and y.get() == 1, y and y.get())
-    local t = formField("Tuning mode 2", "text")
-    if t then t.set("A very long tuning text") end
-    check("4.1: tuning text is cut to 12 characters", wm.cfg().modes[2].text == "A very long ", wm.cfg().modes[2].text)
-    if t then t.set("") end
+    form.clear() formTexts = {}
+    registered.configure(widget)
+    check("4.6: the settings rows, in order", table.concat(formTexts, "|") == "Count a flight when|After it stays on for|Ignition switch|"
+      .. "Flight screen timer|Temperature alarm|Voltage alarm|Sensors|Engine RPM|Cylinder 1 temp|Cylinder 2 temp|Receiver voltage|"
+      .. "VFR 2.4G|VFR 900M|RSSI 2.4G|RSSI 900M|Fuel sensor|Tank size|Flight history|Flights before Wingman|Delete all flights|Version",
+      table.concat(formTexts, "|"))
+    check("4.6: both groups start folded", formGroups["Sensors"] and formGroups["Sensors"].open == false and formGroups["Flight history"].open == false)
+    check("4.6: the sensors and the fuel are inside Sensors", formGroups["Sensors"]["RSSI 900M"] and formGroups["Sensors"]["Tank size"])
+    -- a radio without folding groups (or one that refuses them): the same rows, unfolded
+    for _, broken in ipairs({ "missing", "faulty" }) do
+      local real = form.addExpansionPanel
+      form.addExpansionPanel = broken == "faulty" and function() error("no panels here") end or nil
+      form.clear() formTexts = {}
+      registered.configure(widget)
+      form.addExpansionPanel = real
+      local all = table.concat(formTexts, "|")
+      check("4.6: every row is there with folding groups " .. broken, formField("  RSSI 900M", "sensor") ~= nil and formField("  Tank size", "number") ~= nil
+        and formField("  Delete all flights", "choice") ~= nil and formTexts[#formTexts] == "Version" and not all:find("error", 1, true), all)
+    end
   end
   EMPTY_DASH = true
   ENUM_CALLS = 0
@@ -552,7 +568,13 @@ do
     if t == "TODAY" then sawToday = true end
     if t:find("Wheel:", 1, true) then sawHint = true end
   end
-  check("the Report draws the count tile", sawToday)
+  if DIST_MODE then
+    -- 4.6.0: the flights today, large; Lifetime small; no flight number, landing time or alarms
+    local all = "|" .. table.concat(drawn, "|") .. "|"
+    check("4.6: the Report leads with the flights today and Lifetime", all:find("|1|flight today|", 1, true) and all:find("|Lifetime 1|", 1, true), all)
+    check("4.6: no flight number, landing time, alarm values or count tile", not (all:find("|Flight|", 1, true) and all:find("Landed", 1, true))
+      and not all:find("Landed", 1, true) and not all:find("375", 1, true) and not all:find("|TODAY|", 1, true), all)
+  else check("the Report draws the count tile", sawToday) end
   check("the Report has no hint line", not sawHint)
 end
 if DIST_MODE then
@@ -561,12 +583,8 @@ if DIST_MODE then
   widget.sel = n
   registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
   check("4.0: the wheel wraps from the last row to the first", widget.sel == 1, widget.sel)
-  local t = widget.repL and widget.repL.tile
-  registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, repY(t.y + 20))
-  check("4.0: a tap on the mini counter opens nothing", wms.view(widget) == "report", wms.view(widget))
-  local sawOld = false
-  for _, tx in ipairs(drawn) do if tx:find("Flight count", 1, true) then sawOld = true end end
-  check("4.0: the mini counter's last line is the counter's status, not Flight count >", not sawOld)
+  registered.event(widget, EVT_TOUCH, TOUCH_END, 20, repY(20))
+  check("4.0: a tap on the flights today opens nothing", wms.view(widget) == "report", wms.view(widget))
   paint()
 else
 -- the count tile: wheel past the last row, Enter opens the counter page, Return comes back
@@ -604,13 +622,14 @@ do
   local L = widget.repL
   check("full screen uses the band arrangement", L and L.band == true and L.tableX < 40, L and L.tableX)
   check("full screen: the table font is a size up from the standard layout", L and (L.font == "l" or L.font == "std"), L and L.font)
-  check("full screen: the count tile sits in the band at the top right", L and L.tile.y < L.bandH and L.tile.x > 500, L and L.tile.x)
+  if DIST_MODE then check("4.6 full screen: the top line fits above the table", L and L.bandH == 64 and L.T and L.T.resX < 400, L and L.bandH)
+  else check("full screen: the count tile sits in the band at the top right", L and L.tile.y < L.bandH and L.tile.x > 500, L and L.tile.x) end
   check("full-screen Report paint under " .. LIM.paintK .. " instructions", lastPaint < LIM.paint, lastPaint)
   print("     full-screen Report paint: " .. lastPaint .. " VM instr")
   local t = L and L.tile
   if DIST_MODE then
-    registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, repY(t.y + 20))
-    check("4.0 full screen: a tap on the mini counter opens nothing", wms.view(widget) == "report", wms.view(widget))
+    registered.event(widget, EVT_TOUCH, TOUCH_END, 700, repY(20))
+    check("4.0 full screen: a tap on the top line opens nothing", wms.view(widget) == "report", wms.view(widget))
   else
     check("full screen: tap on the count tile opens the counter page",
       t and registered.event(widget, EVT_TOUCH, TOUCH_END, t.x + 20, t.y + 20) and wms.view(widget) == "counts", wms.view(widget))
@@ -700,7 +719,7 @@ if DIST_MODE then
   check("4.1: a tap on Start in the strip shows Start (W-25.6)", wms.view(widget) == "start", wms.view(widget))
   step(0.05, 3)
   paint()
-  check("4.1: Start paints the plane power and ignition tiles and the status line", hasT("Plane power") and hasT("Ignition") and (hasT("Ready to start") or hasT("Ignition off") or hasT("Power off")))
+  check("4.1: Start paints the plane power and ignition tiles and the status line", hasT("Receiver power") and hasT("Ignition") and hasT("375° alarm") and hasT("7.2 V alarm") and not hasT("Ignition off") and not hasT("Power off"))
   check("4.5: Start says ON from the telemetry, with no power switch chosen", wm.cfg().power == nil and app.wmph.P.d.pw == true and hasT("ON") and not hasT("No signal"))
   check("4.1: Start paint under 10k", lastPaint < 10000, lastPaint)
   check("4.2: Start shows the cylinder temps", hasT("Cyl 1") or hasT("Cylinder"))
@@ -723,7 +742,7 @@ if DIST_MODE then
     check("4.2: 7.4 V is still only low (red is under 7.4)", l3 == "low" and w3 == "Low", tostring(l3))
     local l4, w4 = at(7.2)
     paint()
-    check("4.2: 7.2 V is very low: a red Very low pill", l4 == "vlow" and w4 == "Very low" and hasT("Very low"), tostring(l4) .. " " .. tostring(w4))
+    check("4.2: 7.2 V is very low: a red Critical pill", l4 == "vlow" and w4 == "Critical" and hasT("Critical"), tostring(l4) .. " " .. tostring(w4))
     check("4.2: Start paint with the value and pill under 10k", lastPaint < 10000, lastPaint)
     do  -- 4.3.1 (Gihad 2026-12-26): "It blinks on and off when it is right on the edge of being 7.6"
       local function flips(vs, n, dt)           -- the levels seen while the voltage walks through vs
@@ -778,7 +797,7 @@ if DIST_MODE then
           paint() step(0.05, 6)
           local err = paint()
           local vl = false
-          for _, t in ipairs(drawn) do if t:find("very low", 1, true) or t == "Very low" then vl = true end end
+          for _, t in ipairs(drawn) do if t:find("ritical", 1, true) then vl = true end end
           check("4.2: worst data (over limit, very low) paints at " .. sz[1] .. " " .. wms.view(widget), err == nil and vl, tostring(err) .. " " .. table.concat(drawn, "|"))
         end
       end
@@ -821,7 +840,7 @@ if DIST_MODE then
       check("4.5: 2.5 s without telemetry is still ON", PH.P.d.pw == true)
       hold(0.05, 20)
       paint()
-      check("4.5: 3.5 s without telemetry is OFF, No signal", PH.P.d.pw == false and hasT("OFF") and hasT("No signal") and hasT("Power off") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      check("4.5: 3.5 s without telemetry is OFF, No signal", PH.P.d.pw == false and hasT("OFF") and hasT("No signal") and not hasT("Power off") and not hasT("Ready to start"), table.concat(drawn, "|"))
       check("4.5: OFF drops the kept voltage", PH.P.d.rxv == nil)
       check("4.5: Start paint with No signal under 10k", lastPaint < 10000, lastPaint)
       tel = true hold(0.05, 10)
@@ -845,9 +864,9 @@ if DIST_MODE then
       hold(0.05, 20)
       paint()
       check("4.5: no way to read the telemetry shows dashes, not ON or OFF", PH.P.d.pw == nil and hasT("--") and not hasT("ON") and not hasT("No signal"), table.concat(drawn, "|"))
-      check("4.5: and the line never says Ready to start", hasT("Plane power unknown") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      check("4.5: and the line never says Ready to start", hasT("Receiver power unknown") and not hasT("Ready to start"), table.concat(drawn, "|"))
       SW.live2 = false c.kill = switch("live2") hold(0.05, 10) paint()
-      check("4.5: not even with the ignition live", PH.P.d.ig == true and hasT("Plane power unknown") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      check("4.5: not even with the ignition live", PH.P.d.ig == true and hasT("Receiver power unknown") and not hasT("Ready to start"), table.concat(drawn, "|"))
       c.kill, SW.live2 = nil, nil
       system.getSource = getSource
       hold(0.05, 40)
@@ -901,9 +920,9 @@ if DIST_MODE then
       PH.sl and (PH.sl.w .. "x" .. PH.sl.h))
     WIN_W, WIN_H = 800, 480
     paint()
-    check("4.2.1: a page of another size never draws the old size's layout", hasT("Loading...") and not hasT("Plane power"))
+    check("4.2.1: a page of another size never draws the old size's layout", hasT("Loading...") and not hasT("Receiver power"))
     step(0.05, 6) paint()
-    check("4.2.1: and shows Start laid out for its own size next", hasT("Plane power") and PH.sl.h == 480)
+    check("4.2.1: and shows Start laid out for its own size next", hasT("Receiver power") and PH.sl.h == 480)
     -- the independent tester's cases (2026-12-25): two pages of different sizes, the page
     -- sliding out painted once more after the new one; a repaint only when it was asked for
     local a, b, asked = widget, registered.create(), nil
@@ -1038,7 +1057,7 @@ if DIST_MODE then
       UNIT_MILLILITER_PER_MINUTE = UNIT_MILLILITER_PER_MINUTE or 990
       local fsrc = { name = function() return "Flow" end, value = function() return 120 end, unit = function() return UNIT_MILLILITER_PER_MINUTE end }
       local kf = { c.show, c.tank, c.fuel }
-      c.show, c.tank, c.fuel = 2, 1000, fsrc
+      c.tank, c.fuel = 1000, fsrc
       VAL.rpm = 3000 step(0.25, 12)
       check("W-25 fuel: the engine running keeps Start", wm.phase() == "start", wm.phase())
       TM.run = true step(0.5, 60)                    -- 30 s in Flight at 120 ml/min
@@ -1148,7 +1167,7 @@ if DIST_MODE then
     local flow = 120
     local fsrc = { name = function() return "Flow" end, value = function() return flow end, unit = function() return UNIT_MILLILITER_PER_MINUTE end }
     local keep = { c.show, c.tank, c.fuel }
-    c.show, c.tank, c.fuel = 2, 1000, fsrc
+    c.tank, c.fuel = 1000, fsrc
     VAL.rpm = 3000
     step(0.25, 16)
     check("4.2 fuel: the engine run stays on Start", wm.phase() == "start", wm.phase())
@@ -1172,8 +1191,8 @@ if DIST_MODE then
     step(0.05, 6)
     paint()
     local saw = false
-    for _, t in ipairs(drawn) do if t == "Fuel left" then saw = true end end
-    check("4.1 fuel: the Flight screen shows Fuel left", saw)
+    for _, t in ipairs(drawn) do if t == "Fuel remaining" then saw = true end end
+    check("4.1 fuel: the Flight screen shows the fuel beside the time", saw)
     VAL.rpm = 0
     step(0.25, 24)
     c.show, c.tank, c.fuel = keep[1], keep[2], keep[3]
@@ -1235,22 +1254,16 @@ do
 end
 check("still no pop-up after five flights", #dialogs == 0, #dialogs)
 powerCycle(); flight(300, 6700)
-check("pop-up opened for the sixth flight", #dialogs == 1, #dialogs)
-local dlg = dialogs[1]
-if dlg then
-  check("dialog buttons read Keep watching / New normal / Show details",
-    dlg.buttons[1].label == "Keep watching" and dlg.buttons[2].label == "New normal" and dlg.buttons[3].label == "Show details")
-  check("dialog message names the change", dlg.message:find("Cylinder 2 max temp", 1, true) ~= nil, dlg.message)
-  check("dialog message carries the help lines", dlg.message:find("Keep watching:", 1, true) ~= nil)
-  check("vibration and tone played", haptics >= 1 and tones >= 1)
-  dlg.buttons[3].action()
-  step(0.05, 2)
-  check("Show details sends the widget to the report", widget.view == "report", widget.view)
-  dlg.buttons[2].action()
-  check("New normal writes an adopt row", FS["SCRIPTS:/FlightCountData/M1_wm.csv"]:find(",adopt,", 1, true) ~= nil)
-  invalidates = 0
-  step(0.05, 2)
-  check("New normal repaints the page by itself", invalidates >= 1, invalidates)
+-- 4.6.0 (Gihad 2026-12-27): no pop-up and no New normal; the beep and the vibration stay
+if DIST_MODE then check("4.6: no pop-up after a flight with changes", #dialogs == 0, #dialogs) end
+check("4.6: a beep and a vibration after it", haptics >= 1 and tones >= 1, haptics .. "/" .. tones)
+do    -- a reading accepted in an older version still reads as Adopted
+  local sum = wm.S.lastSummary
+  local hist = "SCRIPTS:/FlightCountData/M1_wm.csv"
+  OLD_HIST = FS[hist]
+  FS[hist] = FS[hist] .. string.format("%d,adopt,t2max\n", sum.ts)
+  wm.S.loadedKey = nil
+  step(1, 3) settle()
 end
 mk = wm.mark()
 -- cylinder 2 at 300 moves both its own row and the spread, so two changes
@@ -1268,9 +1281,13 @@ check("report paints after adopt without error", paint() == nil, errorsDrawn())
 local rep = wm.report()
 local adoptedWord = nil
 for _, r in ipairs(rep.rows) do if r.key == "t2max" then adoptedWord = r.word end end
-check("report shows Adopted for the accepted metric", adoptedWord == "Adopted", adoptedWord)
+if DIST_MODE then check("a reading accepted in an older version still says Adopted", adoptedWord == "Adopted", adoptedWord) end
+FS["SCRIPTS:/FlightCountData/M1_wm.csv"] = OLD_HIST
+wm.S.loadedKey = nil
+step(1, 3) settle()
 
--- one count per power cycle OFF: the second flight of a power-up must start on the ground
+-- 4.6.0: one count, then it waits for the ignition to go off (no setting): the second flight of
+-- a power-up counts, and must start on the ground
 local function flightRows()
   local n, last = 0, nil
   for line in (FS["SCRIPTS:/FlightCountData/M1_wm.csv"] or ""):gmatch("[^\n]+") do
@@ -1280,15 +1297,15 @@ local function flightRows()
   for v in ((last or "") .. ","):gmatch("([^,]*),") do f[#f + 1] = v end
   return n, f
 end
-core.cfg().onePerCycle = false
+if not DIST_MODE then core.cfg().onePerCycle = false end
 powerCycle()
 flight(281, 6700)
 local n1, r1 = flightRows()
 flight(282, 6700)                       -- no power cycle in between
 local n2, r2 = flightRows()
-check("one-per-cycle off: the second flight gets its own row", n2 == n1 + 1 and r2[1] ~= r1[1], tostring(n2 - n1))
+check("two flights in one power-up: the second flight gets its own row", n2 == n1 + 1 and r2[1] ~= r1[1], tostring(n2 - n1))
 -- started on the ground: its duration is counted from its own takeoff, not from the reset 13 s earlier
-check("one-per-cycle off: the second flight's duration is its own", math.abs((tonumber(r2[4]) or 0) - (tonumber(r1[4]) or 0)) <= 3, r1[4] .. " vs " .. r2[4])
+check("two flights in one power-up: the second flight's duration is its own", math.abs((tonumber(r2[4]) or 0) - (tonumber(r1[4]) or 0)) <= 3, r1[4] .. " vs " .. r2[4])
 core.cfg().onePerCycle = true
 
 -- the assistant switched off during a ground run: no flight row for a flight that never was
@@ -1509,13 +1526,13 @@ if DIST_MODE then   -- 4.3 (Gihad, 2026-12-25): graphs are the flight only, and 
   }
   -- a limit names the limit, whatever the usual range says (tester, 2026-12-25)
   for _, c in ipairs({
-    { "Reached the temperature limit.", { key = "t2max", word = "Limit reached", colour = "red", raw = 390, limit = 375, other = 220, range = R, trend = tr(390, 390, 390, 390) } },
-    { "The other cylinder reached the temperature limit.", { key = "t1max", word = "Limit reached", colour = "red", raw = 15, limit = 375, other = 390, range = R, trend = tr(15, 15, 15, 15) } },
-    { "The temperature limit was reached in this flight.", { key = "t1max", word = "Limit reached", colour = "red", raw = 15, limit = 375, range = R } },
-    { "The voltage reached its limit in this flight.", { key = "sag", word = "Limit reached", colour = "red", raw = 15, range = R } },
+    { "This cylinder set off the temperature alarm.", { key = "t2max", word = "Alarm", colour = "red", raw = 390, limit = 375, other = 220, range = R, trend = tr(390, 390, 390, 390) } },
+    { "The other cylinder set off the temperature alarm.", { key = "t1max", word = "Alarm", colour = "red", raw = 15, limit = 375, other = 390, range = R, trend = tr(15, 15, 15, 15) } },
+    { "The temperature alarm went off in this flight.", { key = "t1max", word = "Alarm", colour = "red", raw = 15, limit = 375, range = R } },
+    { "The voltage alarm went off in this flight.", { key = "sag", word = "Alarm", colour = "red", raw = 15, range = R } },
   }) do cases[#cases + 1] = c end
   -- still learning, whatever this flight's own word is: nothing on its page is green
-  for _, c in ipairs({ { "No run-up", "grey" }, { "Not compared", "grey" }, { "Limit reached", "red" }, { "No data", "yellow" } }) do
+  for _, c in ipairs({ { "No run-up", "grey" }, { "Not compared", "grey" }, { "Alarm", "red" }, { "No data", "yellow" } }) do
     local x = { word = c[1], colour = c[2], range = R, seen = 3 }
     note(x)
     local y = { word = c[1], colour = c[2], range = R, seen = 5 }
@@ -1532,7 +1549,7 @@ if DIST_MODE then   -- 4.3 (Gihad, 2026-12-25): graphs are the flight only, and 
     local rep = wm.report()
     local row for _, r in ipairs(rep.rows) do if r.key == "t2max" then row = r end end
     local keep = { row.word, row.colour, row.raw, row.seen }
-    row.word, row.colour, row.raw, row.seen = "Limit reached", "red", row.raw, 2
+    row.word, row.colour, row.raw, row.seen = "Alarm", "red", row.raw, 2
     wm.S.detailCache = nil
     widget.detailKey = "t2max"
     step(0.05, 80) paint() step(0.05, 6) paint()     -- its timeline is read back first
@@ -1706,17 +1723,24 @@ step(0.5, 20)
 print("     after limit run: state=" .. tostring(wm.state()) .. " engine=" .. tostring(app.wm and require == nil) .. " spoken=" .. #spoken .. " live.t2=" .. tostring((wm.live() or {}).t2) .. " live.rpm=" .. tostring((wm.live() or {}).rpm) .. " engine=" .. tostring((wm.live() or {}).engine))
 check("temperature limit spoken", #spoken >= 1 and spoken[1][1] == 400 and spoken[1][2] == UNIT_FAHRENHEIT, spoken[1] and spoken[1][1])
 if DIST_MODE then
-  -- 4.0 (Gihad, card 2026-12-21): a cylinder over its alarm limit reads red on Live
-  -- 4.1: the Live screen is gone; the Flight phase shows the cylinders small (W-28.5)
+  -- 4.0 (Gihad, card 2026-12-21): a cylinder over its alarm reads red; 4.6.0: after 2 s
   local was = widget.view
   widget.view = "home"
   step(0.05, 6)
-  textColour = {}
   paint()
-  local c2 = textColour["400°"]
-  local red = c2 and c2[1] > 190 and c2[2] < 100
-  check("4.1: the Flight phase shows an over-limit cylinder in red", wms.view(widget) == "flight" and red, wms.view(widget) .. " " .. tostring(c2 and table.concat(c2, ",")))
+  local said = false
+  for _, t in ipairs(drawn) do if t:find("too hot", 1, true) then said = true end end
+  check("4.6: the Flight phase says too hot for a cylinder over its alarm", wms.view(widget) == "flight" and said and app.wmph.P.d.hot2 == true, wms.view(widget) .. " " .. table.concat(drawn, "|"))
   widget.view = was
+  -- 4.6.0: the warning tone comes right before every spoken number
+  local log, rt, rn = {}, system.playTone, system.playNumber
+  system.playTone = function(...) log[#log + 1] = "tone" return rt(...) end
+  system.playNumber = function(...) log[#log + 1] = "number" return rn(...) end
+  step(0.5, 24)
+  system.playTone, system.playNumber = rt, rn
+  local good = #log >= 4
+  for i = 1, #log do if log[i] ~= (i % 2 == 1 and "tone" or "number") then good = false end end
+  check("4.6: a warning tone before every spoken number, repeats too", good, table.concat(log, " "))
 end
 
 -- erase wipes Wingman too
@@ -1822,7 +1846,7 @@ do
     check("the Report carries its column heads", has("This flight") and has("Usual") and has("Status"))
     check("first paint of the Report (layout measured) stays under " .. LIM.paintK .. " instructions", coldPanel < LIM.paint, coldPanel)
     print("     home (Report) paint, cold layout: " .. coldPanel .. " VM instr")
-    check("Report layout known for touch", widget.repL ~= nil and widget.repL.tile ~= nil)
+    check("Report layout known for touch", widget.repL ~= nil and widget.repL.rows ~= nil)
     -- a slide frame of the Report-as-home draws shapes only, the next full frame the text
     clock = clock + 1
     paint()
@@ -2170,13 +2194,13 @@ if DIST_MODE then
   local added = close()
   check("4.6: a different sensor after none restarts its readings", added:find(",sensor,t2max,", 1, true) ~= nil and added:find(",sensor,spread,", 1, true) ~= nil, added)
   -- his own sensor, with a name Wingman doesn't know, stays through searches and a reboot
-  open() sens("Voltage sag").set(calc) close() search() reboot() open()
-  check("4.6: a calculated sensor picked by hand is never replaced", sens("Voltage sag").get() == calc)
+  open() sens("Receiver voltage").set(calc) close() search() reboot() open()
+  check("4.6: a calculated sensor picked by hand is never replaced", sens("Receiver voltage").get() == calc)
   -- a row emptied before any sensor was found is not filled when one turns up
   open()
   wm.cfg().sensors.rpm.src, wm.cfg().sensors.rpm.on = nil, true
-  sens("RPM, ground and air").set(none) close() reboot() open()
-  check("4.6: a row emptied while it was empty stays empty", sens("RPM, ground and air").get() == nil)
+  sens("Engine RPM").set(none) close() reboot() open()
+  check("4.6: a row emptied while it was empty stays empty", sens("Engine RPM").get() == nil)
   -- a search already under way when the row is emptied
   wm.cfg().sensors.t1.src, wm.cfg().sensors.t1.on = nil, true
   wm.requestFind() step(0.05, 2)
@@ -2226,10 +2250,10 @@ if DIST_MODE then
   local nBefore = #formFields
   local okC, errC = pcall(registered.configure, widget)
   local plane = false
-  for i = nBefore + 1, #formFields do if formFields[i].line == "Engine" then plane = true end end
+  for i = nBefore + 1, #formFields do if formFields[i].line == "Tank size" then plane = true end end
   check("4.0: a boolean stored for a sensor slot reads as Not set", adopted and wm.cfg().sensors.t1.src == nil
     and wm.cfg().sensors.t2.src == nil and okT)
-  check("4.0: the settings page still reaches the Plane rows", okC and plane, errC)
+  check("4.0: the settings page still reaches its last rows", okC and plane, errC)
   for kk, vv in pairs(keep) do STORE[kk] = vv end
   for kk in pairs(wm.S.cfgByModel) do wm.S.cfgByModel[kk] = nil end
   for kk, vv in pairs(saved) do wm.S.cfgByModel[kk] = vv end
@@ -2308,263 +2332,129 @@ if DIST_MODE then
   for kk, vv in pairs(savedCore) do core.S.cfgByModel[kk] = vv end
 end
 if DIST_MODE then
-  local function lastField(lineText, kind)
-    local hit = nil
-    for _, f in ipairs(formFields) do if f.line == lineText and (kind == nil or f.kind == kind) then hit = f end end
-    return hit
-  end
-  -- 4.0 plane setups (W-20, spec 1.1): settings rows, the setups file, fsetup rows
-  settle()
-  local k = core.S.key
-  local SP, WP = "SCRIPTS:/FlightCountData/" .. k .. "_setups.csv", "SCRIPTS:/FlightCountData/" .. k .. "_wm.csv"
-  FS[SP] = nil
-  wm.S.setupKey = nil
-  step(0.05, 4)
-  check("setups: no file reads as no setup", wm.setup() == nil)
-  registered.configure(widget)
-  local eng, name, dia, pitch, note = lastField("Engine", "choice"), lastField("Engine name", "text"),
-    lastField("Propeller diameter", "number"), lastField("Propeller pitch", "number"), lastField("Setup note (optional)", "text")
-  check("setups: Plane rows on the settings page", eng and name and dia and pitch and note and #eng.choices == 28)
-  check("setups: Engine name is off until Other is picked", name and name.enabled == false)
-  check("setups: Compare planes button", lastField("Compare this plane with another", "button") ~= nil)
-  check("setups: hint under Compare planes (Gihad 2026-12-22)", (function() for i = #formTexts, 1, -1 do if formTexts[i] == "Tap, then go back to see Compare." then return formTexts[i - 1] == "Compare this plane with another" end end end)())
-  local gp76 = nil
-  for _, c in ipairs(eng.choices) do if c[1] == "GP-76" then gp76 = c[2] end end
-  check("setups: propeller size and pitch step by half an inch (Gihad 2026-12-22)", dia.stepBy == 5 and pitch.stepBy == 5, tostring(dia.stepBy))
-  dia.set(243)
-  check("setups: an edit lands on the nearest half inch", dia.get() == 245, dia.get())
-  eng.set(gp76); dia.set(240); pitch.set(100); note.set("New carb, rebuilt")
-  check("setups: nothing written while settings are open", FS[SP] == nil)
-  paint(); step(0.05, 2)
-  local body = FS[SP] or ""
-  check("setups: leaving settings writes setup 1", body:find("^%d+,setup,1,GP%-76,24,10,New carb  rebuilt\n") ~= nil, body)
-  registered.configure(widget); paint(); step(0.05, 2)
-  check("setups: leaving with nothing changed writes nothing", FS[SP] == body, FS[SP])
-  registered.configure(widget)
-  eng = lastField("Engine", "choice"); name = lastField("Engine name", "text")
-  eng.set(#eng.choices - 1)
-  check("setups: Engine name turns on with Other", name.enabled == true)
-  name.set(" gp 76 "); lastField("Propeller diameter", "number").set(245)
-  paint(); step(0.05, 2)
-  check("setups: a typed engine that matches the list is written as listed", (FS[SP] or ""):find("\n%d+,setup,2,GP%-76,24.5,10,New carb  rebuilt\n") ~= nil, FS[SP])
-  check("setups: current setup is 2", wm.setup() and wm.setup().id == 2)
-  do  -- a size saved in tenths (before the half-inch step) shows as saved and makes no new setup
-    local keep = FS[SP]
-    FS[SP] = keep .. "1792999999,setup,3,GP-76,24.1,10.3,New carb  rebuilt\n"
-    wm.S.setupKey, wm.S.setup = nil, nil          -- read the setups file again, as a power-up does
-    step(0.05, 10)
-    form.clear(); registered.configure(widget)
-    local d3, p3 = lastField("Propeller diameter", "number"), lastField("Propeller pitch", "number")
-    check("setups: a size saved in tenths shows unchanged", d3 and d3.get() == 241 and p3.get() == 103, d3 and d3.get())
-    local before = FS[SP]
-    paint(); step(0.05, 4)
-    check("setups: opening and leaving it writes no new setup", FS[SP] == before and wm.setup().id == 3, wm.setup() and wm.setup().id)
-    FS[SP] = keep
-    wm.S.setupKey, wm.S.setup = nil, nil
-    step(0.05, 10)
-  end
-  powerCycle()
-  flight(281, 6700)
-  local last, nextl = nil, nil
-  local lines = {}
-  for line in (FS[WP] or ""):gmatch("[^\n]+") do lines[#lines + 1] = line end
-  for i = #lines, 1, -1 do if lines[i]:find(",flight,", 1, true) then last, nextl = lines[i], lines[i + 1] break end end
-  local nf = 0
-  for _ in (last .. ","):gmatch("([^,]*),") do nf = nf + 1 end
-  check("setups: the flight row keeps exactly 20 fields", nf == 20, nf)
-  local ts = last:match("^(%d+),")
-  check("setups: an fsetup row follows the flight row", nextl == ts .. ",fsetup,2", nextl)
-  local fr = wm.S.lastRow
-  check("setups: the flight row in memory knows its setup", fr and fr.setup == 2, fr and fr.setup)
-  wm.S.loadedKey = nil
-  step(0.05, 3); settle()
-  local lf = nil
-  for _, r in ipairs(wm.history and wm.history() or {}) do if r.kind == "flight" then lf = r end end
-  if not lf and app.M and app.M.wmh then for _, r in ipairs(app.M.wmh.rows()) do if r.kind == "flight" then lf = r end end end
-  check("setups: a reload joins the fsetup row onto its flight", lf and lf.setup == 2, lf and lf.setup)
-end
-if DIST_MODE then
-  -- 4.0 Compare planes (W-24): sides are setups; median of each side's last 10 flights
+  -- 4.6.0 (Gihad 2026-12-27): on a reading's page, what it usually is on the other planes:
+  -- up to three, the most recently flown first, the median of each one's last 10 complete flights
   local D = "SCRIPTS:/FlightCountData/"
-  local own = core.S.key
-  local function row(ts, t1, ft) return string.format("%d,flight,1,300,%d,280,60,6400,%d,0.30,96,93,62,58,,,kill,80,0,", ts, t1, ft) end
-  local L = {}
-  for i = 1, 14 do L[#L + 1] = row(1790000000 + i * 600, 220 + i, 6900) end            -- no setup: old flights
-  for i = 1, 12 do L[#L + 1] = row(1791000000 + i * 600, 230, 6700) L[#L + 1] = (1791000000 + i * 600) .. ",fsetup,1" end
-  for i = 1, 3 do L[#L + 1] = row(1792000000 + i * 600, 240, 6650) L[#L + 1] = (1792000000 + i * 600) .. ",fsetup,2" end
-  L[#L + 1] = "1792009999,flight,0,30,250,290,40,,,0.1,,,,,,,kill,80,0,"           -- incomplete: not compared
-  L[#L + 1] = "1792009999,fsetup,2"
-  FS[D .. own .. "_wm.csv"] = table.concat(L, "\n") .. "\n"
-  FS[D .. own .. "_setups.csv"] = "1791000000,setup,1,GP-76,24,9,\n1792000000,setup,2,GP-76,24,10,New carb\n"
-  FS[D .. "M9_wm.csv"] = row(1790500000, 210, 7400) .. "\n" .. row(1790500600, 214, 7380) .. "\n"
+  settle() powerCycle() flight(281, 6700)           -- a flight to open
   local idx = core.S.index
-  idx[#idx + 1] = { key = "M9", file = "carf.bin", rxid = "", name = "CARF EXTRA 330", created = "", v1 = "" }
-  wm.S.loadedKey = nil
-  step(0.05, 3); settle(); step(0.05, 4)
-  widget.view = "compare"
-  local worst = 0
-  for _ = 1, 900 do
-    step(0.05, 1)
-    if lastWakeup > worst then worst = lastWakeup end
-    if widget.cmp and widget.cmp.built then break end
+  local n0 = #idx
+  local function row(ts, t1, ft, done) return string.format("%d,flight,%d,300,%d,280,60,6400,%s,0.30,96,93,62,58,,,kill,80,0,", ts, done or 1, t1, ft or "") end
+  local function plane(k, name, lines)
+    idx[#idx + 1] = { key = k, file = k .. ".bin", rxid = "", name = name, created = "", v1 = "" }
+    if lines then FS[D .. k .. "_wm.csv"] = table.concat(lines, "\n") .. "\n" end
   end
-  local st = widget.cmp
-  check("compare: built from the files in slices", st and st.built, st and st.ci)
-  check("compare: no wakeup over 10k while reading", worst < 10000, worst)
-  check("compare: left side is this plane's current setup", st and st.L.line:find("GP%-76") and st.L.line:find("24x10") and st.L.n == 3, st and st.L.line)
-  check("compare: the note rides on the setup line, the third line keeps count and dates (W-24.5)",
-    st and st.L.line == "GP-76, 24x10, New carb" and st.L.whens and st.L.whens[1]:find("^3 flights, %a+ %d") ~= nil,
-    st and (st.L.line .. " | " .. tostring(st.L.whens and st.L.whens[1])))
-  local function rowOf(lbl) for _, r in ipairs(st and st.rows or {}) do if r.label == lbl then return r end end end
-  local r1 = rowOf("Cylinder 1 max temp")
-  check("compare: right side starts at the plane's earlier setup", st and st.R and st.R.line:find("24x9") and st.R.n == 10, st and st.R and st.R.line)
-  check("compare: medians and Difference (right vs left)", r1 and r1.left == "240°" and r1.right == "230°" and r1.diff == "-10°", r1 and (r1.left .. " " .. r1.right .. " " .. r1.diff))
-  paint(); step(0.05, 1)          -- the first paint tells wakeup the size; wakeup fits the strings
-  drawn = {}
-  check("compare: paints without error", paint() == nil and errorsDrawn() == nil, errorsDrawn())
-  check("compare: paint under 8k (strings fitted in wakeup)", lastPaint < 8000, lastPaint)
-  local seen = {}
-  for _, t in ipairs(drawn) do seen[t] = true end
-  check("compare: headings", seen["Median of up to"] and seen["Difference"] and seen["right vs left"])
-  registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
-  for _ = 1, 100 do step(0.05, 1) if widget.cmp.built then break end end
-  check("compare: the wheel moves to the flights with no setup", widget.cmp.R and widget.cmp.R.line == "No setup recorded" and widget.cmp.R.n == 10, widget.cmp.R and widget.cmp.R.line)
-  local r1b = nil
-  for _, r in ipairs(widget.cmp.rows) do if r.label == "Cylinder 1 max temp" then r1b = r end end
-  check("compare: no-setup side = median of its last 10 flights", r1b and r1b.right == "230°", r1b and r1b.right)
-  registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
-  local worst2 = 0
-  for _ = 1, 100 do step(0.05, 1) if lastWakeup > worst2 then worst2 = lastWakeup end if widget.cmp.built then break end end
-  check("compare: another model (no setups file) shows its flights", widget.cmp.R and widget.cmp.R.name == "CARF EXTRA 330" and widget.cmp.R.n == 2, widget.cmp.R and widget.cmp.R.name)
-  WIN_W, WIN_H = 800, 480
-  paint(); step(0.05, 1)
-  drawn = {}
-  check("compare: full screen paints without error", paint() == nil and errorsDrawn() == nil, errorsDrawn())
-  check("compare: full-screen paint under 8k", lastPaint < 8000, lastPaint)
-  local seenF = {}
-  for _, t in ipairs(drawn) do seenF[t] = true end
-  check("compare: corner label says up to 10 flights (copy E19)", seenF["Median of up to"] and seenF["the last 10 flights"])
-  WIN_W, WIN_H = nil, nil
-  registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
-  check("compare: RTN goes back to the Report", wms.view(widget) == "report" and widget.cmp == nil, wms.view(widget))
-  table.remove(idx)
-end
-if DIST_MODE then
-  -- Gihad's radio (2026-12-21): a new setup not flown yet showed an all-dash column; the
-  -- left side now stands in with the plane's most recent flights, labelled "Earlier".
-  -- Full-throttle RPM before the 4.0 rule marker is left out (not comparable).
-  local D = "SCRIPTS:/FlightCountData/"
-  local own = core.S.key
-  local function row(ts, ft) return string.format("%d,flight,1,300,230,280,60,6400,%d,0.30,96,93,62,58,,,kill,80,0,", ts, ft) end
-  local keepWm, keepSu = FS[D .. own .. "_wm.csv"], FS[D .. own .. "_setups.csv"]
   local L = {}
-  for i = 1, 4 do L[#L + 1] = row(1793000000 + i * 600, 6600) L[#L + 1] = (1793000000 + i * 600) .. ",fsetup,1" end
-  L[#L + 1] = "1793009000,sensor,ftRpm,4.0 full-throttle rule"
-  for i = 1, 3 do L[#L + 1] = row(1793010000 + i * 600, 6700) L[#L + 1] = (1793010000 + i * 600) .. ",fsetup,1" end
-  FS[D .. own .. "_wm.csv"] = table.concat(L, "\n") .. "\n"
-  FS[D .. own .. "_setups.csv"] = "1793000000,setup,1,GP-76,24,10,\n1793020000,setup,2,GP-123,0,0,\n"
-  wm.S.loadedKey, wm.S.setupKey = nil, nil
-  step(0.05, 3); settle(); step(0.05, 6)
-  check("stand-in: the current setup is the new one", wm.setup() and wm.setup().id == 2, wm.setup() and wm.setup().id)
-  widget.view, widget.cmp = "compare", nil
-  for _ = 1, 200 do step(0.05, 1) if widget.cmp and widget.cmp.built then break end end
-  local st = widget.cmp
-  check("stand-in: a setup not flown yet shows the plane's earlier flights, labelled",
-    st and st.standIn and st.L.line == "GP-76, 24x10" and st.L.whens and st.L.whens[1]:find("^Earlier: 7 flights") ~= nil,
-    st and (tostring(st.L.line) .. " | " .. tostring(st.L.whens and st.L.whens[1])))
-  local ft = nil
-  for _, r in ipairs(st and st.rows or {}) do if r.label == "Full-throttle RPM" then ft = r end end
-  check("compare: full-throttle RPM counts only flights after the 4.0 rule marker", ft and ft.left == "6,700", ft and ft.left)
-  check("stand-in: the empty new setup is a side on the right, saying it has no flights",
-    (function()
-      for _ = 1, 6 do
-        local R = widget.cmp and widget.cmp.R
-        if R and R.line == "GP-123, prop not set" then return R.whens and R.whens[1] == "No flights yet" end
-        registered.event(widget, EVT_KEY, KEY_ROTARY_RIGHT, 0, 0)
-        for _ = 1, 100 do step(0.05, 1) if widget.cmp.built then break end end
-      end
-      return false
-    end)())
+  for i = 1, 40 do L[#L + 1] = row(1700000000 + i * 600, i <= 30 and 500 or 200 + i, 6600) L[#L + 1] = (1700000000 + i * 600) .. ",fsetup,1" end
+  L[#L + 1] = row(1790000000, 999, 9999, 0)                      -- cut short: not in the median, but it was flown
+  plane("M21", "CARF EXTRA", L)
+  plane("M22", "PITTS", { row(1700000100, 210, 7000), "1700000200,sensor,t1max,Other", row(1700000300, 260), "1700000400,sensor,ftRpm,4.0 full-throttle rule", row(1700000500, 270, 7100) })
+  plane("M23", "", { row(1650000000, 111) })                     -- no name: its key
+  plane("M24", "OLDEST", { row(1600000000, 100) })
+  plane("M25", "EMPTY", { "junk", "1,2" })
+  plane("M26", "NO FILE")
+  local function open(k)
+    widget.view, widget.detailKey = "detail", k
+    wm.S.detailCache = nil
+    paint()
+    local worst = 0
+    for _ = 1, 400 do
+      step(0.05, 1)
+      worst = math.max(worst, lastWakeup)
+      local o, dd = wm.S.others, wm.detail(k)
+      if o and o.done and dd and dd.others then break end
+    end
+    step(0.05, 4)
+    drawn = {}
+    local err = paint()
+    return worst, err, "|" .. table.concat(drawn, "|") .. "|"
+  end
+  widget.view = "home" step(0.05, 30)
+  wm.S.others = nil
+  local worst, err, all = open("t1max")
+  check("4.6 others: read in slices, no wakeup over 10k", worst < 10000 and wm.S.others and wm.S.others.done, worst)
+  check("4.6 others: three planes, last flown first, the median of 10 complete flights since the sensor changed",
+    err == nil and all:find("|CARF EXTRA|236°|PITTS|265°|M23|111°|", 1, true) ~= nil and not all:find("OLDEST", 1, true), all)
+  check("4.6 others: no Next change button on the page", not all:find("Next change", 1, true) and not all:find("Change 1", 1, true) and all:find("|Back|", 1, true) ~= nil, all)
+  check("4.6 others: the page with them paints under 10k", lastPaint < 10000, lastPaint)
+  local opens, real = 0, io.open
+  io.open = function(p, m) if p:find("M2%d_wm") then opens = opens + 1 end return real(p, m) end
+  local _, _, ft = open("ftRpm")
+  io.open = real
+  check("4.6 others: another reading's page reads no file again", opens == 0, opens)
+  check("4.6 others: full-throttle RPM only from flights after its 4.0 rule", ft:find("|PITTS|7,100|", 1, true) ~= nil and not ft:find("|CARF EXTRA|", 1, true), ft)
+  for _, sz in ipairs({ { 800, 480 }, { 784, 294 } }) do
+    WIN_W, WIN_H = sz[1], sz[2]
+    idx[n0 + 1].name, idx[n0 + 2].name = "A VERY LONG MODEL NAME INDEED 330", "ANOTHER VERY LONG MODEL NAME 260"
+    wm.S.others = nil
+    local _, e2 = open("vfr24")
+    local o = wm.detail("vfr24").others
+    local edge, last = 0, o[#o]
+    if last then edge = last.vx + last.vw end
+    check("4.6 others: long names still fit at " .. sz[1] .. "x" .. sz[2], e2 == nil and #o == 3 and edge <= sz[1] - 14 and lastPaint < 10000, edge .. " paint " .. lastPaint)
+  end
+  WIN_W, WIN_H = nil, nil
+  -- a file that faults is left out, and the page never hangs on Loading
+  wm.S.others = nil
+  io.open = function(p, m)
+    local h, e = real(p, m)
+    if h and p:find("M21_wm", 1, true) then h.read = function() error("card") end end
+    return h, e
+  end
+  local _, _, bad = open("t1max")
+  io.open = real
+  check("4.6 others: a file that can't be read is left out", bad:find("|M23|111°|", 1, true) ~= nil and not bad:find("A VERY LONG", 1, true) and bad:find("Loading", 1, true) == nil, bad)
   registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
-  FS[D .. own .. "_wm.csv"], FS[D .. own .. "_setups.csv"] = keepWm, keepSu
-  wm.S.loadedKey, wm.S.setupKey = nil, nil
-  step(0.05, 3); settle(); step(0.05, 6)
+  for _ = 1, 6 do table.remove(idx) end
+  for i = 21, 26 do FS[D .. "M" .. i .. "_wm.csv"] = nil end
+  wm.S.others, wm.S.detailCache = nil, nil
+  _, _, all = open("t1max")
+  check("4.6 others: the only plane on the radio has no such line", #idx > 1 or not all:find("Other planes", 1, true), #idx .. all)
+  widget.view = "home"
+  step(0.05, 30)
 end
 if DIST_MODE then
-  -- PM (W-20 AC, brief rev 98): erasing history keeps the setups
-  local D = "SCRIPTS:/FlightCountData/"
-  local own = core.S.key
-  local SP = D .. own .. "_setups.csv"
-  local before = FS[SP]
-  widget.pending.erase = true
-  registered.write(widget)
-  step(0.05, 2); settle()
-  check("erase keeps the setups file", FS[SP] == before and before ~= nil)
-  check("erase: the current setup stays selected", wm.setup() and wm.setup().id == 2, wm.setup() and wm.setup().id)
+  -- 4.6.0: the setups are gone; what 4.0 to 4.5 wrote stays on the card and is read past
+  local D, own = "SCRIPTS:/FlightCountData/", core.S.key
+  local SP, WP = D .. own .. "_setups.csv", D .. own .. "_wm.csv"
+  FS[SP] = "1791000000,setup,1,GP-76,24,9,\n"
+  local keep = FS[WP]
+  local rows = {}
+  for i = 1, 8 do
+    local ts = 1793000000 + i * 600
+    rows[#rows + 1] = ts .. ",flight,1,300,230,280,60,6400,6700,0.30,96,93,62,58,,,kill,80,0,"
+    rows[#rows + 1] = ts .. ",fsetup,1"
+  end
+  rows[#rows + 1] = "1793009000,flight,1,300,380,280,60,6400,6700,0.30,96,93,62,58,,,kill,80,0,t1max:red:Limit reached;t2max:green:Normal"
+  FS[WP] = table.concat(rows, "\n") .. "\n"
+  wm.S.loadedKey = nil
+  step(1, 3) settle()
+  local rep, w1 = wm.report(), nil
+  for _, r in ipairs(rep and rep.rows or {}) do if r.key == "t1max" then w1 = r.word end end
+  check("4.6 upgrade: an older flight's 'Limit reached' reads Alarm", w1 == "Alarm", w1)
   powerCycle()
   flight(281, 6700)
-  check("erase: new flights record the current setup", (FS[D .. own .. "_wm.csv"] or ""):find("\n%d+,fsetup,2\n") ~= nil
-    or (FS[D .. own .. "_wm.csv"] or ""):find("^%d+,fsetup,2\n") ~= nil, FS[D .. own .. "_wm.csv"])
-  widget.view = "compare"
-  for _ = 1, 200 do step(0.05, 1) if widget.cmp and widget.cmp.built then break end end
-  local R = widget.cmp and widget.cmp.R
-  local dashes = true
-  for _, r in ipairs(widget.cmp and widget.cmp.rows or {}) do if r.right ~= "--" then dashes = false end end
-  check("erase: an earlier setup with no flights left shows dashes on Compare", R and R.line:find("24x9") and R.n == 0 and dashes, R and R.line)
-  registered.event(widget, EVT_KEY, KEY_RTN_BREAK, 0, 0)
-  -- settings left while the widget was off screen (no paint): the flight commits the edit
-  registered.configure(widget)
-  local note = nil
-  for _, f in ipairs(formFields) do if f.line == "Setup note (optional)" and f.kind == "text" then note = f end end
-  note.set("Off screen")   -- (the last match: this opening's field)
-  powerCycle()
-  flight(281, 6700)
-  check("setup edited off screen is recorded before the next flight's row", wm.setup() and wm.setup().id == 3
-    and (FS[D .. own .. "_wm.csv"] or ""):find(",fsetup,3\n") ~= nil, wm.setup() and wm.setup().id)
+  local _, f = (FS[WP] or ""):gsub(",fsetup,", "")
+  check("4.6: a flight writes one row, no setup row", f == 8 and (FS[WP]:match("([^\n]*)\n$") or ""):find(",flight,1,", 1, true) ~= nil, f)
+  check("4.6: the setups file is never touched", FS[SP] == "1791000000,setup,1,GP-76,24,9,\n")
+  FS[WP] = keep
+  wm.S.loadedKey = nil
+  step(1, 3) settle()
 end
-if DIST_MODE then
-  -- build: a setup edit pending when the model changes goes to the OLD model, never the new
-  local D = "SCRIPTS:/FlightCountData/"
-  local own = core.S.key
-  settle()
-  local before = FS[D .. own .. "_setups.csv"]
-  registered.configure(widget)
-  local note = nil
-  for _, f in ipairs(formFields) do if f.line == "Setup note (optional)" and f.kind == "text" then note = f end end
-  note.set("Before the switch")
-  core.S.key = "M7"                       -- the model switch (no paint came: settings never closed for us)
-  step(0.05, 6)
-  local after = FS[D .. own .. "_setups.csv"] or ""
-  check("model switch: a pending setup edit lands on the old model", after ~= before and after:find(",Before the switch\n") ~= nil, after)
-  check("model switch: nothing written to the new model's setups", FS[D .. "M7_setups.csv"] == nil)
-  core.S.key = own
-  wm.S.loadTriedAt = nil
-  step(0.05, 3); settle(); step(0.05, 4)
-end
-if DIST_MODE then   -- 4.1.1: Settings, Compare and the Detail are let go once left
+if DIST_MODE then   -- 4.1.1: Settings and the Detail are let go once left
   local M = app.M
   registered.configure(widget)
   step(0.05, 2)
   check("4.1.1: settings keep their file while open", M.wmset ~= nil)
   form.clear(); paint(); step(0.05, 4)
   check("4.1.1: leaving settings lets their file go", M.wmset == nil)
-  widget.view = "compare"
-  step(0.05, 40)
-  check("4.1.1: Compare loads when shown", M.wmcmp ~= nil)
-  widget.view = "home"
-  step(0.05, 30)
-  check("4.1.1: leaving Compare lets its file go (after a second)", M.wmcmp == nil and widget.cmp == nil)
-  widget.view = "compare"
-  step(0.05, 40)
-  check("4.1.1: Compare loads again on the next visit", M.wmcmp ~= nil and paint() == nil, errorsDrawn())
   widget.view = "home"
   step(0.05, 30)
   check("4.1.1: the Detail's file is let go after the Detail", M.wmdet == nil)
 end
-if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen, picked in the settings
+if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen; 4.6.0: the only one, with the fuel
     local PH, c = app.wmph, wm.cfg()
     local function hasT(t) for _, d in ipairs(drawn) do if d == t then return true end end return false end
-    local kf, km, kt = { c.show, c.tank, c.fuel, c.layout, c.timer, c.sensors.t2.on }, c.modes[1], { VAL.t1, VAL.t2, VAL.rpm, VAL.volt }
+    local kf, kt = { c.tank, c.fuel, c.timer, c.sensors.t2.on }, { VAL.t1, VAL.t2, VAL.rpm, VAL.volt }
     for k, n in pairs({ rpm = "ENGINE RPM", t1 = "LEFT TEMP", t2 = "RIGHT TEMP", volt = "RxBatt" }) do   -- earlier tests left their own
       c.sensors[k].src, c.sensors[k].on = SENSORS[n], true
     end
@@ -2594,33 +2484,31 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen, picked 
     model.getTimer = function() return { value = function() return tv end, direction = function() return -1 end,
       start = function() return 480 end, name = function() return "T" end, running = function() return true end } end
     VAL.t1, VAL.t2, VAL.rpm, VAL.volt = 221, 268, 6290, 7.9
-    c.layout = 1
-    show(800, 480)
-    check("4.4: the big timer stays unless Split screen is picked", hasT("Time left") and hasT("221°") and PH.P.d.split == nil and PH.P.split1 == nil, table.concat(drawn, "|"))
-    c.layout = 2
     for _, sz in ipairs({ { 800, 480 }, { 784, 294 } }) do
       show(sz[1], sz[2])
       local S, n = PH.P.d.split, sz[1] .. "x" .. sz[2]
-      check("4.4 split " .. n .. ": timer and four readings", hasT("Time left") and hasT("Cyl 1") and hasT("Cyl 2") and hasT("RPM") and hasT("Plane")
+      check("4.4 split " .. n .. ": timer and four readings", hasT("Time") and hasT("remaining") and hasT("Cyl 1") and hasT("Cyl 2") and hasT("RPM") and hasT("Receiver")
         and S and S.n == 4 and S[1].g.str == "221" and S[2].g.str == "268" and S[3].g.str == "6,290" and S[4].g.str == "7.9",
         table.concat(drawn, "|") .. " " .. tostring(S and S[1].g.str .. " " .. S[2].g.str .. " " .. S[3].g.str))
       check("4.4 split " .. n .. ": paint under 10k", lastPaint < 10000, lastPaint)
       check("4.4 split " .. n .. ": the timer has the top half", S and math.abs(S.mh - (S[1].y - 1 - (S.dy - 14)) ) < 20 and PH.P.flightDigits.hh >= S.mh * 0.7, S and S.mh)
     end
-    -- every colour says why; the box holds until 3 degrees under the limit
-    VAL.t2 = c.tempLimit and c.tempLimit + 1 or wm.tempLimit() + 1
-    local lim = PH.P.d.lim
-    PH.voltSteps[1].on = true
+    -- every colour says why; the alarm decides, 2 s both ways (tested below, set by hand here)
+    PH.tempSteps[1][2].on, PH.voltSteps[1].on = true, true
     show(800, 480)
-    check("4.4 split: over the limit says too hot, a low battery says low", hasT("too hot") and hasT("low"), table.concat(drawn, "|"))
-    VAL.t2 = lim - 2
+    check("4.6 split: too hot, receiver battery low", hasT("too hot") and hasT("Receiver") and hasT("battery") and hasT("low"), table.concat(drawn, "|"))
     show(784, 294)
-    check("4.4 split: a temp back just under the limit keeps its box (no blinking)", hasT("Cyl 2 too hot") and hasT("Plane low"), table.concat(drawn, "|"))
-    PH.voltSteps[2].on = true
-    VAL.t2 = lim - 3
+    check("4.6 split: the same on the standard page", hasT("Cyl 2 too hot") and (hasT("Receiver battery low") or hasT("Battery low")), table.concat(drawn, "|"))
+    PH.voltSteps[2].on, PH.tempSteps[1][2].on = true, false
     show(784, 294)
-    check("4.4 split: 3 under gives it back; very low is said", hasT("Cyl 2") and hasT("Plane very low"), table.concat(drawn, "|"))
+    check("4.6 split: critical is said", hasT("Cyl 2") and (hasT("Receiver battery critical") or hasT("Battery critical")), table.concat(drawn, "|"))
     PH.voltSteps[1].on, PH.voltSteps[2].on = false, false
+    -- the time's colours are fixed: yellow with a minute left, red at zero
+    for _, q in ipairs({ { 61, "Time" }, { 60, "Land soon" }, { 1, "Land soon" }, { 0, "Over time" }, { -20, "Over time" } }) do
+      tv = q[1] show(800, 480)
+      check("4.6: " .. q[1] .. " s left says " .. q[2], hasT(q[2]), table.concat(drawn, "|"))
+    end
+    tv = 252
     -- readings missing: dashes, no units
     local k1, k2, k3, k4 = VAL.t1, VAL.t2, VAL.rpm, VAL.volt
     VAL.t1, VAL.t2, VAL.rpm, VAL.volt = nil, nil, nil, nil
@@ -2650,16 +2538,6 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen, picked 
       end
       check("4.4 split: no reading waits for the others", late < 1.3, late)   -- the RPM's own second, and a wakeup
       check("4.4 split: heaviest wakeup with every reading moving stays under 10k", worst < 10000, worst)
-      local lim2 = PH.P.d.lim
-      VAL.t1 = lim2 + 5 show(784, 294)
-      check("4.4 split: hot (test setup)", PH.P.d.hot1 == true)
-      c.layout = 1 VAL.t1 = lim2 - 1 show(784, 294) c.layout = 2 show(784, 294)
-      check("4.4 split: too hot isn't carried through the big timer", PH.P.d.hot1 == false and hasT("Cyl 1"))
-      VAL.t1 = lim2 + 5 show(784, 294)
-      local keepLim = c.tempLimit
-      c.tempLimit = lim2 + 6 show(784, 294)
-      check("4.4 split: too hot isn't carried to another limit", PH.P.d.hot1 == false)
-      c.tempLimit = keepLim
       -- a page size change while the shown time stands still makes the big number again too
       worst, tv = 0, 5025
       for i = 1, 40 do
@@ -2682,36 +2560,39 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen, picked 
       end
       check("4.4 split: a page size change makes two numbers a wakeup at most", late <= 2, late)
       check("4.4 split: heaviest wakeup of a page size change stays under 10k", worst < 10000, worst)
-      -- "too hot" ends with its flight
-      VAL.t1 = lim2 + 5 show(784, 294)
-      local hotThen, keepGT, keepBy = PH.P.d.hot1, model.getTimer, PH.P.byTimer
-      model.getTimer, PH.P.byTimer = function() return nil end, false
-      realTick(os.time())
-      check("4.4 split: too hot isn't carried to the next flight", hotThen == true and PH.P.phase ~= "flight" and PH.P.d.hot1 == nil, tostring(hotThen) .. " " .. PH.P.phase)
-      model.getTimer, PH.P.byTimer, PH.P.phase = keepGT, keepBy, "flight"
       VAL.t1, VAL.t2, VAL.rpm, VAL.volt, tv = k1, k2, k3, k4, 252
     end
-    -- fuel instead of the timer, the longest words and numbers, every full-page size: nothing leaves the page
-    c.modes[1] = { sw = { state = function() return true end }, text = "Expo tuning1" }
-    c.show, c.tank = 2, 9999
-    local used = 10
+    -- the fuel beside the time: percent and ml, only with a sensor and a tank size
+    local used = 400
     c.fuel = { name = function() return "Fuel" end, value = function() return used end, unit = function() return 1 end }
+    c.tank = 0
     show(800, 480)
-    used = 40 step(0.5, 24) used = 60 step(0.5, 24)
+    check("4.6 fuel: no tank size, no fuel box", PH.P.d.fuel == nil and not hasT("Fuel remaining"), table.concat(drawn, "|"))
+    c.tank = 1000
+    for _, sz in ipairs({ { 800, 480 }, { 784, 294 } }) do
+      show(sz[1], sz[2])
+      check("4.6 fuel " .. sz[1] .. ": the time and the fuel together", hasT("remaining") and hasT("Fuel remaining") and hasT("60%") and hasT("600 ml"), table.concat(drawn, "|"))
+      check("4.6 fuel " .. sz[1] .. ": paint under 10k", lastPaint < 10000, lastPaint)
+    end
+    local function fuelAt(u, sec)
+      used = u
+      step(0.1, math.floor(sec * 10 + 0.5))
+      show(784, 294)
+      return PH.P.d.fuel.label
+    end
+    local f1, f2, f3, f4, f5 = fuelAt(690, 3), fuelAt(700, 0.5), fuelAt(700, 2.5), fuelAt(840, 3), fuelAt(850, 4)
+    check("4.6 fuel: yellow at 30%, red at 15%, both after 2 s", f1 == "Fuel remaining" and f2 == "Fuel remaining" and f3 == "Fuel low" and f4 == "Fuel low" and f5 == "Fuel critical",
+      table.concat({ f1, f2, f3, f4, f5 }, " / "))
+    check("4.6 fuel: more used than the tank holds is 0%", fuelAt(1200, 1) == "Fuel critical" and PH.P.d.fuel.pct == "0%" and PH.P.d.fuel.mlS == "0 ml")
+    used = nil
     show(800, 480)
-    local flow = false
-    for _, t in ipairs(drawn) do if t:find("^Flow %d+ ml/min") then flow = true end end
-    check("4.4 split: fuel left, the flow and the tuning badge", hasT("Fuel left") and flow and hasT("Expo tuning1") and hasT("ml"), table.concat(drawn, "|"))
-    local sub2 = PH.P.d.sub2
-    show(784, 294)
-    local one = PH.P.d.sub2
-    show(800, 480)
-    check("4.4 split: the flow line is laid out again for another page size", sub2 ~= nil and one == nil and PH.P.d.sub2 ~= nil, tostring(sub2) .. "/" .. tostring(one))
+    check("4.6 fuel: no reading says so", hasT("No fuel data") and hasT("--"), table.concat(drawn, "|"))
+    used = 60 c.tank = 9999
     VAL.t1, VAL.t2, VAL.rpm, VAL.volt = 999, 1000, 12340, 12.6
     local bad = nil
     record()
     for pass = 1, 3 do
-      if pass == 2 then c.show = 1 tv = 7384 elseif pass == 3 then c.sensors.t2.on = false wm.S.hasAt = nil end
+      if pass == 2 then tv = 7384 elseif pass == 3 then c.sensors.t2.on = false wm.S.hasAt = nil end
       for ww = 600, 800, 40 do
         for hh = 220, 480, 20 do
           show(ww, hh)
@@ -2726,14 +2607,77 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen, picked 
       end
     end
     check("4.4 split: everything stays on the page and in its box, 600 to 800 wide, 220 to 480 high", bad == nil, bad)
-    c.show, c.tank, c.fuel, c.layout, c.timer, c.sensors.t2.on = kf[1], kf[2], kf[3], kf[4], kf[5], kf[6]
-    c.modes[1] = km
+    c.tank, c.fuel, c.timer, c.sensors.t2.on = kf[1], kf[2], kf[3], kf[4]
     VAL.t1, VAL.t2, VAL.rpm, VAL.volt = kt[1], kt[2], kt[3], kt[4]
     PH.tick, PH.P.phase, model.getTimer = realTick, realPhase, realGT
     lcd.drawFilledRectangle, lcd.drawFilledCircle = realRect, realCirc
     PH.P.split, PH.P.split1, PH.P.split2, PH.P.split3, PH.P.split4, PH.P.flightDigits = nil, nil, nil, nil, nil, nil
     WIN_W, WIN_H, wm.S.hasAt = 800, 480, nil
     step(0.05, 6)
+end
+if DIST_MODE then   -- 4.6.0 (Gihad 2026-12-27): the colours wait 2 s both ways, and follow the alarms
+  local PH, c = app.wmph, wm.cfg()
+  local LOW, VLOW, HOT1 = PH.voltSteps[1], PH.voltSteps[2], PH.tempSteps[1][1]
+  local kt, kv, ka, kl, kr = VAL.t1, VAL.volt, c.voltLimit, c.tempLimit, VAL.rpm
+  VAL.rpm = 0
+  local lim = wm.tempLimit()
+  local function hold(sec) step(0.1, math.floor(sec * 10 + 0.5)) end
+  VAL.t1, VAL.volt = 300, 8.4 hold(3)
+  check("4.6 hold: plain to start with (test setup)", not HOT1.on and not LOW.on and not VLOW.on)
+  VAL.t1 = lim + 2 hold(1.5)
+  local early = HOT1.on
+  hold(1)
+  check("4.6 hold: a temperature turns red after 2 s over the alarm, not before", not early and HOT1.on)
+  local flips = 0
+  for i = 1, 60 do VAL.t1 = lim + (i % 2 == 0 and 1 or -1) hold(0.7) if not HOT1.on then flips = flips + 1 end end
+  check("4.6 hold: right at the alarm it stays red", flips == 0, flips)
+  VAL.t1 = lim - 5 hold(1.5)
+  early = HOT1.on
+  hold(1)
+  check("4.6 hold: and clears after 2 s more than 3 degrees under", early and not HOT1.on)
+  flips = 0
+  for i = 1, 60 do VAL.t1 = lim + (i % 2 == 0 and 1 or -1) hold(0.7) if HOT1.on then flips = flips + 1 end end
+  check("4.6 hold: right at the alarm it stays plain", flips == 0, flips)
+  -- one alarm number drives the voltage's colours: yellow 0.4 V above it, red 0.2 V above
+  c.voltLimit = 66
+  VAL.t1, VAL.volt = 300, 7.1 hold(3)
+  check("4.6 volts: a 6.6 V alarm leaves 7.1 V plain", not LOW.on)
+  VAL.volt = 6.95 hold(3)
+  local a, b = LOW.on, VLOW.on
+  VAL.volt = 6.75 hold(3)
+  check("4.6 volts: 6.95 V is yellow, 6.75 V red", a and not b and VLOW.on)
+  c.voltLimit = ka
+  VAL.volt = 7.6 hold(3)
+  check("4.6 volts: with 7.2 V, exactly 7.6 V is plain", not LOW.on and not VLOW.on)
+  VAL.t1, VAL.volt, VAL.rpm = kt, kv, kr
+  hold(3)
+end
+if DIST_MODE then   -- 4.6.0: one count, then the ignition goes off (or the radio does)
+  settle()
+  local cc, c = core.cfg(), wm.cfg()
+  local kd, ko, kk = cc.delay, cc.onePerCycle, c.kill
+  cc.delay, cc.onePerCycle = 1, false              -- an older setting stored as off changes nothing
+  powerCycle()
+  SW.trigger, SW.kill = false, false
+  step(0.25, 8)
+  local n0 = core.lifetime()
+  local function trig() SW.trigger = true step(0.25, 24) SW.trigger = false step(0.25, 8) end
+  trig()
+  local n1 = core.lifetime()
+  trig() trig()
+  check("4.6 count: the switch again without the ignition going off counts once", n1 == n0 + 1 and core.lifetime() == n1, n0 .. " " .. n1 .. " " .. core.lifetime())
+  SW.kill = true step(0.25, 8) SW.kill = false step(0.25, 8)
+  trig()
+  check("4.6 count: after the ignition was off the next flight counts", core.lifetime() == n1 + 1, core.lifetime())
+  SW.kill = true step(0.25, 8)
+  -- no ignition switch: once until the radio is off
+  c.kill = nil
+  powerCycle() step(0.25, 8)
+  local n2 = core.lifetime()
+  trig() trig()
+  check("4.6 count: with no ignition switch, once until the radio is off", core.lifetime() == n2 + 1, core.lifetime() - n2)
+  cc.delay, cc.onePerCycle, c.kill = kd, ko, kk
+  step(0.25, 8)
 end
 if DIST_MODE then   -- 4.4.0: the counter's own pages load only when they are needed (Wingman's files didn't load)
   local scr = app.M.screen

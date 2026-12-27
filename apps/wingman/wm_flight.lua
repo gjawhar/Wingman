@@ -45,7 +45,7 @@ F.CFG = {
   runupTail = 2,      -- the value is the median of the hold's last seconds
   runupBeforeTakeoff = 10, -- a hold that ended closer to the trigger than this is the takeoff roll
   runupTry = 1,       -- a shorter full-throttle hold on the ground is a "Short run-up" (2026-12-14)
-  stillSec = 2,       -- sticks still this long before the pop-up
+  stillSec = 2,       -- sticks still this long before the beep after a landing
   stillDead = 20,     -- per-wakeup movement below this counts as still
   window = 2,         -- sample window, seconds
   traceKeep = 300,    -- in-memory timeline rows before it is thinned (10 min at 2 s; the Detail draws 150)
@@ -66,7 +66,7 @@ F.CFG = {
 F.env = {
   appendTrace = function(row) end,        -- one 2-second sample, as a table
   onFlightClosed = function(summary) end, -- the finished (or abandoned) flight
-  popup = function(summary) end,          -- show the post-flight pop-up for this flight
+  popup = function(summary) end,          -- beep and vibrate: this flight has something to look at
   speak = function(value, unit) end,      -- unit = "V" or "temp"
   log = function(msg) end,                -- diagnostics
 }

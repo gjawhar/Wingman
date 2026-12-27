@@ -4,7 +4,7 @@
 -- This file owns everything that touches Ethos or the card for Wingman:
 -- settings (shared per model like the counter's), sensor lookup by name,
 -- the readings table handed to the tracker on every wakeup, the flight log
--- and trace files beside the counter's own files, the post-flight dialog,
+-- and trace files beside the counter's own files, the beep after a landing,
 -- speech, the result mark and the status-line messages.
 -- Design: docs/WINGMAN_DESIGN.md.
 
@@ -36,7 +36,7 @@ local NAMES = {
 }
 wm.SENSORS = { "rpm", "t1", "t2", "volt", "vfr24", "vfr9", "rssi24", "rssi9" }
 wm.SAMPLE_SEC = 0.2        -- seconds between sensor samples (see wm.wakeup)
-wm.SENSOR_LABEL = { rpm = "RPM, ground and air", t1 = "Cylinder 1 temp", t2 = "Cylinder 2 temp", volt = "Voltage sag",
+wm.SENSOR_LABEL = { rpm = "Engine RPM", t1 = "Cylinder 1 temp", t2 = "Cylinder 2 temp", volt = "Receiver voltage",
                     vfr24 = "VFR 2.4G", vfr9 = "VFR 900M", rssi24 = "RSSI 2.4G", rssi9 = "RSSI 900M" }
 
 local resetTracker, counted   -- defined with the wakeup helpers below; used by erase and onTrace
@@ -866,8 +866,8 @@ end
 
 -- ---------------------------------------------------------------- history load and boot check
 
--- lines; only the last ~100 rows are judged. 4.0: 600/300 (was 400/200) because each flight
--- now has an fsetup line too, so Compare still reaches ~150 flights back (spec 1.1)
+-- lines; only the last ~100 rows are judged. 600/300 since 4.0 (files up to 4.5.0 have an
+-- fsetup line after each flight)
 local HISTORY_TRIM_AT, HISTORY_TRIM_TO = 600, 300
 
 -- Rewrites the history file to its tail, through a temp file (adopted at the next
@@ -972,146 +972,6 @@ local function readChunk(ld)
   return #chunk >= 2048
 end
 
--- ---------------------------------------------------------------- plane setups (spec 1.1, W-20)
-
--- M<n>_setups.csv: ts,setup,id,engine,dia,pitch,note, append only; the highest id is the
--- current setup. Each flight row is followed by `<ts>,fsetup,<id>` in M<n>_wm.csv.
-wm.ENGINES = { "DA-35", "DA-50", "DA-60", "DA-70", "DA-85", "DA-100L", "DA-120", "DA-150L", "DA-170",
-  "DA-200L", "DA-215", "DLE-20", "DLE-35RA", "DLE-40", "DLE-55RA", "DLE-60", "DLE-65", "DLE-111",
-  "DLE-120", "DLE-130", "DLE-170", "DLE-222", "GP-38", "GP-61", "GP-76", "GP-123" }
-
-local function setupsPath(k) return dir() .. (k or key()) .. "_setups.csv" end
-wm.setupsPath = setupsPath
-
--- Engines compare with case, spaces and hyphens ignored; a typed name that matches a
--- listed engine IS that engine (its listed spelling).
-local function engKey(n) return string.lower((string.gsub(n or "", "[%s%-]", ""))) end
-function wm.engineName(n)
-  n = wm.cleanText(n)
-  if n == "" then return "" end
-  local k = engKey(n)
-  for _, e in ipairs(wm.ENGINES) do if engKey(e) == k then return e end end
-  return n
-end
-
--- Commas and newlines become spaces; leading and trailing spaces go (the note and a typed engine).
-function wm.cleanText(t)
-  t = string.gsub(tostring(t or ""), "[,\r\n]", " ")
-  return (string.gsub(t, "^%s+", ""):gsub("%s+$", ""))
-end
-
--- Prop sizes are kept in tenths of an inch (245 = 24.5 in); 0 or nil = not set.
-local function inches(tenths)
-  if not tenths or tenths <= 0 then return "" end
-  if tenths % 10 == 0 then return tostring(math.floor(tenths / 10)) end
-  return string.format("%d.%d", math.floor(tenths / 10), tenths % 10)
-end
-wm.inches = inches
-
-function wm.parseSetup(line)
-  local f, pos = {}, 1
-  while true do
-    local c = string.find(line, ",", pos, true)
-    if not c then f[#f + 1] = string.sub(line, pos) break end
-    f[#f + 1] = string.sub(line, pos, c - 1)
-    pos = c + 1
-  end
-  if f[2] ~= "setup" then return nil end
-  local id = tonumber(f[3] or "")
-  if not id then return nil end
-  local function tenths(v) v = tonumber(v or "") return v and math.floor(v * 10 + 0.5) or 0 end
-  return { ts = tonumber(f[1]) or 0, id = id, engine = wm.engineName(f[4]), dia = tenths(f[5]),
-           pitch = tenths(f[6]), note = f[7] or "" }
-end
-
--- The current setup of this model: the last valid row of its setups file, read in
--- 2 KB chunks over the wakeups after the history load (the file is small).
-local function setupStep()
-  local job = S.sj
-  if not job then
-    S.sj = { key = key(), carry = "", last = nil }
-    job = S.sj
-    job.f = io.open(setupsPath(), "r")
-    if not job.f then S.sj, S.setup, S.setupKey = nil, nil, job.key return end
-    return
-  end
-  if job.key ~= key() then pcall(function() job.f:close() end) S.sj = nil return end
-  local s = job.f:read(2048)
-  if s and s ~= "" then
-    local buf = job.carry .. s
-    local pos = 1
-    while true do
-      local nl = string.find(buf, "\n", pos, true)
-      if not nl then break end
-      local r = wm.parseSetup((string.gsub(string.sub(buf, pos, nl - 1), "\r$", "")))
-      if r and (not job.last or r.id > job.last.id) then job.last = r end
-      pos = nl + 1
-    end
-    job.carry = string.sub(buf, pos)
-    return
-  end
-  if job.carry ~= "" then
-    local r = wm.parseSetup((string.gsub(job.carry, "\r$", "")))
-    if r and (not job.last or r.id > job.last.id) then job.last = r end
-  end
-  pcall(function() job.f:close() end)
-  S.sj, S.setup, S.setupKey = nil, job.last, job.key
-end
-
-function wm.setup() return S.setupKey == key() and S.setup or nil end
-
--- The settings rows edit a copy; leaving settings (the first paint after the form)
--- appends a row when anything differs from the current setup.
-function wm.setupEdit()
-  if S.setupEditing then return S.setupEditing end
-  local cur = wm.setup() or { engine = "", dia = 0, pitch = 0, note = "" }
-  local listed = false
-  for _, e in ipairs(wm.ENGINES) do if e == cur.engine then listed = true end end
-  S.setupEditing = { key = key(), engine = listed and cur.engine or (cur.engine ~= "" and "Other" or ""),
-                     other = listed and "" or cur.engine, dia = cur.dia or 0, pitch = cur.pitch or 0,
-                     note = cur.note or "" }
-  return S.setupEditing
-end
-
-function wm.setupLine(ts, r)
-  return string.format("%d,setup,%d,%s,%s,%s,%s", ts, r.id, r.engine, inches(r.dia), inches(r.pitch), r.note)
-end
-
-local function setupCommit()
-  local e = S.setupEditing
-  S.setupEditing = nil
-  -- the edit belongs to the model whose settings were open: it is written there, never to
-  -- a model switched to since (build); dropped if that model's setup is not known
-  local k = e and e.key
-  if not (k and dir()) or S.setupKey ~= k then return end
-  local engine = (e.engine == "Other") and wm.engineName(e.other) or e.engine
-  local new = { engine = engine or "", dia = e.dia or 0, pitch = e.pitch or 0, note = wm.cleanText(e.note) }
-  local cur = S.setup
-  if cur then
-    if cur.engine == new.engine and cur.dia == new.dia and cur.pitch == new.pitch and cur.note == new.note then return end
-  elseif new.engine == "" and new.dia == 0 and new.pitch == 0 and new.note == "" then
-    return                                       -- nothing entered, nothing to record
-  end
-  new.id = (cur and cur.id or 0) + 1
-  new.ts = os.time()
-  if appendLine(setupsPath(k), wm.setupLine(new.ts, new), true) then
-    S.setup = new
-    core.diag("wm_setup", k .. " " .. new.id)
-  else
-    core.diag("wm_append_fail", "setups")
-  end
-end
-wm.setupCommit = setupCommit
-
--- The flight's fsetup row, straight after its flight row (in the same queue when the
--- card is refusing writes, so the two stay in order).
-local function writeFsetup(ts, id)
-  if not id then return end
-  local line = H.fsetupLine(ts, id)
-  if #S.pending > 0 then queue(logPath(), line) else wm.appendLog(line) end
-  H.addRow(line)
-end
-
 local function finishLoad(ld)
   local path, lines, total, sumLen = ld.path, ld.lines, ld.n, ld.sumLen
   -- the last line lost its newline exactly when the size is one short of the lines plus a newline each
@@ -1137,7 +997,7 @@ local function finishLoad(ld)
     local list = S.deferred
     S.deferred = nil
     for _, sum in ipairs(list) do
-      sum.needsPopup = false                      -- too late for a pop-up: the mark and the Report carry it
+      sum.needsPopup = false                      -- too late for the beep: the Report carries it
       pcall(wm.judge, sum)
     end
   end
@@ -1211,8 +1071,6 @@ local function orphanWrite(o, sum)
   local line = H.flightLine(sum, res)
   wm.appendLog(line)
   H.addRow(line)
-  local su = wm.setup()
-  writeFsetup(o.counted, su and su.id or nil)
   core.diag("wm_incomplete", tostring(o.counted))
 end
 
@@ -1434,7 +1292,7 @@ function wm.init()
   end
   F.env.appendTrace = onTrace
   F.env.onFlightClosed = function(sum) wm.onFlightClosed(sum) end
-  F.env.popup = function(sum) wm.popup(sum) end
+  F.env.popup = function() wm.changed() end
   F.env.speak = function(v, unit) wm.speak(v, unit) end
   F.env.log = function(msg) core.diag("wm", msg) end
 end
@@ -1486,8 +1344,6 @@ function wm.wakeup(now)
       end
     end
   end
-  if S.setupEditing and (not S.formOpen or S.setupEditing.key ~= k) then setupCommit() end   -- settings were left (or the model changed)
-  if not S.ld and k and S.loadedKey == k and (S.sj or S.setupKey ~= k) then setupStep() end
   if S.orphans and not S.ld then
     if S.orphans[1].key ~= nil and S.orphans[1].key ~= k then S.orphans = nil
     elseif sliceTurn and not pageTurn then
@@ -1522,16 +1378,20 @@ function wm.wakeup(now)
     startFind("find", false, false)
     findStep()
   end
-  -- Closed lasts until the next power-up (the counter's memory is empty again) or,
-  -- with one count per power cycle off, until the counter logs another flight.
+  -- Closed lasts until the next power-up (the counter's memory is empty again), or until
+  -- the ignition was off (below) and the count switch is off again: the next flight's turn.
   if F.state() == "closed" then
     local newCount = core.S.lastLoggedAt ~= nil and core.S.lastLoggedAt ~= S.lastLoggedSeen
-    local triggerOff = not core.cfg().onePerCycle and core.counter().latched == false and core.counter().startAt == nil
+    local k2 = core.S.key
+    local triggerOff = not (k2 and core.S.countedThisPower[k2]) and core.counter().latched == false and core.counter().startAt == nil
     if not counted() or newCount or triggerOff then resetTracker() end
   end
   S.lastLoggedSeen = core.S.lastLoggedAt
   loadReplay()
   F.wakeup(buildInput(now))
+  -- 4.6.0 (Gihad 2026-12-27, no "One count per power cycle" setting): one count, then none
+  -- until the ignition is off. With no ignition switch set, none until the radio is off.
+  if S.inp.kill and counted() then core.cycleOver() end
   -- W-23: "after the flight" lasts until the engine starts again
   local eng = F.engineRunning() and true or false
   if S.afterFlight and S.engPrev == false and eng then S.afterFlight = nil end
@@ -1551,11 +1411,6 @@ function wm.onFlightClosed(sum)
   local last = core.lastFlight()
   sum.ts = math.floor((last and last.ts) or os.time())
   markCounted()                  -- counted since the last timeline row: an unmarked file would be reused (4.3)
-  -- settings left while this widget was off screen leave the edit uncommitted (no paint
-  -- came to say the form closed); a flight means the form is long closed (build, step 5)
-  if S.setupEditing then S.formOpen = false setupCommit() end
-  local su = wm.setup()
-  sum.setupId = su and su.id or nil            -- spec 1.1: the setup on the plane for this flight
   S.afterFlight, S.engPrev = true, F.engineRunning()   -- W-23: the live switch shows the report now
   if S.loadedKey ~= key() then
     -- the history could not be read (card hiccup): judged now, this flight would be
@@ -1580,13 +1435,12 @@ function wm.judge(sum)
   local line = H.flightLine(sum, res)
   wm.appendLog(line)
   S.lastRow = H.addRow(line)
-  writeFsetup(sum.ts, sum.setupId)
   S.lastResult, S.lastSummary = res, sum
   if sum.trace then S.traceCache = { ts = sum.ts, trace = sum.trace, air = true } end  -- the one timeline kept in memory
   sum.trace = nil
   F.setNeedsPopup(sum, res.popup and not S.formOpen)
   -- Every widget shows the Report of this flight next, change or no change; Return
-  -- goes back to the counter (Gihad, 2026-11-23). The pop-up, if any, opens over it.
+  -- goes back to the counter (Gihad, 2026-11-23).
   S.wantView = "report"
   S.wantId = (S.wantId or 0) + 1
   core.diag("wm_flight", tostring(sum.ts) .. " " .. tostring(sum.endReason) .. " changes=" .. res.nChanges)
@@ -1622,66 +1476,17 @@ function wm.fmtRange(k, r, sep)
   return one(r.lo) .. (sep or "-") .. one(r.hi)
 end
 
-function wm.popup(sum)
-  local res = S.lastResult
-  if not res or not res.popup then return end
-  local lines, n = {}, 0
-  for _, m in ipairs(H.METRICS) do
-    local st = res.status[m.key]
-    if st and (st.colour == "yellow" or st.colour == "red") then
-      n = n + 1
-      if n <= 3 then
-        local rng = res.ranges[m.key]
-        local detail
-        if st.word == "Limit reached" then
-          detail = "limit reached, " .. wm.fmtValue(m.key, sum[m.key])
-        elseif st.word == "No data" then
-          detail = "no data this flight"
-        else
-          detail = wm.fmtValue(m.key, sum[m.key]) .. (rng and (", usual " .. wm.fmtRange(m.key, rng, " to ")) or "")
-            .. ", " .. string.lower(st.word)
-        end
-        lines[#lines + 1] = m.label
-        lines[#lines + 1] = detail
-      end
-    end
-  end
-  if n > 3 then lines[#lines + 1] = "and " .. (n - 3) .. " more, see Show details" end
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = "Keep watching: warn again if it repeats next flight."
-  lines[#lines + 1] = "New normal: treat these values as usual from now on."
-  local title = "Flight " .. tostring(core.view().lifetime or "") .. ": " .. n .. (n == 1 and " change" or " changes")
-  local ts = sum.ts
-  local buttons = {
-    { label = "Keep watching", action = function() return true end },
-    { label = "New normal", action = function()
-        local metrics = {}
-        for k, st in pairs(res.status) do
-          if (st.colour == "yellow" or st.colour == "red") and sum[k] ~= nil then metrics[#metrics + 1] = k end
-        end
-        table.sort(metrics)
-        local line = H.adoptLine(ts, metrics)
-        wm.appendLog(line)
-        H.addRow(line)
-        return true
-      end },
-    { label = "Show details", action = function() S.wantView = "report" S.wantId = (S.wantId or 0) + 1 return true end },
-  }
+-- After a landing with something to look at: a vibration and a beep, once the sticks are
+-- still. No pop-up since 4.6.0 (Gihad 2026-12-27); the Report is on the page already.
+function wm.changed()
   pcall(system.playHaptic, "- . -")
   pcall(system.playTone, 1500, 150, 50)
-  local ok, err = pcall(form.openDialog, { title = title, message = table.concat(lines, "\n"), buttons = buttons,
-                                           width = 540, options = TEXT_LEFT, wakeup = function() end,
-                                           paint = function() end, closeWhenClickOutside = false })
-  if not ok then
-    core.diag("wm_dialog_fail", tostring(err))
-  else
-    local shown = H.shownLine(ts)      -- recorded only for a pop-up that was really shown
-    wm.appendLog(shown)
-    H.addRow(shown)
-  end
 end
 
+-- 4.6.0 (Gihad 2026-12-27: "Yes short warning tone"): a short tone before every spoken
+-- number, so it is never taken for one of the radio's own callouts.
 function wm.speak(v, unit)
+  pcall(system.playTone, 2000, 200, 100)
   if unit == "V" then
     pcall(system.playNumber, v, UNIT_VOLT, 1)
   else
@@ -1756,6 +1561,10 @@ end
 
 -- One flight's verdict, in the words the mark and the Report headline share.
 function wm.verdictFor(row)
+  -- an alarm that went off comes first: it is about the plane, not its usual range (4.6.0)
+  if row.limitTemp or row.limitVolt then
+    return { text = (row.limitTemp and row.limitVolt) and "Two alarms" or row.limitTemp and "Temperature alarm" or "Voltage alarm", colour = "red" }
+  end
   if not row.complete then return { text = "Not compared", colour = "grey" } end
   -- The mark is about the flight as a whole. "Learning" only while NO metric could be
   -- compared yet (a new plane); one row still learning is the report's business
@@ -1796,8 +1605,8 @@ function wm.status()
   local c = wm.cfg()
   if S.oldFolder then return "bad", "Delete the old FlightCount2 folder from scripts", "Delete old folder" end   -- copy H31 short form
   if not c.on then return nil end
-  if #S.pending > 0 then return "bad", "Can't write flight data - retrying" end
-  if S.loadError then return "bad", "Can't read flight data - retrying" end
+  if #S.pending > 0 then return "bad", "Can't write flight data - retrying", "Flight not saved" end
+  if S.loadError then return "bad", "Can't read flight data - retrying", "Can't read flights" end
   if not c.kill then return "warn", "Set the ignition switch in widget settings", "Set ignition" end   -- copy H31 short form
   return nil
 end
@@ -1851,7 +1660,7 @@ local function emptyReport()
   end
   local bad = S.loadError ~= nil
   return {
-    empty = true, number = nil, rows = rows, changes = {},
+    empty = true, number = nil, rows = rows,
     result = bad and "Can't read flight data" or "No report yet",   -- copy H32 (ea2b37e)
     landed = "", learning = bad and "" or ("Learning 0 of " .. H.LEARNING),
     tempLimit = wm.tempLimit(), voltLimit = wm.voltLimit(), tempC = wm.tempIsCelsius(),
@@ -1862,7 +1671,7 @@ function wm.buildReport()
   local row = S.lastRow or H.lastFlight()
   if not row then return emptyReport() end
   local adopted = H.adoptedFor(row)
-  local rows, changes = {}, {}
+  local rows = {}
   local has, cyl = hasTable(), wm.cylinders()
   -- ranges as they were before this flight: the row index minus one, one pass for all metrics
   local idx = nil
@@ -1885,13 +1694,13 @@ function wm.buildReport()
       local label = rowLabel(m, cyl, has)
       rows[#rows + 1] = { key = k, label = label, value = wm.fmtValue(k, row.v[k]), usual = wm.fmtRange(k, rng),
                           word = st.word, colour = st.colour, raw = row.v[k], range = rng, seen = seen[k] or 0 }
-      if st.colour == "yellow" or st.colour == "red" then changes[#changes + 1] = k end
     end
   end
-  local result = row.complete and wm.verdictFor(row).text or "Incomplete"   -- the same words as the mark
+  local alarm = row.limitTemp or row.limitVolt
+  local result = (row.complete or alarm) and wm.verdictFor(row).text or "Incomplete"   -- the same words as the mark
   return {
     ts = row.ts, number = core.flightNumberAt(row.ts) or v.lifetime, dur = row.dur, complete = row.complete, result = result, rows = rows,
-    changes = changes, limitTemp = row.limitTemp, limitVolt = row.limitVolt,
+    alarm = alarm,
     tempLimit = wm.tempLimit(), voltLimit = wm.voltLimit(), tempC = wm.tempIsCelsius(),
     reason = row.reason,
   }
@@ -1974,7 +1783,7 @@ function wm.buildDetail(k, rep)
       if a and b then np = np + 1 pt[np] = T[i] pv[np] = (b > a) and (b - a) or (a - b) end
     end
   end
-  local limit, other = nil, nil
+  local limit, other = nil, nil                      -- limit: the alarm's value
   if k == "t1max" or k == "t2max" then
     limit = rep.tempLimit
     for _, r in ipairs(rep.rows) do                  -- the other cylinder: a limit it reached colours both
@@ -1982,8 +1791,6 @@ function wm.buildDetail(k, rep)
     end
   end
   if k == "sag" then limit = rep.voltLimit end
-  local idx = 0
-  for i, c in ipairs(rep.changes) do if c == k then idx = i end end
   -- why a run-up or full-throttle RPM has no value, and what makes one count (Gihad,
   -- 2026-12-14). The seconds come from the flight just landed; older rows say the rule.
   local hint = nil
@@ -2009,14 +1816,16 @@ function wm.buildDetail(k, rep)
     elseif trend.stop then noBars = "Sensor changed. Bars start with the next flight."
     elseif k == "runup" then noBars = "No run-ups recorded yet." end
   end
-  for _, t in ipairs(trend) do
-    t.num = core.flightNumberAt(t.ts)
+  local at = nil                                    -- one walk back through the log for all of them (4f)
+  for i = #trend, 1, -1 do
+    local t = trend[i]
+    t.num, at = core.flightNumberAt(t.ts, at)
     t.this = (t.ts == rep.ts)
   end
   local d = { key = k, label = info.label, hint = hint, value = info.value, usual = info.usual, word = info.word, colour = info.colour,
            range = info.range, pt = pt, pv = pv, np = np, limit = limit, trend = trend, noBars = noBars, raw = info.raw,
            seen = info.seen, other = other,
-           changeIndex = idx, changeCount = #rep.changes, changes = rep.changes, number = rep.number, complete = rep.complete }
+           number = rep.number, complete = rep.complete }
   if wm.preparePlot then wm.preparePlot(d) end   -- the screen's plot, built here so paint only draws
   return d
 end

@@ -8,7 +8,7 @@ import os
 
 from test_wingman_settings4 import WingmanSettings4
 
-ROW = os.environ.get("QA_ROW", "Voltage sag")
+ROW = os.environ.get("QA_ROW", "Receiver voltage")
 
 
 class WingmanSensorNone(WingmanSettings4):
@@ -17,7 +17,15 @@ class WingmanSensorNone(WingmanSettings4):
     def steps(self):
         self.mode = os.environ.get("QA_STEP", "clear")
         act = {"clear": self.clear, "still": self.still, "again": self.again}[self.mode]
-        return [self.home, self.open_settings, act, self.close_settings]
+        return [self.home, self.open_settings, self.open_group, act, self.close_settings]
+
+    def open_group(self):
+        """The sensors are in a folded group since 4.6.0 (4.5.0, the old build here, has none)"""
+        if self.find_row(ROW, tries=2):
+            return
+        if self.find_text("Count a flight when", timeout=1, required=False) or self.find_row("Flight history", tries=2):
+            self.to_top()
+            self.folded("Sensors", "Cylinder 1 temp")
 
     def row_texts(self, label):
         lab = self.find_row(label, tries=30)
@@ -84,5 +92,5 @@ class WingmanSensorNone(WingmanSettings4):
             self.press("RTN")
             self.wait(1.5)
             low = " ".join(self.said("closing %d" % i)).lower()
-            if not any(m in low for m in ("configure screens", "layout", "ignition switch", "voltage limit", "cylinder 1", "rssi")):
+            if not any(m in low for m in ("configure screens", "layout", "ignition switch", "voltage limit", "voltage alarm", "cylinder 1", "rssi")):
                 break

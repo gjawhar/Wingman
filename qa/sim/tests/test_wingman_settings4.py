@@ -1,27 +1,29 @@
-"""Wingman 4.x settings form and the Compare screen on real firmware (QA, OCR-driven).
+"""Wingman 4.6's settings page on real firmware (QA, OCR-driven).
 
-Plane health is always on in 4.x (W-01), so there is no assistant switch to turn on.
-This test opens the widget's settings through the real Ethos form, checks the Plane rows
-(Engine, Propeller diameter, Compare planes), presses "Compare planes" (W-24), goes back
-and screenshots the Compare screen, turns the wheel to the next two sides, then returns
-to the Report home. Copied into ethos-tools/simulation/tests/ by qa/sim/run_sim.sh:
+Opens the widget's settings through the real Ethos form, checks the six front rows, that the
+rows Gihad dropped (2026-12-27) are gone, and that the groups Sensors and Flight history are
+folded, open on a tap and hold their rows; then back to the home screen.
+Copied into ethos-tools/simulation/tests/ by qa/sim/run_sim.sh:
     python3 tests/run_tests.py --port 8765 wingman_settings4
-Every step prints the texts it read, so a failure shows where the path broke.
+Every step prints the texts it read, so a failure shows where the path broke. The upgrade
+test uses open_settings on the older versions too, so it knows their rows as well.
 """
-import re
-
 from ethos_test import EthosBaseTest
 
 OPEN_WORDS = ("Configure widget", "Configure", "Widget settings", "Settings", "Edit widget")
 # the 4.0 Report's no-sensors hint says "Pick them in the widget's settings": not a menu entry
+FRONT = ("Count a flight when", "After it stays on for", "Ignition switch", "Flight screen timer",
+         "Temperature alarm", "Voltage alarm")
+GONE = ("compare planes", "undo last flight", "border", "engine name", "propeller", "tuning", "one count per power",
+        "find sensors", "flight screen layout", "yellow at", "red at", "low idle", "plane power", "limit")
 NOT_MENU = ("widget's settings", "configure screens")
 
 
 class WingmanSettings4(EthosBaseTest):
-    TITLE = "Wingman 4.x settings, Plane rows, Compare screen"
+    TITLE = "Wingman settings: front rows and the two groups"
 
     def steps(self):
-        return [self.home, self.open_settings, self.plane_rows, self.prop_step, self.compare, self.report_home]
+        return [self.home, self.open_settings, self.front_rows, self.groups, self.leave, self.report_home]
 
     def said(self, where, strict=False):
         texts = [t.text for t in self.read_screen()]
@@ -39,7 +41,7 @@ class WingmanSettings4(EthosBaseTest):
     def in_settings(self, texts):
         low = [t.lower() for t in texts]
         marks = ("ignition switch", "live screen switch", "temperature limit", "trigger delay",
-                 "one count per power", "voltage limit")
+                 "one count per power", "voltage limit", "count a flight when", "flight screen timer")
         return any(m in t for t in low for m in marks)
 
     def try_words(self, where):
@@ -87,99 +89,74 @@ class WingmanSettings4(EthosBaseTest):
             self.wait(1.2)
         return None
 
-    def plane_rows(self):
-        """The Plane rows are on the form: Engine, Propeller diameter, Compare planes"""
-        missing = []
-        for label in ("Engine", "Propeller diameter", "Compare planes"):
-            if not self.find_row(label):
+    def front_rows(self):
+        """4.6.0: the six rows used most come first, in plain words; what went is gone"""
+        seen, missing = [], []
+        for label in FRONT:
+            if not self.find_row(label, tries=6):
                 missing.append(label)
-            print("QA OCR row %s: %s" % (label, "found" if label not in missing else "MISSING"))
-        self.screenshot("s4-03-plane-rows")
+            seen += self.said("front row %s" % label, strict=True)
+        self.screenshot("s4-03-front-rows")
         if missing:
             self.fail("rows not found: " + ", ".join(missing))
+        self.none_gone(seen)
 
-    @staticmethod
-    def number(text):
-        m = re.search(r"\d+(?:[.,]\d+)?", text or "")
-        return float(m.group(0).replace(",", ".")) if m else None
+    def none_gone(self, texts):
+        low = " | ".join(texts).lower()
+        left = [g for g in GONE if g in low]
+        if left:
+            self.fail("still on the settings page: " + ", ".join(left))
 
-    def prop_step(self):
-        """Propeller diameter and pitch step 0.5 in per wheel click (Gihad, 2026-12-22): +1, +1, -2, ENTER"""
-        problems = []
-        for label in ("Propeller diameter", "Propeller pitch"):
-            lab = self.find_row(label)
-            if not lab:
-                problems.append(label + ": row not found")
-                continue
-            self.read_screen()
-            val = self._value_element(lab)
-            v0 = self.number(val.text if val else None)
-            if val is None or v0 is None:
-                problems.append("%s: no value read (%s)" % (label, val.text if val else None))
-                continue
-            self.touch(*val.center)        # opens the number for editing
-            self.wait(1)
-            seen = [v0]
-            for n in (1, 1, -2):
-                self.turn_rotary_encoder(n)
-                self.wait(1.2)
-                seen.append(self.number(self.value_of(label, timeout=2)))
-            self.press("ENTER")
-            self.wait(1)
-            seen.append(self.number(self.value_of(label, timeout=2)))
-            print("QA OCR %s steps: %s" % (label, " -> ".join(str(v) for v in seen)))
-            self.screenshot("s4-03b-%s" % label.split()[-1])
-            want = [v0, v0 + 0.5, v0 + 1.0, v0, v0]
-            if any(v is None or abs(v - w) > 0.01 for v, w in zip(seen, want)):
-                problems.append("%s: read %s, want %s" % (label, seen, want))
-        if problems:
-            self.fail("half-inch steps: " + "; ".join(problems))
-
-    def compare(self):
-        """Compare planes -> back to the home screen: the Compare screen, then two more sides"""
-        self.touch_text("Compare planes")
+    def folded(self, group, inside):
+        """The group's name is there and its rows are not; a tap opens it, another folds it"""
+        if not self.find_row(group):
+            self.fail("group not found: " + group)
+        if self.find_text(inside, timeout=1, required=False):
+            self.fail("%s is open before it was tapped" % group)
+        self.touch_text(group)
         self.wait(1.5)
-        self.back()                       # out of the widget form: "Configure screens"
-        self.wait(1.5)
-        # settings were opened from the screens tab: RTN until the home screen, checking each
-        # time (an RTN at home would close Compare)
-        for i in range(4):
-            texts = self.said("after settings %d" % i)
-            low = " ".join(texts).lower()
-            if not any(m in low for m in ("configure screens", "layout")):
-                break
+        if not self.find_row(inside, tries=8):
+            self.fail("%s: no \"%s\" row after the tap" % (group, inside))
+
+    def groups(self):
+        """Sensors and Flight history are folded, open in place on a tap, and hold their rows"""
+        self.folded("Flight history", "Delete all flights")
+        self.screenshot("s4-04-flight-history")
+        if not self.find_row("Flights before Wingman", tries=2):
+            self.fail("Flights before Wingman not found")
+        if not self.find_row("Version", tries=6):
+            self.fail("the Version row cannot be reached")
+        self.to_top()
+        self.folded("Sensors", "Cylinder 1 temp")
+        self.screenshot("s4-05-sensors")
+        seen = []
+        for label in ("Fuel sensor", "Tank size"):
+            if not self.find_row(label):
+                self.fail("row not found in Sensors: " + label)
+            seen += self.said("Sensors, " + label, strict=True)
+        self.screenshot("s4-05b-sensors-end")
+        self.none_gone(seen)
+
+    def to_top(self, tries=12):
+        w, h = self.display[0] or 800, self.display[1] or 480
+        for _ in range(tries):
+            if self.find_text(FRONT[0], timeout=1, required=False):
+                return
+            self.swipe(w // 2, h * 45 // 100, w // 2, h * 75 // 100)
+            self.wait(1)
+
+    def leave(self):
+        """RTN out of the settings to the home screen"""
+        for i in range(5):
             self.press("RTN")
             self.wait(1.5)
-        self.wait(5)                      # the files are read in slices across wakeups
-        self.reset_backlight_timer()
-        self.screenshot("s4-04-compare")
-        self.said("compare side 1", strict=True)
-        for n in (1, 2, 3, 4):
-            self.turn_rotary_encoder(1)
-            self.wait(6)
-            self.reset_backlight_timer()
-            self.screenshot("s4-05-compare-next%d" % n)
-            self.said("compare side %d" % (n + 1), strict=True)
-        # the other way to pick the next side: a tap on the right half of the right box
-        w, h = self.display[0] or 800, self.display[1] or 480
-        for n in (1, 2, 3):
-            self.touch(w * 600 // 800, h * 110 // 480)
-            self.wait(6)
-            self.reset_backlight_timer()
-            self.screenshot("s4-06-compare-tap%d" % n)
-            self.said("compare tap %d" % n, strict=True)
-        # focus check: the wheel again now that the widget has been touched
-        for n in (1, 2):
-            self.turn_rotary_encoder(1)
-            self.wait(6)
-            self.reset_backlight_timer()
-            self.screenshot("s4-07-compare-wheel-after-tap%d" % n)
-            self.said("compare wheel after tap %d" % n, strict=True)
+            low = " ".join(self.said("closing %d" % i)).lower()
+            if not self.in_settings([low]) and not any(m in low for m in ("configure screens", "layout", "flight history")):
+                return
+        self.fail("settings did not close")
 
     def report_home(self):
-        """RTN: back to the Report"""
-        self.press("RTN")
-        self.wait(2)
+        """The home screen again, with no error"""
         self.reset_backlight_timer()
         self.screenshot("s4-06-report-home")
         self.said("report home", strict=True)

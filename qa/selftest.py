@@ -82,6 +82,33 @@ PLANTS = [
     ("a status colour without its reason in words (4.3)",
      "apps/wingman/wm_detail.lua", '    return "Just outside the usual range, still normal."', '    return ""',
      ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("a reading on the edge makes the colors blink (4.6)",
+     "apps/wingman/wm_phase.lua", "local HOLD, GONE = 2, 5\n", "local HOLD, GONE = 0, 5\n",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("the battery colors ignore the voltage alarm (4.6)",
+     "apps/wingman/wm_phase.lua", "LOW.at, LOW.on, LOW.since = (alarm + 4) / 10, false, nil", "LOW.at, LOW.on, LOW.since = 7.6, false, nil",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("the spoken alarm without its warning tone (4.6)",
+     "apps/wingman/wm_host.lua", "  pcall(system.playTone, 2000, 200, 100)\n", "",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("an old \"Limit reached\" row shown as it was written (4.6)",
+     "apps/wingman/wm_history.lua", 'word = word == "Limit reached" and "Alarm" or word', "word = word",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("a touch-and-go counted twice (4.6)",
+     "apps/wingman/wm_widget.lua", "    core.oneAlways = true", "    core.oneAlways = false",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("no second flight after the ignition goes off (4.6)",
+     "apps/wingman/wm_host.lua", "  if S.inp.kill and counted() then core.cycleOver() end\n", "",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("settings lose their rows where Ethos has no groups (4.6)",
+     "apps/wingman/wm_settings.lua", '    return form.addLine((panel and "" or "  ") .. text)', '    if panel then return form.addLine(text) end',
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("another plane's figures mix two sensors (4.6)",
+     "apps/wingman/wm_detail.lua", "    if m then j.stop[m] = true end\n", "",
+     ["tools/build.py", "wingman", "&&", "harness/wm_smoke.py", "--dist"]),
+    ("a page that walks the whole flight log for every bar (4.6)",
+     "apps/wingman/wm_host.lua", "core.flightNumberAt(t.ts, at)", "core.flightNumberAt(t.ts)",
+     ["tools/build.py", "wingman", "&&", "qa/budget/wm_4f.py"]),
 ]
 
 
@@ -97,7 +124,7 @@ def run_cmd(cwd, cmd):
     for p in parts:
         r = subprocess.run([PY] + p, cwd=cwd, capture_output=True, text=True, env=dict(os.environ, TZ="UTC"))
         if r.returncode != 0:
-            return r.returncode, (r.stdout + r.stderr)[-400:]
+            return r.returncode, p[0]
     return 0, ""
 
 
@@ -124,9 +151,9 @@ def main():
             shutil.rmtree(tmp)
             continue
         open(path, "w", encoding="utf-8").write(text.replace(find, repl))
-        code, tail = run_cmd(tmp, cmd)
+        code, who = run_cmd(tmp, cmd)
         if code != 0:
-            print("red     %s  (%s caught it)" % (name, cmd[0]))
+            print("red     %s  (%s caught it)" % (name, who))
         else:
             print("GREEN   %s: %s did NOT catch it" % (name, " ".join(cmd)))
             bad += 1

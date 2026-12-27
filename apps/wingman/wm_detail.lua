@@ -8,7 +8,7 @@ return function(M)
 
 local core, draw, wm, H = M.core, M.draw, M.wm, M.wmh
 local scr = M.wms
-local colour, button, inside = scr.colour, scr.button, scr.inside
+local colour, button = scr.colour, scr.button
 local D = {}
 
 
@@ -32,20 +32,20 @@ local function changeNote(d)
   return now .. (steady and " Moving this way for 3 flights." or " In and out over the last 3 flights.")
 end
 
--- An alarm limit reached colours both cylinders (and the sag, for the voltage) red, whatever
--- the usual range says: the words name the limit, not the range.
-local function limitNote(d)
-  if d.key == "sag" then return "The voltage reached its limit in this flight." end
-  if d.limit and d.raw and d.raw >= d.limit then return "Reached the temperature limit." end
-  if d.limit and d.other and d.other >= d.limit then return "The other cylinder reached the temperature limit." end
-  return "The temperature limit was reached in this flight."
+-- An alarm that went off colours both cylinders (or the sag, for the voltage) red, whatever
+-- the usual range says: the words name the alarm, not the range.
+local function alarmNote(d)
+  if d.key == "sag" then return "The voltage alarm went off in this flight." end
+  if d.limit and d.raw and d.raw >= d.limit then return "This cylinder set off the temperature alarm." end
+  if d.limit and d.other and d.other >= d.limit then return "The other cylinder set off the temperature alarm." end
+  return "The temperature alarm went off in this flight."
 end
 
 -- What this flight's colour means, in words, for every status (Gihad, 2026-12-25: a colour
 -- means nothing to anyone without them). Worked out once, with the plot, in wakeup.
 local function statusNote(d)
   if d.hint then return d.hint, true end
-  if d.word == "Limit reached" then return limitNote(d), true end
+  if d.word == "Alarm" then return alarmNote(d), true end
   if d.colour == "yellow" or d.colour == "red" then return changeNote(d), true end
   if d.colour == "green" then
     if not (d.raw and d.range) then return nil end
@@ -90,16 +90,226 @@ end
 -- range (green lines; grey while learning), this flight's bar in its status colour, and
 -- what that colour means in words. Ground run-up: bars only (4.3), in the graph's room.
 -- The Detail's plot area: shared by paint and the wakeup that turns the plot into pixels.
+-- With other planes on this radio the graph and the bars are lower, so their values fit
+-- under them (4.6.0); alone, they keep the whole page.
 local function plotBox(w, h)
-  local full = h >= 400
+  local full, oth = h >= 400, D.hasOthers()
   local R = 92                                 -- right gutter for the range labels
-  return 18, full and 48 or 36, w - 36 - R, full and 150 or 82
+  return 18, full and 48 or (oth and 34 or 36), w - 36 - R, full and (oth and 108 or 150) or (oth and 62 or 82)
+end
+
+-- ---------------------------------------------------------------- the other planes (4.6.0)
+
+-- Under the graph: what the same reading usually is on the other planes (Gihad 2026-12-27:
+-- "just list the values of the other airplanes there for that metric"; the Compare page is
+-- gone). Up to three, the most recently flown first; each value is the median of that
+-- plane's last 10 complete flights with the reading. Their M<n>_wm.csv files are read once,
+-- a slice per wakeup, while a Detail is open; the few numbers stay (S.others), the files don't.
+local KEEP, SHOW = 10, 3
+local TAIL = 4                    -- 2 KB chunks kept: the last ~40 flights of a file
+local LINES = 5                   -- log lines looked at per wakeup (~500 instructions a flight)
+local KEYS = {}
+for i, m in ipairs(H.METRICS) do KEYS[i] = m.key end
+local FT_MARK = ",sensor,ftRpm,4.0 full-throttle rule"
+
+-- { own = this model's key, list = { { name, ts, [i] = median } }, i = next in the index, done }
+local function othersData()
+  local o = wm.S.others
+  if o and o.own == core.S.key then return o end
+  return nil
+end
+
+function D.hasOthers()
+  for _, r in ipairs(core.S.index or {}) do if r.key ~= core.S.key then return true end end
+  return false
+end
+
+local job = nil                   -- the one file being read
+local function closeJob()
+  if job and job.f then pcall(function() job.f:close() end) end
+  job = nil
+end
+D.unload = closeJob
+function D.othersFailed()         -- a file that faults is left out, never tried again and again
+  closeJob()
+  local o = othersData()
+  if o then o.i = o.i + 1 end
+end
+
+local function median(list)
+  local n = #list
+  if n == 0 then return nil end
+  table.sort(list)
+  if n % 2 == 1 then return list[(n + 1) / 2] end
+  return (list[n / 2] + list[n / 2 + 1]) / 2
+end
+
+-- One line, walking from the newest back: ts,flight,complete,dur,<10 readings>,...
+local function otherLine(j, line)
+  local ts, kind, rest = string.match(line, "^(%d+),(%a+),(.*)$")
+  if kind == "sensor" then
+    -- a sensor change restarts that reading's history: what is older came from another sensor
+    local m = string.match(rest, "^(%w+)")
+    if m then j.stop[m] = true end
+    return
+  end
+  if kind ~= "flight" then return end
+  local pos, n, done = 1, 0, nil
+  local v = {}
+  while n < 12 do
+    local c = string.find(rest, ",", pos, true)
+    if not c then return end                          -- a half-written line
+    local s = string.sub(rest, pos, c - 1)
+    if n == 0 then done = s elseif n >= 2 then v[n - 1] = tonumber(s) end
+    n, pos = n + 1, c + 1
+  end
+  j.ts = j.ts or tonumber(ts)                         -- the newest flight, complete or not
+  if done ~= "1" then return end
+  local full = true
+  for i, k in ipairs(KEYS) do
+    local l = j.v[i]
+    if #l < KEEP and not j.stop[k] then
+      if v[i] then l[#l + 1] = v[i] end
+      if #l < KEEP then full = false end
+    end
+  end
+  j.full = full
+end
+
+local function finishOther(o)
+  local j = job
+  if j.ts then
+    local p = { name = j.name, ts = j.ts }
+    for i = 1, #KEYS do p[i] = median(j.v[i]) end
+    local at = #o.list + 1
+    for i, q in ipairs(o.list) do if p.ts > q.ts then at = i break end end
+    table.insert(o.list, at, p)
+  end
+  closeJob()
+  o.i = o.i + 1
+end
+
+local function readOther(o)
+  local j = job
+  if j.f then
+    for _ = 1, 2 do
+      local s = j.f:read(2048)
+      if s == nil or s == "" then
+        pcall(function() j.f:close() end)
+        j.f = nil
+        j.buf, j.tail = table.concat(j.tail), nil
+        -- full-throttle RPM from before the 4.0 rule reads ~85 RPM low: a file without the
+        -- marker has only those. With it, its own sensor line stops the walk.
+        if not j.marked then j.stop.ftRpm = true end
+        j.stopAt = #j.buf
+        return
+      end
+      if not j.marked then
+        j.marked = string.find((j.last or "") .. s, FT_MARK, 1, true) ~= nil
+        j.last = string.sub(s, -40)
+      end
+      local t = j.tail
+      t[#t + 1] = s
+      if #t > TAIL then table.remove(t, 1) end
+    end
+    return
+  end
+  -- the lines, from the last one back
+  local buf = j.buf
+  for _ = 1, LINES do
+    if j.full or j.stopAt < 1 then finishOther(o) return end
+    local e = j.stopAt
+    local from = math.max(1, e - 599)                 -- a line is under 300 characters
+    local seg = string.sub(buf, from, e)
+    local p = string.match(seg, ".*\n()") or 1
+    local a = from + p - 2                            -- the newline before the line
+    local line = string.sub(seg, p)
+    j.stopAt = a - 1
+    if a > 0 or #buf < TAIL * 2048 then otherLine(j, (string.gsub(line, "\r$", ""))) end   -- the first piece of a cut file is half a line
+  end
+end
+
+-- Wakeup, while a Detail is open and drawn: one slice of a file, then the line's layout.
+function D.othersTick(widget)
+  local own = core.S.key
+  local cache = wm.S.detailCache
+  local d = widget.detailKey and cache and cache[widget.detailKey]
+  if not (own and d and widget.winW) then return end
+  local o = othersData()
+  if not o then
+    closeJob()
+    o = { own = own, list = {}, i = 1 }
+    wm.S.others = o
+  end
+  if not o.done then
+    if job then readOther(o) return end
+    local idx = core.S.index or {}
+    local r = idx[o.i]
+    while r and r.key == own do o.i = o.i + 1 r = idx[o.i] end
+    if not r then o.done = true
+    else
+      local f = io.open(core.S.dir .. r.key .. "_wm.csv", "r")
+      if not f then o.i = o.i + 1 return end
+      job = { f = f, name = (r.name ~= "" and r.name) or r.key, tail = {}, stop = {}, v = {} }
+      for i = 1, #KEYS do job.v[i] = {} end
+      return
+    end
+  end
+  local w, full = widget.winW, widget.winH >= 400
+  local L = d.others
+  if L and L.w == w and L.full == full then return end
+  L = { w = w, full = full }
+  local ki
+  for i, k in ipairs(KEYS) do if k == d.key then ki = i end end
+  local vf, nf, gap = full and "std" or "sb", full and "std" or "s", full and 44 or 32
+  local x0 = 18 + (full and 0 or math.floor(draw.measure("s", "Other planes")) + gap)
+  local vals, room = 0, w - 14 - x0
+  for _, p in ipairs(o.list) do
+    if #L < SHOW and p[ki] then
+      local v = wm.fmtValue(d.key, p[ki])
+      local vw = math.floor(draw.measure(vf, v))
+      L[#L + 1] = { name = p.name, v = v, vw = vw }
+      vals = vals + vw
+    end
+  end
+  -- a long name is cut only when the three don't fit beside each other
+  local g2 = full and 10 or 8
+  room = room - vals - #L * g2 - (#L - 1) * gap
+  local names = 0
+  for _, q in ipairs(L) do q.nw = math.floor(draw.measure(nf, q.name)) names = names + q.nw end
+  local x = x0
+  for _, q in ipairs(L) do
+    if names > room then
+      q.name = draw.fit(q.name, math.floor(room / #L), nf)
+      q.nw = math.floor(draw.measure(nf, q.name))
+    end
+    q.x, q.vx = x, x + q.nw + g2
+    x = q.vx + q.vw + gap
+  end
+  d.others = L
+  widget.wantPaint = true
+  lcd.invalidate()
+end
+
+local function paintOthers(d, w, full, p)
+  local y = full and 340 or 219
+  local L = d.others
+  draw.rect(18, y, w - 32, 1, p.grid)
+  draw.text(18, y + (full and 8 or 6), full and "Other planes, typical over their last 10 flights" or "Other planes", p.sub, "s")
+  local ty = y + (full and 36 or 6)
+  if not L or #L == 0 then
+    draw.text(full and 18 or 150, ty, L and "No flights with this reading yet" or "Loading...", p.sub, "s")
+    return
+  end
+  for _, q in ipairs(L) do
+    draw.text(q.x, ty, q.name, p.sub, full and "std" or "s")
+    draw.text(q.vx, ty, q.v, p.text, full and "std" or "sb")
+  end
 end
 
 function D.paint(widget, w, h, p)
   local full = h >= 400
   local yb = h - (full and 42 or 32)
-  widget.dNext = { x = w - 252, y = yb, w = 120, h = 28 }
   widget.dBack = { x = w - 118, y = yb, w = 104, h = 28 }
   local d = widget.detailKey and wm.detail(widget.detailKey)
   if not d then
@@ -125,9 +335,6 @@ function D.paint(widget, w, h, p)
     d.titleFont = tf
   end
   draw.text(18, full and 10 or 8, head, p.text, tf.font, w - 160)
-  if d.changeIndex > 0 and d.changeCount > 0 then
-    draw.textRight(w - 14, full and 14 or 10, "Change " .. d.changeIndex .. " of " .. d.changeCount, p.sub, "xs")
-  end
   -- 1. timeline: everything was worked out in wakeup (scr.preparePlot); this only draws
   local px, py, pw, ph = plotBox(w, h)
   local plot = d.plot
@@ -144,7 +351,7 @@ function D.paint(widget, w, h, p)
     if plot.limitF then
       local ly = py + ph - plot.limitF * ph
       draw.dotted(px, ly, px + pw, ly, p.grid)
-      draw.text(px + pw + 12, ly - 7, "Limit", p.sub, "xs")
+      draw.text(px + pw + 12, ly - 7, "Alarm", p.sub, "xs")
     end
     draw.rect(px, py + ph, pw, 1, p.grid)
     -- pixels worked out in wakeup for this size (scr.plotPixels); until then the line waits a tick
@@ -174,10 +381,11 @@ function D.paint(widget, w, h, p)
   local n = #tr
   local ty = tall and (full and 58 or 38) or (py + ph + (full and 34 or 26))
   local by = ty + (full and 40 or 18)
-  local bh = full and 136 or 62
+  local oth = D.hasOthers()
+  local bh = full and (oth and 86 or 136) or (oth and 48 or 62)
   if tall then
     by = ty + (full and 44 or 38)
-    bh = (full and 408 or 224) - by             -- down to where the bars always end
+    bh = (full and (oth and 316 or 408) or (oth and 188 or 224)) - by   -- down to where the bars always end
   end
   if n > 0 then
     draw.text(18, ty, "Last " .. n .. " flights", p.sub, "xs")     -- copy D10
@@ -224,11 +432,11 @@ function D.paint(widget, w, h, p)
     -- where the bars would be: one line, at the "Last N flights" size, no range lines (design)
     draw.text(px, math.floor(ty + (by + bh - ty) / 2) - (full and 13 or 9), d.noBars, p.sub, full and "std" or "s", w - 36)
   end
-  -- 3. note and buttons
+  if oth then paintOthers(d, w, full, p) end
+  -- 3. note and Back
   local note = d.note
-  local hasNext = d.changeCount > 1 and d.changeIndex > 0
   if note then
-    local nw = (hasNext and widget.dNext.x or widget.dBack.x) - 30
+    local nw = widget.dBack.x - 30
     local ink = d.noteStrong and p.text or p.sub
     local l1, l2 = noteLines(d, note, nw)
     if l2 then
@@ -239,10 +447,7 @@ function D.paint(widget, w, h, p)
       draw.text(18, yb + 4, l1, ink, "s", nw)
     end
   end
-  if not widget.detailSel then widget.detailSel = hasNext and 1 or 2 end
-  if not hasNext then widget.detailSel = 2 end
-  if hasNext then button(widget.dNext, "Next change", p, widget.detailSel == 1) end
-  button(widget.dBack, "Back", p, widget.detailSel == 2)
+  button(widget.dBack, "Back", p, true)
 end
 
 -- 4.1: the live screen (W-03) is replaced by the phase screens (wm_phase.lua).

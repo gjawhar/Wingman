@@ -25,7 +25,6 @@ local core = DIST_MODE and M.core or app.core
 local wm = DIST_MODE and M.wm or app.wm
 core.cfg().switch = switch("trigger")
 if WEIGH_ON then wm.cfg().kill = switch("kill"); wm.cfg().live = switch("live") end
-if SPLIT_ON then wm.cfg().layout = 2 end     -- 4.4.0: the split Flight screen
 registered.write(w)
 app, w, M, core, wm, registered = nil, nil, nil, nil, nil, nil
 form.clear()
@@ -74,7 +73,7 @@ local sTot, sMax = 0, 0
 for i = 1, 200 do clock = clock + 0.05 local k = cnt(registered.wakeup, w2) sTot = sTot + k if k > sMax then sMax = k end end
 R.idle_avg, R.idle_max = sTot // 200, sMax
 -- a flight (smoke's profile), Live switch on for the in-air paint
--- build asked (2026-12-23): settings and Compare load on first use; visit both, as a pilot
+-- build asked (2026-12-23): settings and a reading's page load on first use; visit both, as a pilot
 -- would before flying, then measure what stays held and the flight's peak with them visited
 do
   registered.configure(w2)                         -- settings open (wm_settings loads)
@@ -83,20 +82,45 @@ do
   WIN_W, WIN_H = 800, 480
   registered.paint(w2)                              -- the first paint after the form closes
   for _ = 1, 20 do clock = clock + 0.05 sampling(registered.wakeup, w2) end
-  w2.view = "compare"                               -- what the settings button leads to
-  for _ = 1, 200 do clock = clock + 0.05 sampling(registered.wakeup, w2) if w2.cmp and w2.cmp.built then break end end
-  registered.paint(w2)
-  R.view_compare = tostring(w2.view) .. (w2.cmp and " built=" .. tostring(w2.cmp.built) or " no cmp")
+  -- a reading's page with three other planes on the radio, each with this plane's own history
+  -- (4.6.0): their files are read a slice at a time, their medians stay
+  local core2 = app2.M.core
+  for i = 1, 3 do
+    core2.S.index[#core2.S.index + 1] = { key = "M9" .. i, file = "p" .. i .. ".bin", rxid = "", name = "OTHER PLANE " .. i, created = "", v1 = "" }
+    FS[D .. "M9" .. i .. "_wm.csv"] = WEIGH_DATA["M1_wm.csv"]
+  end
+  w2.view, w2.detailKey = "detail", "t1max"
+  local most, open = 0, false
+  for _ = 1, 600 do
+    clock = clock + 0.05
+    local k = sampling(registered.wakeup, w2)
+    if k > most then most = k end
+    if _ % 10 == 0 then registered.paint(w2) end
+    local o = app2.M.wm.S.others
+    if o and o.done then open = #o.list >= 3 end
+    if open then break end
+  end
+  for _ = 1, 10 do clock = clock + 0.05 sampling(registered.wakeup, w2) end
+  R.paint_others_fs = paintAt(800, 480)
+  R.paint_others_std = paintAt(784, 294)
+  R.others_max, R.view_others = most, tostring(w2.view) .. " others=" .. tostring(open)
   registered.event(w2, EVT_KEY, KEY_RTN_BREAK, 0, 0)
   for _ = 1, 40 do clock = clock + 0.05 sampling(registered.wakeup, w2) end
   registered.paint(w2)
-  R.view_after_compare = tostring(w2.view)
+  R.view_after_visit = tostring(w2.view)
+  if FUEL_ON then       -- the fullest Flight screen: a countdown and the fuel, both moving
+    local c = app2.M.wm.cfg()
+    c.timer, c.tank = 1, 1000
+    c.fuel = { name = function() return "Fuel" end, value = function() return (clock * 3) % 1000 end, unit = function() return 1 end }
+    model.getTimer = function() return { value = function() return 480 - clock % 480 end, direction = function() return -1 end,
+      start = function() return 480 end, name = function() return "T" end, running = function() return true end } end
+  end
 end
 collectgarbage(); collectgarbage()
 R.held_visited_kb = collectgarbage("count") - kb0
 peak = 0
 local fTot, fN, fMax, livePaint = 0, 0, 0, 0
-local splitSeen, livePaintStd = false, 0
+local flightSeen, livePaintStd = false, 0
 local function st(dt, n)
   for _ = 1, n do clock = clock + dt local k = sampling(registered.wakeup, w2) fTot, fN = fTot + k, fN + 1 if k > fMax then fMax = k end end
 end
@@ -122,7 +146,7 @@ for i = 1, 240 do
   VAL.volt = (i >= 100 and i < 104) and 7.6 or 7.9
   st(0.5, 2)
   if i % 30 == 0 then WIN_W, WIN_H = 800, 480 registered.paint(w2) for _=1,8 do clock = clock + 0.05 registered.wakeup(w2) end local k = cnt(registered.paint, w2) if k > livePaint then livePaint = k end
-    if app2.M.wmph and app2.M.wmph.P.d and app2.M.wmph.P.d.split then splitSeen = true end
+    if app2.M.wmph and app2.M.wmph.P.d and app2.M.wmph.P.d.split and (not FUEL_ON or app2.M.wmph.P.d.fuel) then flightSeen = true end
     WIN_W, WIN_H = 784, 294 registered.paint(w2) for _=1,8 do clock = clock + 0.05 registered.wakeup(w2) end
     k = cnt(registered.paint, w2) if k > livePaintStd then livePaintStd = k end
   end
@@ -131,7 +155,7 @@ SW.live = false
 SW.kill = true; st(0.05, 40)
 VAL.rpm = 0; st(0.5, 20)
 st(0.05, 200)
-R.split_seen, R.paint_live_std = tostring(splitSeen), livePaintStd
+R.flight_seen, R.paint_live_std = tostring(flightSeen), livePaintStd
 R.flight_avg, R.flight_max, R.flight_peak_kb, R.paint_live_fs = fTot // fN, fMax, peak, livePaint
 collectgarbage(); collectgarbage()
 R.after_kb = collectgarbage("count") - kb0

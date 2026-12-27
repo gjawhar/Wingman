@@ -87,8 +87,10 @@ return n, withSetup, last and last.setup''', content, os.path.join(ROOT, "dist",
 for key in ("M1", "M2", "M3"):
     n, with_setup, last = wm4_rows(read(SRC, key + "_wm.csv"))
     check("C14 %s 1.0 data: Wingman 4 loads %d flights, none with a setup" % (key, n), n > 0 and with_setup == 0, (n, with_setup))
+    # Wingman 4.6.0 no longer uses setups: it must read past the fsetup rows and keep every flight
+    n0 = n
     n, with_setup, last = wm4_rows(read(V11, key + "_wm.csv"))
-    check("C14 %s 1.1 data: Wingman 4 joins a setup onto every kept flight" % key, n > 0 and with_setup == n, (n, with_setup, last))
+    check("C14 %s 1.1 data: Wingman 4.6 reads past the setup rows, every flight kept" % key, n == n0 and with_setup == 0, (n0, n, with_setup, last))
 # a 1.0 writer's flight row appended to a 1.1 file (no fsetup row) reads as No setup recorded
 c = read(V11, "M1_wm.csv") + "1797900000,flight,1,400,280,270,10,6200,6700,0.06,96,96,-60,-55,,,kill,40,0,\n"
 n, with_setup, last = wm4_rows(c)

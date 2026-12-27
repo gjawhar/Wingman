@@ -1080,7 +1080,10 @@ function core.poll(now)
   if not sw then c.state = "noswitch" return c end
   local ok, active = pcall(sw.state, sw)
   active = ok and active == true
-  local done = cfg.onePerCycle and S.key and S.countedThisPower[S.key]
+  -- core.oneAlways: an app without the "one count per power cycle" setting (Wingman 4.6.0)
+  -- always waits after a count, until core.cycleOver() or the next power-up
+  local one = core.oneAlways or cfg.onePerCycle
+  local done = one and S.key and S.countedThisPower[S.key]
   if not active then
     c.seenOff, c.startAt, c.latched = true, nil, false
   elseif c.seenOff and not c.latched then
@@ -1094,7 +1097,7 @@ function core.poll(now)
       end
     end
   end
-  if cfg.onePerCycle and S.key and S.countedThisPower[S.key] then
+  if one and S.key and S.countedThisPower[S.key] then
     c.state = "counted"
   elseif c.startAt and (cfg.delay or 0) > 0 then
     c.state = "counting"
@@ -1107,6 +1110,12 @@ function core.poll(now)
 end
 
 -- ---------------------------------------------------------------- settings actions
+
+-- The counted flight is over (Wingman: the ignition is off): the next one may count, once
+-- the switch has been off again (S.counter.latched holds it until then).
+function core.cycleOver()
+  if S.key then S.countedThisPower[S.key] = nil end
+end
 
 function core.setBefore(n)
   n = math.max(0, math.floor(tonumber(n) or 0))
@@ -1126,14 +1135,15 @@ function core.lastFlight()
   return { ts = S.log.ts[n], date = S.log.date[n] }
 end
 
--- The flight number (lifetime count) of the flight logged at ts, or nil.
-function core.flightNumberAt(ts)
+-- The flight number (lifetime count) of the flight logged at ts, or nil. `from`: where to start
+-- looking back from, the second result of the call before (several flights, newest first).
+function core.flightNumberAt(ts, from)
   if not core.ready() or not ts then return nil end
   local L = S.log
-  for i = #L.ts, 1, -1 do
-    if L.ts[i] <= ts then return L.before + i end
+  for i = math.min(from or #L.ts, #L.ts), 1, -1 do
+    if L.ts[i] <= ts then return L.before + i, i end
   end
-  return nil
+  return nil, 0
 end
 
 function core.undo()

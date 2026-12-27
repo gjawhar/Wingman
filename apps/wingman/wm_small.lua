@@ -8,7 +8,28 @@ return function(M)
 local core, draw, wm = M.core, M.draw, M.wm
 local scr = M.wms
 local colour, square, shortLabel, shortWord = scr.colour, scr.square, scr.shortLabel, scr.shortWord
-local resultSquare, whenLines = scr.resultSquare, scr.whenLines
+local resultSquare = scr.resultSquare
+
+local function durText(sec)
+  sec = math.floor((sec or 0) + 0.5)
+  if sec < 60 then return sec .. " s" end
+  if sec >= 3600 then return math.floor(sec / 3600) .. " h " .. math.floor(sec % 3600 / 60) .. " min" end
+  return math.floor(sec / 60) .. " min " .. (sec % 60) .. " s"
+end
+
+-- "Landed 4:31 PM" and "6 min 37 s" (Gihad, 2026-12-14: "4:31 PM - 6:37" read as two clock
+-- times). Another day puts the date on the second line.
+local function whenLines(rep, now)
+  local ts = rep.ts and math.floor(rep.ts) or nil
+  if not ts then return "", durText(rep.dur) end
+  local d = os.date("%Y-%m-%d", ts)
+  local dur = durText(rep.dur)
+  if d ~= os.date("%Y-%m-%d", now) then
+    dur = tonumber(string.sub(d, 6, 7)) .. "/" .. tonumber(string.sub(d, 9, 10)) .. ", " .. dur
+  end
+  return "Landed " .. (scr.screen and scr.screen.clockText(ts) or ""), dur
+end
+
 local S = {}
 
 -- The flagged rows of a report, red first (built once per report, never per paint).
@@ -126,10 +147,6 @@ function S.paint(widget, w, h)
   else
     miniCounts(10, 8, w - 20, v, "xl", p)
     if kind == "counting" then draw.bar(6, h - 6, w - 12, 4, extra, p.warn, p.tile) end
-  end
-  if core.cfg().border then
-    lcd.color(p.grid)
-    lcd.drawRectangle(0, 0, w, h)
   end
 end
 

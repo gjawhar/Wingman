@@ -42,12 +42,11 @@ return function(M)
         if c and c.on then return as.drawLastFlight(x, y, w, h, p, lite) end
         return nil
       end,
-      settings = real and function(widget)
-        if not M.need("wm_settings.lua") then error("wm_settings.lua did not load") end
-        return M.wmset.section(widget)
-      end or nil,
-      erase = real and function() M.wm.erase() end or nil,
     }
+    -- 4.6.0: the status line in the words of the settings page ("Count a flight when")
+    screen.words = { noSwitch = "Pick the switch that counts a flight in settings", noSwitchShort = "Count switch not set",
+                     counted = "Counted - counts again after ignition off", trigger = "Count switch" }
+    core.oneAlways = true              -- one count, then the ignition goes off (wm_host) or the radio does
   end
 
   local function loadAssistant()
@@ -146,14 +145,13 @@ return function(M)
   -- A lazy file is let go (4.1.1): its table and its loaded mark are dropped, so the next
   -- M.need reads it again. Not while another widget used it within the last second.
   -- RULE (build): nothing is let go or loaded again in flight. Only views used on the
-  -- ground (Settings, Compare, the Detail) use these files; keep it that way.
-  local busyAt = {}
+  -- ground (Settings, the Detail) use these files; keep it that way.
+  local busyAt = nil
   local function dropLazy(file, slot, nowc)
     if not M[slot] then return end
     local key = string.gsub(file, "%.lua$", "")
-    local view = (slot == "wmdet" and "detail") or (slot == "wmcmp" and "compare") or nil
-    if view and busyAt[view] and nowc >= busyAt[view] and nowc - busyAt[view] < 1 then return end
-    if slot == "wmcmp" and M.wmcmp.unload then pcall(M.wmcmp.unload) end
+    if slot == "wmdet" and busyAt and nowc >= busyAt and nowc - busyAt < 1 then return end
+    if slot == "wmdet" then pcall(M.wmdet.unload) end
     M[slot] = nil
     if M.loaded then M.loaded[key] = nil end
     pcall(core.diag, "wm_unload", key)
@@ -173,14 +171,12 @@ return function(M)
     -- leaving the Detail forgets the flight's timeline (Gihad, 2026-12-22: ~20 KB held, ~40 KB
     -- at peak); the Detail's plot stays cached, and an uncached one reads the file again in slices
     if wasView == "detail" and widget.curView ~= "detail" then wm.dropTrace() end
-    -- 4.1.1: the Detail, Compare and Settings files are held only while they are in use
-    -- (each 20-40 KB). One widget showing them keeps them; any widget that leaves lets
+    -- 4.1.1: the Detail and Settings files are held only while they are in use (each
+    -- 10-20 KB). One widget showing them keeps them; any widget that leaves lets
     -- them go only when no other one shows them (the view is per widget).
-    if widget.curView == "detail" or widget.curView == "compare" then busyAt[widget.curView] = nowc end
-    if wasView == "compare" and widget.curView ~= "compare" then widget.cmp = nil end
+    if widget.curView == "detail" then busyAt = nowc end
     dropLazy("wm_detail", "wmdet", nowc)
-    dropLazy("wm_compare", "wmcmp", nowc)
-    if M.wmset and not wm.S.formOpen and not wm.S.setupEditing then dropLazy("wm_settings", "wmset", nowc) end
+    if M.wmset and not wm.S.formOpen then dropLazy("wm_settings", "wmset", nowc) end
     -- 4.2.0: the smaller slots' screen, loaded on first use and kept (never in flight
     -- again: it stays once loaded)
     -- not in the air: a smaller slot first shown in flight waits for the landing (build
@@ -216,13 +212,14 @@ return function(M)
     -- the Report's layout, a tick after its rows were built (each is a few k; 4f)
     if widget.curView == "report" and wms.prepareReport and wm.S.reportCache == repBefore
        and wm.S.lastTick ~= nowc and not wm.S.ld and not wm.S.justClosed then pcall(wms.prepareReport, widget) end
-    if widget.curView == "compare" then                -- W-24: loaded the first time it opens (rule 4c)
-      if not M.wmcmp then
-        local ok, err = pcall(M.need, "wm_compare.lua")
-        if not ok or not M.wmcmp then pcall(core.diag, "wm_loaderr", tostring(err)) widget.view = "home" end
-      elseif M.wmcmp and not wm.S.orphans then   -- a power-loss flight still being read: one file job at a time (4f)
-        local ok, err = pcall(M.wmcmp.wakeup, widget)
-        if not ok then pcall(core.diag, "wm_cmperr", tostring(err)) widget.view, widget.cmp = "home", nil end
+    -- the other planes' figures under the graph, a file slice at a time (4.6.0): after the
+    -- page's own timeline and plot, never with another file's slice or in flight
+    if widget.curView == "detail" and M.wmdet and not pixels and not inAir and not wm.S.ld and not wm.S.orphans then
+      local othersTurn = wm.S.lastTick ~= nowc or widget.othersWaited
+      widget.othersWaited = not othersTurn
+      if othersTurn and wm.S.reportCache == repBefore then
+        local ok, err = pcall(M.wmdet.othersTick, widget)
+        if not ok then pcall(core.diag, "wm_othererr", tostring(err)) M.wmdet.othersFailed() end
       end
     end
     if widget.curView == "home" and wm.cfg().on then wms.preparePanel() end   -- the last-flight panel's strings
@@ -247,7 +244,7 @@ return function(M)
         lcd.invalidate()
       end
     elseif widget.waitAt then widget.waitAt = nil end   -- another view now
-    -- the pop-up's Show details button sends every widget to the Report
+    -- a flight just closed sends every widget to the Report
     if wm.S.wantId and wm.S.wantId ~= widget.wantSeen then
       widget.wantSeen = wm.S.wantId
       widget.view, widget.sel = "report", 1
@@ -260,7 +257,7 @@ return function(M)
   -- LITE_GAP can only be frames of a slide (the idle page repaints at most once a
   -- second), so those frames skip the chart's text and the status line. A quarter of a
   -- second after the last frame, wakeup asks for one full repaint.
-  -- A frame this widget asked for itself (a state change, a key, the pop-up, this very
+  -- A frame this widget asked for itself (a state change, a key, this very
   -- request) is never lite, however close to the last one: those are the pairs that
   -- happen at rest (a countdown starting just before a second boundary, Live -> home).
   -- The slide frames are the only paints nobody asked for. widget.wantPaint marks ours.
@@ -293,7 +290,8 @@ return function(M)
     local day = core.today(now)
     local cs, ver, ready, ws = core.counter().state, core.S.version, core.ready(), wm.state()
     local changed = cs ~= widget.lastCs or ver ~= widget.lastVer or ready ~= widget.lastReady or view ~= widget.lastView
-      or widget.sel ~= widget.lastSel or widget.detailSel ~= widget.lastDetailSel or ws ~= widget.lastWs
+      or widget.sel ~= widget.lastSel
+      or ws ~= widget.lastWs
       or v.just ~= widget.lastJust or v.note ~= widget.lastNote or day ~= widget.lastDay or v.error ~= widget.lastErr
       or wm.S.reportCache ~= widget.lastRep or wm.S.detailCache ~= widget.lastDet or widget.detailKey ~= widget.lastDetailKey
     -- 4.1: a phase screen repaints when its readings change (prepared five times a second)
@@ -306,7 +304,7 @@ return function(M)
     local periodic = homeLike and homeMoving and now ~= widget.lastInvalidate
     if changed or periodic then
       widget.lastCs, widget.lastVer, widget.lastReady, widget.lastView = cs, ver, ready, view
-      widget.lastSel, widget.lastDetailSel, widget.lastWs = widget.sel, widget.detailSel, ws
+      widget.lastSel, widget.lastWs = widget.sel, ws
       widget.lastJust, widget.lastNote, widget.lastDay, widget.lastErr = v.just, v.note, day, v.error
       widget.lastRep, widget.lastDet, widget.lastDetailKey = wm.S.reportCache, wm.S.detailCache, widget.detailKey
       widget.lastInvalidate, widget.lastHalf = now, half
@@ -440,6 +438,8 @@ return function(M)
     if not ok then lastError = "configure: " .. tostring(err) end
   end
 
+  -- "one count per power cycle" and "border" have no row since 4.6.0: read and written in
+  -- place all the same (positional storage), and used by nothing here.
   -- Settings are the model's, shared by every widget on it (core.cfg, wm.cfg).
   -- Each widget still saves a copy through Ethos; the newest copy found at
   -- power-up wins. Ethos calls write() on every change and at shutdown, so it
@@ -467,7 +467,7 @@ return function(M)
     storage.write("cfgAt", cfg.at)
     pcall(wm.store, cfg.at)
     pcall(wm.commitSensorChanges)
-    -- undo, erase and flights before act on the log: before the first wakeup has read
+    -- delete and flights before act on the log: before the first wakeup has read
     -- it they wait for one that has (W.wakeup), so nothing picked is dropped
     if core.ready() then
       local ok, err = pcall(config.apply, widget)

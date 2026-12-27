@@ -1,0 +1,33 @@
+# Trial for one settings-page idea on the Ethos simulator; runs only when the trial changes.
+name: Settings pages trial
+on:
+  push:
+    branches-ignore: [main]
+    paths: ["qa/sim/settings_pages/**", ".github/workflows/settings_pages.yml"]
+permissions:
+  contents: read
+jobs:
+  trial:
+    name: Settings pages trial
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: git clone -q --depth 1 https://github.com/FrSkyRC/ethos-tools.git ../ethos-tools && pip install -q -r ../ethos-tools/simulation/tests/requirements.txt pillow
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ethos-tools
+          key: ethos-sim-X20RS-v1
+      - run: qa/sim/settings_pages/run.sh ../ethos-tools X20RS
+      - if: always()
+        run: python3 qa/sim/shots_to_notes.py sp-1-front.png sp-2-more.png
+      - if: always()
+        run: python3 qa/sim/shots_to_notes.py sp-3-group.png sp-4-back.png
+      - if: always()
+        run: python3 qa/sim/shots_to_notes.py sp-5-rtn.png

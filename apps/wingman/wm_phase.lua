@@ -54,12 +54,7 @@ local function safe(fn, ...)
   return nil
 end
 
-local function switchOn(src)
-  src = wm.asSrc(src)
-  if not src then return nil end
-  local ok, st = pcall(src.state, src)
-  return ok and st == true
-end
+local switchOn = wm.switchOn         -- wm_host's
 
 -- true live, false off, nil not set. The ignition switch is the kill switch: ON kills.
 local function ignition()
@@ -81,6 +76,7 @@ local function powerTick(t)
     if not powerGone or t < powerGone then powerGone = t end
     if t - powerGone < POWER_GONE then return end
   end
+  if tel == false then keptV = nil end        -- the next battery never starts with this one's voltage
   P.power, powerGone = tel, nil
 end
 
@@ -211,7 +207,7 @@ function ph.tick(now)
     P.key, P.pic, P.picTried, P.name = k, nil, nil, nil
     P.fuelUsed, P.fuelAt, P.fuelHist, P.runFresh = nil, nil, nil, nil
     LOW.on, LOW.since, VLOW.on, VLOW.since = false, nil, false, nil
-    P.power, powerGone, keptV = nil, nil, nil
+    P.power, powerGone, keptV, P.fuelTickAt = nil, nil, nil, nil     -- read again on this very tick
   end
   local tnow = os.clock()
   voltTick(tnow)
@@ -453,13 +449,7 @@ local function radioSource()
   return P.txSrc or nil
 end
 
-local function srcValue(src)
-  src = wm.asSrc(src)
-  if not src then return nil end
-  local ok, v = pcall(src.value, src)
-  if ok and type(v) == "number" then return v end
-  return nil
-end
+local srcValue = wm.srcValue         -- wm_host's
 
 local function volts(v) return v and string.format("%.1f V", v) or "--" end
 local function rpmText(v)
@@ -794,18 +784,15 @@ function ph.prepare(widget, now)
       d.txt = "Radio battery " .. volts(d.txv)                                 -- copy
       d.nameS = draw.fit(P.name or "", w - 28 - draw.measure(tall and "s" or "xs", d.txt) - 16, tall and "l" or "std")
     end
-    -- the status line: an ignition switch not set never blocks "Ready to start" (W-26.5); on
-    -- a radio that cannot tell the telemetry either, nothing says the plane is ready
-    -- (design: unsafe) and the line points to the settings instead. The engine running
-    -- gives its running time (copy F03).
-    local none = d.pw == nil and d.ig == nil
-    local ready = not none and d.pw ~= false and d.ig ~= false
+    -- the status line: an ignition switch not set never blocks "Ready to start" (W-26.5), but
+    -- it needs the plane's telemetry: a radio that cannot tell is not ready either (tester,
+    -- 4.5.0). The engine running gives its running time (copy F03).
+    local ready = d.pw == true and d.ig ~= false
     local msg, run
-    if none then msg = "Set ignition in widget settings"
-    elseif P.engClock and F.engineRunning() then
+    if P.engClock and F.engineRunning() then
       run = math.max(0, math.floor(now - P.engClock))            -- both os.clock
     elseif ready then msg = "Ready to start"
-    else msg = d.pw == false and "Power off" or "Ignition off" end
+    else msg = d.pw == nil and "Plane power unknown" or d.pw == false and "Power off" or "Ignition off" end
     local mk = msg or run
     if mk ~= P.msgK or P.msgW ~= L.msgW then
       P.msgK, P.msgW = mk, L.msgW

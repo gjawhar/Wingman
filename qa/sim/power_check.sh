@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Plane power from telemetry on real firmware (4.5.0): the Start page's button is green while
-# sensor frames arrive, stays green through drops of about 1.5 s, and goes grey when they stop.
+# sensor frames arrive, stays green through drops that Ethos reports for about 1.2 s, and goes grey when they stop.
 #   qa/sim/power_check.sh <ethos-tools dir> <radio> <dist/Wingman> <tag>
 # tag old = a build before 4.5.0: it must fail here, or the check proves nothing.
 set -u

@@ -122,6 +122,7 @@ local function srcValue(src)
   if ok and type(v) == "number" then return v end
   return nil
 end
+wm.srcValue = srcValue
 
 function wm.tempIsCelsius()
   local now = os.time()
@@ -1305,8 +1306,10 @@ end
 
 -- ---------------------------------------------------------------- sources
 
+-- The telemetry link: true, false, or nil when the radio gives no way to know. The Plane
+-- power button (4.5.0) never takes nil as on; the flight tracker assumes the link is there.
 local telTriedAt
-local function telemetryActive()
+function wm.telemetry()
   if not S.telSrc and telTriedAt ~= os.time() then     -- a lookup that failed at boot is tried again, once a second
     telTriedAt = os.time()
     S.telSrc = nil
@@ -1314,16 +1317,9 @@ local function telemetryActive()
       S.telSrc = safe(system.getSource, { category = CATEGORY_SYSTEM_EVENT, member = TELEMETRY_ACTIVE })
     end
   end
-  if not S.telSrc then return true end     -- no way to know: assume present
+  if not S.telSrc then return nil end
   local ok, st = pcall(S.telSrc.state, S.telSrc)
   return ok and st == true
-end
-
--- The telemetry link for the Plane power button (4.5.0): true, false, or nil when the
--- radio gives no way to know (never taken as on).
-function wm.telemetry()
-  local on = telemetryActive()
-  if S.telSrc then return on end
 end
 
 local function sticks()
@@ -1349,6 +1345,7 @@ local function switchOn(src)
   local ok, st = pcall(src.state, src)
   return ok and st == true
 end
+wm.switchOn = switchOn
 
 -- ---------------------------------------------------------------- replay (simulator only)
 
@@ -1406,7 +1403,7 @@ local function buildInput(now)
     inp.sticks = nil
     return inp
   end
-  inp.tel = telemetryActive()
+  inp.tel = wm.telemetry() ~= false
   inp.counted = counted()
   inp.airborne = airborne()
   inp.kill = switchOn(c.kill)

@@ -819,6 +819,8 @@ if DIST_MODE then
       check("4.5: 3.5 s without telemetry is OFF, No signal", PH.P.d.pw == false and hasT("OFF") and hasT("No signal") and hasT("Power off") and not hasT("Ready to start"), table.concat(drawn, "|"))
       check("4.5: OFF drops the kept voltage", PH.P.d.rxv == nil)
       check("4.5: Start paint with No signal under 10k", lastPaint < 10000, lastPaint)
+      tel = true hold(0.05, 10)
+      check("4.5: ON again before the sensor reports shows dashes, not the last battery", PH.P.d.pw == true and PH.P.d.rxv == nil, tostring(PH.P.d.rxv))
       link(true) hold(0.05, 10)
       paint()
       check("4.5: telemetry back is ON at once, Ready to start", PH.P.d.pw == true and PH.P.d.rxv == 8.1 and hasT("ON") and hasT("Ready to start") and not hasT("No signal"), table.concat(drawn, "|"))
@@ -838,7 +840,10 @@ if DIST_MODE then
       hold(0.05, 20)
       paint()
       check("4.5: no way to read the telemetry shows dashes, not ON or OFF", PH.P.d.pw == nil and hasT("--") and not hasT("ON") and not hasT("No signal"), table.concat(drawn, "|"))
-      check("4.5: and with no ignition switch either, the line asks for it", hasT("Set ignition in widget settings") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      check("4.5: and the line never says Ready to start", hasT("Plane power unknown") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      SW.live2 = false c.kill = switch("live2") hold(0.05, 10) paint()
+      check("4.5: not even with the ignition live", PH.P.d.ig == true and hasT("Plane power unknown") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      c.kill, SW.live2 = nil, nil
       system.getSource = getSource
       hold(0.05, 40)
       check("4.5: the telemetry source is found again within seconds", PH.P.d.pw == true, tostring(PH.P.d.pw))

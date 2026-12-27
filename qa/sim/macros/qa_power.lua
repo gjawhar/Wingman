@@ -22,16 +22,25 @@ end
 simulator.resetBacklightTimer()
 shot("0-none")
 feed(4) shot("1-on")
-local low = 0
-for i = 1, 4 do                    -- four drops of about 1.5 s
+-- how long Ethos itself waits before it calls the telemetry lost
+local function untilLost(most)
   local t = 0
-  while t < 1.4 do simulator.sleep(0.2) t = t + 0.2 if tel() == "false" then low = low + 1 end end
+  while tel() == "true" and t < most do simulator.sleep(0.1) t = t + 0.1 end
+  return t
+end
+out[#out + 1] = string.format("ethos-waits=%.1f", untilLost(20))
+feed(2)
+local low = 0
+for i = 1, 4 do                    -- four drops that Ethos sees for about 1.2 s
+  untilLost(20)
+  for _ = 1, 6 do simulator.sleep(0.2) if tel() == "false" then low = low + 1 end end
   shot("2-drop" .. i)
   feed(1)
 end
 out[#out + 1] = "reads-without-link=" .. low
 shot("3-back")
-simulator.sleep(6)
+untilLost(20)
+simulator.sleep(5)
 simulator.resetBacklightTimer()
 shot("4-gone")
 feed(2) shot("5-again")

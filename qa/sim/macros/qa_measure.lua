@@ -55,7 +55,7 @@ for _, t in ipairs({ "Limits 375\u{B0}F, 7.2 V", "Limits 210\u{B0}C, 12.6 V" }) 
   local w = wd("FONT_XS", t)
   if w then row("copy", "W41-lim", "FONT_XS", '"' .. t .. '"', tostring(w), "", "140", "", (w <= 140) and "fits" or "over") end
 end
-local MSG = "Set switches in widget settings"
+local MSG = "Plane power unknown"
 local wl = wd("FONT_L", MSG)
 if wl then row("copy", "W41-start-fs", "FONT_L", '"' .. MSG .. '"', tostring(wl), "", "409", "", (wl <= 409) and "fits" or "over") end
 -- 1c11b7a layout at 784x294: the message alone in the right column (x 327 to 772 with a picture: 445 px);

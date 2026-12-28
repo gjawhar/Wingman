@@ -83,9 +83,12 @@ sums > "$OUT/sums-before.txt"
 $RUN getLog --port $PORT > "$OUT/log-from.json" 2>&1
 
 # 4.2.1: paging away and back on the old build, report only (4.2.0 is known to fail)
-note "paging, from: $(qa/sim/page_check.sh "$ET" $PORT "$ST" "$OUT/model-full.json" "$OUT" from 2>&1 | tail -4 | tr '\n' ' ')"
+# (not on 3.1.0: the simulator itself stopped there, before the install, 2026-12-28)
+[ -n "$OLD31" ] || note "paging, from: $(qa/sim/page_check.sh "$ET" $PORT "$ST" "$OUT/model-full.json" "$OUT" from 2>&1 | tail -4 | tr '\n' ' ')"
 $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1; $RUN wait 6000 --port $PORT > /dev/null 2>&1
 sums > "$OUT/sums-before.txt"
+
+kill -0 $SIM 2>/dev/null || { note "the simulator stopped before the install: $(tail -c 600 "$OUT/sim.log" | tr '\n' ' ')"; FAILS="$FAILS simulator-stopped"; }
 
 # the install: TO replaces scripts/Wingman, data and model untouched. From 3.1.0 it is a merge,
 # as FrSky Suite installs: the old files stay beside the new ones.

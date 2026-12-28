@@ -8,7 +8,7 @@ It has three screens and moves between them by itself: **Start** before the flig
 
 Wingman 4 replaces Wingman 3 in place, using the same widget and the same folders, so your counts, history and settings carry over.
 
-<!-- fill at release: radio + Ethos versions actually tested. -->
+Flown on an X20RS with Ethos 1.6.6. Also checked in FrSky's simulator on Ethos 26.2.1 (X20RS and X20S).
 
 ## Start
 

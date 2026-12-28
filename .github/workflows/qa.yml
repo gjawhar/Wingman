@@ -189,7 +189,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: ["d525edd", "d2511ab"]   # 4.2.0 and 4.3.0 (on the radio since 2026-12-25); move with each install
+        from: ["d525edd", "d2511ab", "3.1.0"]   # 4.2.0, 4.3.0, and the last public release before 4.6.0 (Wingman/, frozen); move with each release
     env:
       WM_FROM: ${{ matrix.from }}
     steps:
@@ -212,8 +212,12 @@ jobs:
         run: |
           pip install -q -r tools/requirements.txt pillow
           python3 tools/build.py wingman
-          git worktree add ../wm-from "$WM_FROM"
-          ( cd ../wm-from && python3 tools/build.py wingman )
+          if [ "$WM_FROM" = 3.1.0 ]; then
+            mkdir -p ../wm-from/dist && cp -r Wingman ../wm-from/dist/Wingman
+          else
+            git worktree add ../wm-from "$WM_FROM"
+            ( cd ../wm-from && python3 tools/build.py wingman )
+          fi
           python3 qa/datasets/gen.py
       - name: Install over the radio's build with settings and flights saved
         env:

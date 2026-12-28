@@ -19,8 +19,15 @@ rm -rf "$OUT" "$ST"; mkdir -p "$OUT" "$ST/scripts" "$ST/macros" "$ST/documents"
 cp -r "$FROM" "$ST/scripts/Wingman"
 # the old version saves values that are nobody's default (a QA-only change to its defaults), so
 # the new one can only have them from the widget's storage, read in the right order (4.6.0)
-sed -i 's/voltLimit = 72,/voltLimit = 74,/; s/timer = 0, fuel = nil, tank = 0,/timer = 1, fuel = nil, tank = 500,/' "$ST/scripts/Wingman/wm_host.lua"
-grep -q 'voltLimit = 74' "$ST/scripts/Wingman/wm_host.lua" && grep -q 'timer = 1, fuel = nil, tank = 500' "$ST/scripts/Wingman/wm_host.lua" || { echo "::error title=upgrade::fixture not set"; exit 1; }
+if [ -f "$ST/scripts/Wingman/app.lua" ]; then OLD31=""; else OLD31=1; fi      # 3.1.0, the last public release before 4.6.0
+if [ -n "$OLD31" ]; then
+  # its assistant is off until switched on, and it has no timer and no tank size
+  sed -i 's/return { on = false, kill = nil, live = nil, tempLimit = nil, voltLimit = 72,/return { on = true, kill = nil, live = nil, tempLimit = nil, voltLimit = 74,/' "$ST/scripts/Wingman/wm_host.lua"
+  grep -q 'on = true, kill = nil, live = nil, tempLimit = nil, voltLimit = 74' "$ST/scripts/Wingman/wm_host.lua" || { echo "::error title=upgrade::fixture not set"; exit 1; }
+else
+  sed -i 's/voltLimit = 72,/voltLimit = 74,/; s/timer = 0, fuel = nil, tank = 0,/timer = 1, fuel = nil, tank = 500,/' "$ST/scripts/Wingman/wm_host.lua"
+  grep -q 'voltLimit = 74' "$ST/scripts/Wingman/wm_host.lua" && grep -q 'timer = 1, fuel = nil, tank = 500' "$ST/scripts/Wingman/wm_host.lua" || { echo "::error title=upgrade::fixture not set"; exit 1; }
+fi
 cp qa/sim/macros/*.lua "$ST/macros/"
 cp -r "$DATA/scripts/FlightCountData" "$ST/scripts/"
 python3 - "$ST/scripts/FlightCountData/models.csv" <<'PY'
@@ -80,8 +87,11 @@ note "paging, from: $(qa/sim/page_check.sh "$ET" $PORT "$ST" "$OUT/model-full.js
 $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1; $RUN wait 6000 --port $PORT > /dev/null 2>&1
 sums > "$OUT/sums-before.txt"
 
-# the install: TO replaces scripts/Wingman, data and model untouched
-rm -rf "$ST/scripts/Wingman"; cp -r "$TO" "$ST/scripts/Wingman"
+# the install: TO replaces scripts/Wingman, data and model untouched. From 3.1.0 it is a merge,
+# as FrSky Suite installs: the old files stay beside the new ones.
+[ -n "$OLD31" ] || rm -rf "$ST/scripts/Wingman"
+mkdir -p "$ST/scripts/Wingman"; cp -r "$TO"/. "$ST/scripts/Wingman/"
+note "files after the install: $(ls "$ST/scripts/Wingman" | tr '\n' ' ')"
 $RUN reload all --port $PORT > /dev/null 2>&1
 $RUN wait 3000 --port $PORT > /dev/null 2>&1
 dismiss
@@ -94,7 +104,7 @@ note "to: settings after the upgrade, exit $TO_EXIT: $(grep -E 'QA OCR' "$OUT/oc
 # settings must match after the upgrade: the value beside each common row, before and after
 SF=$(grep -oE 'QA SETTINGS .*' "$OUT/ocr-from.txt" | tail -1); ST2=$(grep -oE 'QA SETTINGS .*' "$OUT/ocr-to.txt" | tail -1)
 note "settings before: ${SF#QA SETTINGS } || after: ${ST2#QA SETTINGS }"
-python3 - "$SF" "$ST2" > "$OUT/settings-diff.txt" <<'PY' || FAILS="$FAILS settings-differ-after-upgrade"
+python3 - "$SF" "$ST2" "$OLD31" > "$OUT/settings-diff.txt" <<'PY' || FAILS="$FAILS settings-differ-after-upgrade"
 import sys
 def parse(l):
     d = {}
@@ -110,10 +120,12 @@ cmp = [(k, norm(a[k]), norm(b.get(k, ""))) for k in a]
 diff = ["%s: %r -> %r" % (k, x, y) for k, x, y in cmp if x and y and x != y]
 read = [k for k, x, y in cmp if x and y]
 print("compared %d rows read on both sides (%s); differ: %s" % (len(read), ", ".join(read), diff or "none"))
-saved = {"voltage alarm": "7.4v", "tank": "500ml"}            # what the old version was given to save
+old31 = sys.argv[3] == "1"
+saved = {"voltage alarm": "7.4v"}                             # what the old version was given to save
+if not old31: saved["tank"] = "500ml"
 lost = ["%s reads %r, saved %r" % (k, norm(b.get(k, "")), v) for k, v in saved.items() if norm(b.get(k, "")) != v]
 print("saved values kept: %s" % (lost or "all"))
-sys.exit(1 if (diff or lost or len(read) < 5) else 0)
+sys.exit(1 if (diff or lost or len(read) < (3 if old31 else 5)) else 0)
 PY
 note "settings match: $(cat "$OUT/settings-diff.txt")"
 find "$OUT" -path '*ocr-*' -name '*.png' -exec cp {} "$OUT/" \; 2>/dev/null

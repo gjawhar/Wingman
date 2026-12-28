@@ -83,9 +83,12 @@ sums > "$OUT/sums-before.txt"
 $RUN getLog --port $PORT > "$OUT/log-from.json" 2>&1
 
 # 4.2.1: paging away and back on the old build, report only (4.2.0 is known to fail)
-# (not on 3.1.0: the simulator itself stopped there, before the install, 2026-12-28)
-[ -n "$OLD31" ] || note "paging, from: $(qa/sim/page_check.sh "$ET" $PORT "$ST" "$OUT/model-full.json" "$OUT" from 2>&1 | tail -4 | tr '\n' ' ')"
-$RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1; $RUN wait 6000 --port $PORT > /dev/null 2>&1
+# not on 3.1.0: putting the model on again (which paging does too) can crash the 26.2.1
+# simulator itself with that old version on screen, before the install (2 of 3 runs, 2026-12-28)
+if [ -z "$OLD31" ]; then
+  note "paging, from: $(qa/sim/page_check.sh "$ET" $PORT "$ST" "$OUT/model-full.json" "$OUT" from 2>&1 | tail -4 | tr '\n' ' ')"
+  $RUN applyModelJson "$OUT/model-full.json" --port $PORT > /dev/null 2>&1; $RUN wait 6000 --port $PORT > /dev/null 2>&1
+fi
 sums > "$OUT/sums-before.txt"
 
 kill -0 $SIM 2>/dev/null || { note "the simulator stopped before the install: $(tail -c 600 "$OUT/sim.log" | tr '\n' ' ')"; FAILS="$FAILS simulator-stopped"; }

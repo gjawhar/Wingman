@@ -52,7 +52,7 @@ The widget follows the radio's own light or dark theme.
 
 ## Alarms
 
-Wingman speaks when a cylinder goes above the **temperature alarm** (375°F, 190°C) or the receiver voltage drops below the **voltage alarm** (7.2 V): a short tone, then the number. It waits 3 seconds before speaking and repeats every 5 seconds while it lasts. On screen the receiver's voltage turns yellow 0.4 V above the alarm and red 0.2 V above it.
+Wingman speaks when a cylinder goes above the **temperature alarm** (375°F, 190°C) or the receiver voltage drops below the **voltage alarm** (7.2 V): a short tone, then the number. It waits 3 seconds before speaking and repeats every 5 seconds while it lasts. On screen the receiver's voltage goes by the number shown: with a 7.2 V alarm, 7.4 is yellow (**Low**), 7.3 is red (**Very low**) and 7.2 or less is red (**Critical**). A different alarm moves all three with it.
 
 ## How a flight is counted
 
@@ -103,7 +103,7 @@ scripts/
 
 ## Installation
 
-Download `Wingman-v4.6.0.zip` from [Releases](https://github.com/gjawhar/Wingman/releases) (not "Source code"). Install it with FrSky Suite 2.0+, or unzip it and copy the `Wingman` folder into the radio's `scripts` folder so the path is `scripts/Wingman/main.lua`. Restart the radio afterwards.
+Download `Wingman-v4.6.1.zip` from [Releases](https://github.com/gjawhar/Wingman/releases) (not "Source code"). Install it with FrSky Suite 2.0+, or unzip it and copy the `Wingman` folder into the radio's `scripts` folder so the path is `scripts/Wingman/main.lua`. Restart the radio afterwards.
 
 If a `scripts/FlightCount2` folder is still there from Flight Counter 2, delete it: both use the same widget. Until it's gone, Wingman shows "Delete old folder".
 

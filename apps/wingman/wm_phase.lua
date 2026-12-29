@@ -171,38 +171,47 @@ end
 -- No reading: under 1 s the wait goes on (else a flickering sensor would hide a low battery:
 -- tester); under 5 s the color is kept for when the reading is back; after that it is
 -- forgotten, so a fresh battery doesn't start out yellow. True once forgotten.
-local function noReading(g, t, a, b)
+local function noReading(g, t, a, b, c)
   if not g.at or t < g.at then g.at = t end
-  if t - g.at >= 1 then a.since, b.since = nil, nil end
+  if t - g.at >= 1 then
+    a.since, b.since = nil, nil
+    if c then c.since = nil end
+  end
   if t - g.at < GONE then return false end
   a.on, b.on = false, false
+  if c then c.on = false end
   return true
 end
 
--- The receiver battery's level follows the voltage alarm (Gihad 2026-12-27): yellow under
--- the alarm + 0.4 V, red under the alarm + 0.2 V. Counted in tenths, so 7.2 V gives 7.6 and
--- 7.4 exactly. The spoken alarm itself has its own hold (wm_flight).
-local VOLT_BACK = 0.05
-local LOW, VLOW = { at = 7.6, on = false }, { at = 7.4, on = false }
+-- The receiver battery's level follows the voltage alarm (Gihad 2026-12-29, with a 7.2 V
+-- alarm: "7.2 would be critical, 7.3 would be a red alarm, 7.4 would be yellow"). It goes by
+-- the number on the screen, rounded to a tenth, so a number and its color always agree: no
+-- margin on the way back, the 2 s hold alone stops the blinking. The spoken alarm has its own
+-- hold (wm_flight).
+local LOW, VLOW, CRIT = { on = false }, { on = false }, { on = false }
 local voltGap = {}
-ph.voltSteps = { LOW, VLOW }
+ph.voltSteps = { LOW, VLOW, CRIT }
+local function tenths(v) return math.floor(v * 10 + 0.5) end
 
 local function voltTick(t)
   local alarm = math.floor((tonumber(wm.cfg().voltLimit) or 72) + 0.5)
   if P.voltAt ~= alarm then                         -- a new alarm, or another plane
     P.voltAt = alarm
-    LOW.at, LOW.on, LOW.since = (alarm + 4) / 10, false, nil
-    VLOW.at, VLOW.on, VLOW.since = (alarm + 2) / 10, false, nil
+    LOW.at, LOW.on, LOW.since = alarm + 2, false, nil
+    VLOW.at, VLOW.on, VLOW.since = alarm + 1, false, nil
+    CRIT.at, CRIT.on, CRIT.since = alarm, false, nil
   end
   local lv = wm.has().volt and wm.live()
   local v = lv and lv.volt
   if not v then
-    if noReading(voltGap, t, LOW, VLOW) then keptV = nil end
+    if noReading(voltGap, t, LOW, VLOW, CRIT) then keptV = nil end
     return
   end
   voltGap.at, keptV = nil, v
-  step(LOW, v < LOW.at + (LOW.on and VOLT_BACK or 0), t)
-  step(VLOW, v < VLOW.at + (VLOW.on and VOLT_BACK or 0), t)
+  local n = tenths(v)
+  step(LOW, n <= LOW.at, t)
+  step(VLOW, n <= VLOW.at, t)
+  step(CRIT, n <= CRIT.at, t)
 end
 
 -- The cylinders: hot (red, "too hot") over the alarm, back 3 degrees under it; cold (grey)
@@ -659,8 +668,10 @@ end
 -- The value in a switch button (Gihad 2026-12-24: "The voltage should be in the ON button
 -- when the airplane is on. The RPM should be in the ignition button when ignition is
 -- active"; "Larger font... Bold as well"): bold Rounded digits on the right, about twice
--- the height of ON, V in bold; the receiver battery low in a yellow pill ("Low"), critical
--- in a red one ("Critical"). Rebuilt only when the text, level or button changes.
+-- the height of ON, V in bold; the receiver battery low in a yellow pill ("Low"), or
+-- in a red one ("Very low", then "Critical"). Rebuilt only when the text, level or button changes.
+local VOLT_WORD = { low = "Low", vlow = "Very low", crit = "Critical" }
+local VOLT_NOTE = { low = "low", vlow = "very low", crit = "critical" }
 local function buttonValue(slot, b, tall, num, unit, level)
   local g = P[slot]
   local was = g
@@ -671,7 +682,7 @@ local function buttonValue(slot, b, tall, num, unit, level)
   local uf = tall and "lb" or "b"
   local uw = unit and math.floor(draw.measure(uf, unit)) + 6 or 0
   local onW = math.floor(draw.measure(tall and "xxl" or "l", "LIVE"))
-  local word = level == "vlow" and "Critical" or level == "low" and "Low" or nil
+  local word = level and VOLT_WORD[level]
   local lf = tall and "b" or "sb"
   local lw = word and math.floor(draw.measure(lf, word)) or 0
   -- the room right of ON / LIVE: the digits shrink rather than run into the word
@@ -749,7 +760,7 @@ local function prepareSplit(d, w, h, top, tall, big)
   local rx = S[n]
   if rx.level ~= d.rxLevel then
     rx.level = d.rxLevel
-    rx.note = d.rxLevel and (d.rxLevel == "vlow" and "critical" or "low") or nil
+    rx.note = d.rxLevel and VOLT_NOTE[d.rxLevel]
     if rx.note and not rx.side then
       for _, words in ipairs({ "Receiver battery ", "Battery " }) do
         rx.line = words .. rx.note
@@ -832,7 +843,7 @@ function ph.prepare(widget, now)
   d.cyl = wm.cylinders()
   d.celsius = wm.tempIsCelsius()
   d.lim = wm.tempLimit()
-  d.rxLevel = d.rxv ~= nil and (VLOW.on and "vlow" or LOW.on and "low") or nil   -- voltTick
+  d.rxLevel = d.rxv ~= nil and (CRIT.on and "crit" or VLOW.on and "vlow" or LOW.on and "low") or nil   -- voltTick
   d.hot1, d.hot2 = d.t1 ~= nil and HOT[1].on, d.t2 ~= nil and HOT[2].on              -- tempTick
   d.cold1, d.cold2 = COLD[1].on, COLD[2].on
   d.w, d.h = w, h
@@ -1032,7 +1043,7 @@ local function paintValue(g, dim, p)
   if not g then return end
   local col = dim and p.accDim or p.accInk
   if g.pill then
-    local red = g.word == "Critical"
+    local red = g.level ~= "low"
     local pl = g.pill
     draw.round(pl.x, pl.y, pl.w, pl.h, 14, red and p.badBlock or p.warn)
     col = red and p.badInk or p.warnInk
@@ -1072,7 +1083,7 @@ local function paintStart(widget, w, h, p, top, d)
 end
 
 -- One reading of the Flight screen. note: why the box is coloured ("too hot", or the
--- receiver battery's "low" / "critical", with its words made in prepareSplit).
+-- receiver battery's "low" / "very low" / "critical", with its words made in prepareSplit).
 local function splitTile(t, label, unit, col, tall, p, note, red)
   local ink = note and (red and p.badInk or p.warnInk)
   box(t.x, t.y, t.w, t.h, 10, p, note and (red and p.badBlock or p.warn) or nil)
@@ -1103,7 +1114,7 @@ local function paintSplit(S, p, d, tall)
     splitTile(S[i], i == 1 and "Cyl 1" or "Cyl 2", "°", tempColour(v, i, p), tall, p, hot and "too hot" or nil, true)
   end
   splitTile(S[n - 1], "RPM", nil, p.text, tall, p)
-  local red = d.rxLevel == "vlow"
+  local red = d.rxLevel ~= "low"
   splitTile(S[n], "Receiver", "V", p.text, tall, p, S[n].note, red)
 end
 

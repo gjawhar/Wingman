@@ -189,7 +189,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        from: ["d525edd", "d2511ab", "3.1.0"]   # 4.2.0, 4.3.0, and the last public release before 4.6.0 (Wingman/, frozen); move with each release
+        from: ["6548966", "3.1.0"]   # 4.6.0 (public, on Gihad's radio) and the public release before it (Wingman/, frozen); move with each release
     env:
       WM_FROM: ${{ matrix.from }}
     steps:

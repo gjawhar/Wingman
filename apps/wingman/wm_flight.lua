@@ -137,8 +137,10 @@ function F.current() return S.flight end
 -- ---------------------------------------------------------------- helpers
 
 -- One step of the timeline thinning started in sampleWindow: keeps every second row,
--- `cols` columns at a time; tr.n drops to the new length once every column is done.
-local THIN_COLS = 2
+-- `cols` columns at a time; tr.n drops to the new length once every column is done. One a
+-- sample: two cost 6.4k of the wakeup's 10k and went over it when other work fell on the
+-- same wakeup (4.6.0 too, found in 4.6.1). Ten columns take 2 s; the next row comes after 4.
+local THIN_COLS = 1
 -- 4.3: the timeline is the flight only (Gihad, 2026-12-25): it starts empty at the takeoff
 -- and its times count from there. A ground run keeps none.
 local function takeoff(fl, now)
@@ -412,8 +414,8 @@ local function sampleWindow(inp, usable)
     -- second row and samples half as often, so a long session costs no more memory.
     -- The file gets every row (the host caps that separately).
     fl.traceN = (fl.traceN or 0) + 1
-    if fl.thin then thinStep(fl, #F.TRACE_COLS) end   -- never append into a half-thinned timeline
     if fl.traceN % (fl.traceEvery or 1) == 0 then
+      if fl.thin then thinStep(fl, #F.TRACE_COLS) end   -- never append into a half-thinned timeline
       local tr = fl.trace
       local n = tr.n + 1
       tr.n = n

@@ -162,10 +162,10 @@ function ph.phase() return P.phase end
 -- (the voltage did, Gihad 2026-12-26, 4.3.1; the temperatures and the fuel since 4.6.0).
 -- `back` is how far the reading must come back. Each step has its own clock.
 local HOLD, GONE = 2, 5
-local function step(s, past, t)
+local function step(s, past, t, hold)
   if past == s.on then s.since = nil return end
   if not s.since or t < s.since then s.since = t end
-  if t - s.since >= HOLD then s.on, s.since = past, nil end
+  if t - s.since >= (hold or HOLD) then s.on, s.since = past, nil end
 end
 
 -- No reading: under 1 s the wait goes on (else a flickering sensor would hide a low battery:
@@ -185,9 +185,11 @@ end
 
 -- The receiver battery's level follows the voltage alarm (Gihad 2026-12-29, with a 7.2 V
 -- alarm: "7.2 would be critical, 7.3 would be a red alarm, 7.4 would be yellow"). It goes by
--- the number on the screen, rounded to a tenth. On the way back up the voltage must rise
--- 0.05 V past the step, as since 4.3.1: without it a slow drift blinked every few seconds
--- (tester). The spoken alarm has its own hold (wm_flight).
+-- the number on the screen, rounded to a tenth. On the way back up a color goes after 2 s at
+-- 0.05 V past the step, or after 10 s with the number above it: with 2 s alone a slow drift
+-- blinked every few seconds (tester), and with 0.05 V alone a dip at full throttle left 7.4
+-- red for the rest of the flight (simulator). The spoken alarm has its own hold (wm_flight).
+local BACK_HOLD = 10
 local LOW, VLOW, CRIT = { on = false }, { on = false }, { on = false }
 local voltGap = {}
 ph.voltSteps = { LOW, VLOW, CRIT }
@@ -207,16 +209,16 @@ local function voltTick(t)
     return
   end
   voltGap.at, keptV = nil, v
-  -- the tenths as shown; an active step looks 0.05 V lower (the hair is for 7.5 * 10 = 74.99..).
-  -- step() is called only with something to do: this runs on the landing's wakeup too (4f)
+  -- the tenths as shown, and 0.05 V lower (the hair is for 7.5 * 10 = 74.99..). step() is
+  -- called only with something to do, so a settled voltage costs little (4f)
   local shown = math.floor(v * 10 + 0.5)
   local back = math.floor(v * 10 + 0.000001)
-  local past = (LOW.on and back or shown) <= LOW.at
-  if past ~= LOW.on or LOW.since then step(LOW, past, t) end
-  past = (VLOW.on and back or shown) <= VLOW.at
-  if past ~= VLOW.on or VLOW.since then step(VLOW, past, t) end
-  past = (CRIT.on and back or shown) <= CRIT.at
-  if past ~= CRIT.on or CRIT.since then step(CRIT, past, t) end
+  local past = shown <= LOW.at
+  if past ~= LOW.on or LOW.since then step(LOW, past, t, not past and back <= LOW.at and BACK_HOLD) end
+  past = shown <= VLOW.at
+  if past ~= VLOW.on or VLOW.since then step(VLOW, past, t, not past and back <= VLOW.at and BACK_HOLD) end
+  past = shown <= CRIT.at
+  if past ~= CRIT.on or CRIT.since then step(CRIT, past, t, not past and back <= CRIT.at and BACK_HOLD) end
 end
 
 -- The cylinders: hot (red, "too hot") over the alarm, back 3 degrees under it; cold (grey)

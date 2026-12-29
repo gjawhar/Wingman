@@ -26,7 +26,7 @@ Flight comes up when the timer starts, or at takeoff.
 - With a fuel sensor and a tank size set, the fuel beside it in percent and ml: **Fuel low** (yellow) at 30%, **Fuel critical** (red) at 15%.
 - Large readings below: the cylinders, RPM and the receiver's voltage.
 
-Colors wait 2 seconds before they come or go, so a reading on the edge never blinks.
+Colors wait 2 seconds before they come or go, so a reading on the edge doesn't blink. After a dip, the receiver voltage's color can take about 10 seconds to go.
 
 ## Report
 

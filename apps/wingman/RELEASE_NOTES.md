@@ -12,7 +12,7 @@ With the voltage alarm at 7.2 V:
 | 7.2 V or less | Red, Critical | Red, **Critical** |
 
 - **The steps follow your voltage alarm.** Low is 0.2 V above it, Very low 0.1 V above it, and Critical is the alarm itself.
-- **The levels go by the number on the screen.** Colors still wait 2 seconds, and the voltage has to come back a little above a step before its color clears, so a reading on the edge doesn't blink.
+- **The levels go by the number on the screen.** A color still waits 2 seconds before it comes. When the voltage recovers, the color goes within about 10 seconds, so a reading on the edge doesn't blink.
 - **The spoken alarm is unchanged.** It still speaks after 3 seconds below your alarm.
 
 Your flight counts, flight history and settings are kept.

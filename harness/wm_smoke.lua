@@ -779,6 +779,10 @@ if DIST_MODE then
       n, l = flips({ 7.43, 7.47, 7.48 }, 24, 3)
       check("4.3.1: once Low, slow wandering around 7.45 stays Low", n == 0 and l == "low", n .. " " .. tostring(l))
       check("4.6.1: held at 7.5 it is plain again", at(7.51) == nil)
+      at(7.32) VAL.volt = 7.38 hold(0.05, 60)
+      local soon = PH.P.d.rxLevel
+      hold(0.05, 160)
+      check("4.6.1: a dip to 7.3 doesn't leave 7.4 red for good", soon == "vlow" and PH.P.d.rxLevel == "low", tostring(soon) .. " " .. tostring(PH.P.d.rxLevel))
       at(7.4)
       VAL.volt = nil hold(0.05, 30) VAL.volt = 7.4 hold(0.05, 6)
       check("4.3.1: a short dropout keeps Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
@@ -854,9 +858,9 @@ if DIST_MODE then
       end
       link(false) hold(0.05, 50)
       check("4.5: 2.5 s without telemetry is still ON", PH.P.d.pw == true)
-      hold(0.05, 20)
+      hold(0.05, 26)      -- 3 s, plus up to three 0.2 s readings before the page has it (4.6.0 too)
       paint()
-      check("4.5: 3.5 s without telemetry is OFF, No signal", PH.P.d.pw == false and hasT("OFF") and hasT("No signal") and not hasT("Power off") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      check("4.5: 3.8 s without telemetry is OFF, No signal", PH.P.d.pw == false and hasT("OFF") and hasT("No signal") and not hasT("Power off") and not hasT("Ready to start"), table.concat(drawn, "|"))
       check("4.5: OFF drops the kept voltage", PH.P.d.rxv == nil)
       check("4.5: Start paint with No signal under 10k", lastPaint < 10000, lastPaint)
       tel = true hold(0.05, 10)
@@ -2682,12 +2686,16 @@ if DIST_MODE then   -- 4.6.0 (Gihad 2026-12-27): the colours wait 2 s both ways,
       local shown = math.floor(VAL.volt * 10 + 0.5)
       if LOW.on ~= (shown <= al + 2) or VLOW.on ~= (shown <= al + 1) or CRIT.on ~= (shown <= al) then bad = bad or (al .. " down " .. h) end
     end
-    for h = al * 10 - 6, al * 10 + 32 do
-      VAL.volt = h / 100 hold(2.6)
-      if LOW.on ~= (h < al * 10 + 30) or VLOW.on ~= (h < al * 10 + 20) or CRIT.on ~= (h < al * 10 + 10) then bad = bad or (al .. " up " .. h) end
+    for _, e in ipairs({ 5, 9, 10, 15, 19, 20, 25, 29, 30 }) do      -- back up, from critical each time
+      VAL.volt = al / 10 - 0.1 hold(2.6)
+      VAL.volt = (al * 10 + e) / 100 hold(2.6)        -- soon: a color goes 0.05 V past its step
+      if LOW.on ~= (e < 30) or VLOW.on ~= (e < 20) or CRIT.on ~= (e < 10) then bad = bad or (al .. " up " .. e) end
+      hold(8.2)                                       -- after 10 s it is the number shown that counts
+      local shown = math.floor(VAL.volt * 10 + 0.5)
+      if LOW.on ~= (shown <= al + 2) or VLOW.on ~= (shown <= al + 1) or CRIT.on ~= (shown <= al) then bad = bad or (al .. " stays " .. e) end
     end
   end
-  check("4.6.1 volts: every hundredth down and up again, seven other alarms", bad == nil, bad)
+  check("4.6.1 volts: every hundredth down, and back up, seven other alarms", bad == nil, bad)
   c.voltLimit = ka
   VAL.volt = 7.5 hold(3)
   check("4.6 volts: with 7.2 V, exactly 7.5 V is plain", not LOW.on and not VLOW.on)

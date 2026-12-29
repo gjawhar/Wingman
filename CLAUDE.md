@@ -17,7 +17,7 @@ Wingman is a FrSky Ethos widget for gas planes. It speaks alarms in flight, and 
 
 ```
 python3 tools/build.py wingman          # lint, compile, load check (create < 3k)
-python3 harness/wm_smoke.py --dist      # behaviour + budgets (446 checks); without --dist: the 3.1.0 baseline
+python3 harness/wm_smoke.py --dist      # behaviour + budgets (447 checks); without --dist: the 3.1.0 baseline
 python3 harness/wm_life.py              # whole days on one card: counts, plane changes, card trouble (23 checks)
 python3 harness/wm_run.py               # storage glitches, renames, clones, model switches
 python3 harness/wm_replay.py            # real flight replays (add --ref for 3.1.0)
@@ -48,8 +48,9 @@ Use `lupa.lua54` (plain `lupa` is Lua 5.5). The harness file and source mocks ar
   - **Setups are no longer read or written.** Old `M<n>_setups.csv` files and `fsetup` rows stay where they are.
   - **Every old storage slot is still read and written in place** (positional): wmLive, wmPower, wmLowIdle, wmShow, wmLayout, the tuning modes, yellow/red points.
   - **`core.flightNumberAt(ts, from)`** walks back once for all bars of a page: walking the whole log for each cost 24k instructions at 1,000 flights (every version since 4.0 did).
-- **4.6.1 voltage levels** (Gihad, 2026-12-29: "I wouldn't hesitate flying at 7.6 volts... 7.2 would be critical, 7.3 would be a red alarm, 7.4 would be yellow"): Low (yellow) = the voltage alarm + 0.2, Very low (red; the word is ours) = + 0.1, Critical (red) = the alarm. They go by the number on the screen, rounded to a tenth (`under` in wm_phase), and clear 0.05 V higher (`under`): with the 2 s hold alone a slow drift blinked (tester). So on the way back up a color can stay on the next tenth. The spoken alarm still starts when the exact voltage is under the alarm for 3 s.
+- **4.6.1 voltage levels** (Gihad, 2026-12-29: "I wouldn't hesitate flying at 7.6 volts... 7.2 would be critical, 7.3 would be a red alarm, 7.4 would be yellow"): Low (yellow) = the voltage alarm + 0.2, Very low (red; the word is ours) = + 0.1, Critical (red) = the alarm. They go by the number on the screen, rounded to a tenth (`shown` in `voltTick`), and clear 0.05 V higher (`back`): with the 2 s hold alone a slow drift blinked (tester). So on the way back up a color can stay on the next tenth. The spoken alarm still starts when the exact voltage is under the alarm for 3 s.
 - **4.6.1 the timeline is thinned one column a sample** (`THIN_COLS` in wm_flight): two went over 10k when other work fell on that wakeup, in 4.6.0 too. The rows kept are the same. Landing in the middle of it hands over no timeline (finishing it took 17k in one wakeup): the reading's page reads the flight's file.
+- **4.6.1 the colors skip the wakeup that judges a landing** (`S.justClosed` in `ph.tick`): on Gihad's real flight logs that wakeup reached 9,959 in 4.6.0 and 10,007 with the third voltage step.
 - **Wingman trims its history file** at 600 lines, back to 300 (spec section 7).
 - **Tightest budget: the first full-screen paint** (the Report at 800x480, layout measured) is 9.1k of paint's 10k under the harness. Anything added to that frame has to be paid for there. Boot and in-flight wakeups keep at least 1.1k headroom (qa/budget/wm_4f.py). With a running timer the flight's memory peak is measured from seven moments of Lua's garbage collector (it moves by up to 80 KB); the limits are what the installed 4.3.0 needs that way.
 - **The usual-range fold keeps only what a range can read** (Gihad, 2026-12-22, memory): `harness/wm_range_equiv.py` proves it equals the keep-everything fold frozen in `harness/fixtures/`.

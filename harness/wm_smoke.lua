@@ -2672,6 +2672,22 @@ if DIST_MODE then   -- 4.6.0 (Gihad 2026-12-27): the colours wait 2 s both ways,
   local r, cr = VLOW.on, CRIT.on
   VAL.volt = 6.6 hold(3)
   check("4.6 volts: 6.8 V is yellow, 6.7 V red, 6.6 V critical", a and not b and r and not cr and CRIT.on)
+  -- other alarms: numbers such as 8.45 round badly in floating point (tester, 4.6.1)
+  local bad
+  for _, al in ipairs({ 41, 46, 82, 84, 87, 92, 97 }) do
+    c.voltLimit = al
+    VAL.volt = al / 10 + 0.4 hold(3)
+    for h = al * 10 + 27, al * 10 - 6, -1 do
+      VAL.volt = h / 100 hold(2.6)
+      local shown = math.floor(VAL.volt * 10 + 0.5)
+      if LOW.on ~= (shown <= al + 2) or VLOW.on ~= (shown <= al + 1) or CRIT.on ~= (shown <= al) then bad = bad or (al .. " down " .. h) end
+    end
+    for h = al * 10 - 6, al * 10 + 32 do
+      VAL.volt = h / 100 hold(2.6)
+      if LOW.on ~= (h < al * 10 + 30) or VLOW.on ~= (h < al * 10 + 20) or CRIT.on ~= (h < al * 10 + 10) then bad = bad or (al .. " up " .. h) end
+    end
+  end
+  check("4.6.1 volts: every hundredth down and up again, seven other alarms", bad == nil, bad)
   c.voltLimit = ka
   VAL.volt = 7.5 hold(3)
   check("4.6 volts: with 7.2 V, exactly 7.5 V is plain", not LOW.on and not VLOW.on)

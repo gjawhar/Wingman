@@ -191,8 +191,6 @@ end
 local LOW, VLOW, CRIT = { on = false }, { on = false }, { on = false }
 local voltGap = {}
 ph.voltSteps = { LOW, VLOW, CRIT }
--- v's tenths as shown; an active step looks 0.05 V lower, so it lets go that much later
-local function under(s, v) return math.floor((v * 100 - (s.on and 5 or 0)) / 10 + 0.5) <= s.at end
 
 local function voltTick(t)
   local alarm = math.floor((tonumber(wm.cfg().voltLimit) or 72) + 0.5)
@@ -209,9 +207,16 @@ local function voltTick(t)
     return
   end
   voltGap.at, keptV = nil, v
-  step(LOW, under(LOW, v), t)
-  step(VLOW, under(VLOW, v), t)
-  step(CRIT, under(CRIT, v), t)
+  -- the tenths as shown; an active step looks 0.05 V lower (the hair is for 7.5 * 10 = 74.99..).
+  -- step() is called only with something to do: this runs on the landing's wakeup too (4f)
+  local shown = math.floor(v * 10 + 0.5)
+  local back = math.floor(v * 10 + 0.000001)
+  local past = (LOW.on and back or shown) <= LOW.at
+  if past ~= LOW.on or LOW.since then step(LOW, past, t) end
+  past = (VLOW.on and back or shown) <= VLOW.at
+  if past ~= VLOW.on or VLOW.since then step(VLOW, past, t) end
+  past = (CRIT.on and back or shown) <= CRIT.at
+  if past ~= CRIT.on or CRIT.since then step(CRIT, past, t) end
 end
 
 -- The cylinders: hot (red, "too hot") over the alarm, back 3 degrees under it; cold (grey)
@@ -261,8 +266,12 @@ function ph.tick(now)
     P.power, powerGone, keptV, P.fuelTickAt = nil, nil, nil, nil     -- read again on this very tick
   end
   local tnow = os.clock()
-  voltTick(tnow)
-  tempTick(tnow)
+  -- the wakeup that judges a landing is the heaviest one (10,007 on Gihad's real logs): the
+  -- colors, which wait 2 s by the clock, look again on the next (4f)
+  if not wm.S.justClosed then
+    voltTick(tnow)
+    tempTick(tnow)
+  end
   if not P.fuelTickAt or tnow < P.fuelTickAt or tnow - P.fuelTickAt >= 0.2 then
     P.fuelTickAt = tnow
     fuelTick(tnow)

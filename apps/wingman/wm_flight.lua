@@ -216,7 +216,6 @@ end
 -- ---------------------------------------------------------------- summary
 
 local function summarize(fl, now, reason, complete)
-  if fl.thin then thinStep(fl, #F.TRACE_COLS) end   -- the Detail reads the whole timeline
   local s = {
     startAt = fl.startAt, countedAt = fl.countedAt, endedAt = now, endReason = reason,
     confirmed = S.flightCounted and true or false,   -- the counter logged this flight
@@ -232,7 +231,10 @@ local function summarize(fl, now, reason, complete)
     vfr24 = fl.vfr24, vfr9 = fl.vfr9, rssi24 = fl.rssi24, rssi9 = fl.rssi9,
     dropouts = fl.dropouts, limitTemp = fl.limitTemp, limitVolt = fl.limitVolt,
     engineStopAt = fl.engineStopAt and math.floor(fl.engineStopAt - fl.startAt + 0.5) or nil,
-    seen = fl.seen, trace = fl.trace,
+    seen = fl.seen,
+    -- landed while it was being thinned: finishing it here cost 17k (tester, 4.6.1); the
+    -- Detail reads the flight's file instead
+    trace = not fl.thin and fl.trace or nil,
   }
   return s
 end

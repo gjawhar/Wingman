@@ -16,7 +16,7 @@ One word per idea, the same on the radio, in the README and in release notes. Sh
 | Receiver, receiver power, receiver voltage, receiver battery | The plane's radio gear and its battery (Gihad, 2026-12-27: "Receiver, not plane") | plane power, plane voltage | Wingman |
 | plane health | What Wingman watches: engine and electronics (description, not a screen word) | diagnostics | Wingman |
 | Start, Flight, Report | The three screens | live screen, dashboard | Wingman |
-| low, critical | Yellow and red words: "Receiver battery low", "Fuel critical" | very low | Wingman |
+| low, very low, critical | Yellow, red and red words: "Receiver battery low", "very low" (the voltage only, 4.6.1), "Fuel critical" | | Wingman |
 | ignition switch | The switch whose kill position ends the flight | kill switch, in labels | Wingman |
 | cylinder | One engine cylinder ("Cylinder 1 max temp") | CHT, head, left/right | Wingman |
 | ground run-up | Full throttle held on the ground before takeoff | static RPM; "run-up at takeoff" (rejected) | Wingman |

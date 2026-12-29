@@ -742,11 +742,11 @@ if DIST_MODE then
       paint()
       check("4.6.1: " .. q[1] .. " V on Start is " .. (q[3] or "plain"), l == q[2] and word == q[3] and (not q[3] or hasT(q[3])), tostring(l) .. " " .. tostring(word))
     end
-    do  -- the number shown and its color always agree, every hundredth down and up again
+    do  -- the number shown and its color agree, every hundredth on the way down
       local bad
       local want = { [74] = "low", [73] = "vlow", [72] = "crit", [71] = "crit" }
-      for i = 0, 100 do
-        local v = (i <= 50 and 760 - i or 660 + i) / 100
+      for i = 0, 50 do                               -- from 7.60 down to 7.10
+        local v = (760 - i) / 100
         local l = at(v)
         local shown = math.floor(tonumber(PH.P.v10s) * 10 + 0.5)
         if l ~= want[shown] then bad = bad or (v .. " shows " .. PH.P.v10s .. " as " .. tostring(l)) end
@@ -776,6 +776,10 @@ if DIST_MODE then
       check("4.3.1: 2.5 s at 7.4 is Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
       n, l = flips({ 7.44, 7.46 }, 80, 0.5)
       check("4.3.1: once Low, 7.44 and 7.46 by turns stays Low", n == 0 and l == "low", n .. " " .. tostring(l))
+      n, l = flips({ 7.43, 7.47, 7.48 }, 24, 3)
+      check("4.3.1: once Low, slow wandering around 7.45 stays Low", n == 0 and l == "low", n .. " " .. tostring(l))
+      check("4.6.1: held at 7.5 it is plain again", at(7.51) == nil)
+      at(7.4)
       VAL.volt = nil hold(0.05, 30) VAL.volt = 7.4 hold(0.05, 6)
       check("4.3.1: a short dropout keeps Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
       VAL.volt = 7.8 hold(0.05, 30)
@@ -2710,6 +2714,35 @@ if DIST_MODE then   -- 4.4.0: the counter's own pages load only when they are ne
     check("4.4: the counter's " .. scr.layout(sz[1], sz[2]) .. " page still paints", ok and #drawn > 3, err)
   end
   scr.PAINT = nil
+end
+if DIST_MODE then   -- 4.6.1: the ignition goes off while the timeline is being thinned (10 minutes in)
+  local cc = core.cfg()
+  local kd = cc.delay
+  cc.delay = 1
+  settle()
+  SW.trigger, SW.kill = false, true step(0.25, 8)
+  powerCycle()
+  SW.kill = false VAL.rpm, VAL.thr, VAL.t1, VAL.t2, VAL.volt = 1500, -1024, 220, 260, 7.9
+  step(0.05, 80)
+  SW.trigger = true VAL.rpm = 5400
+  step(0.25, 40)
+  local F, k = app.M.wmf, 0
+  while k < 4000 and not (F.current() and F.current().thin) do k = k + 1 step(0.2, 1) end
+  local mid = F.current() and F.current().thin ~= nil
+  step(0.2, 2)
+  mid = mid and F.current().thin ~= nil
+  maxWakeup = 0
+  SW.kill = true step(0.05, 200)
+  check("4.6.1: landing in the middle of thinning is one wakeup under 10k", mid and wm.state() == "closed" and maxWakeup < 10000, tostring(mid) .. " " .. tostring(wm.state()) .. " " .. maxWakeup)
+  widget.view, widget.detailKey, widget.detailSel = "detail", "t1max", nil
+  for _ = 1, 40 do paint() step(0.05, 10) end        -- shown, so its files load
+  paint()
+  local d = wm.detail("t1max")
+  check("4.6.1: and that flight's graph is there, from its file", d and d.pointCount and d.pointCount >= 140 and errorsDrawn() == nil, d and tostring(d.pointCount))
+  check("4.6.1: and no wakeup of reading it is over 10k", maxWakeup < 10000, maxWakeup)
+  widget.view, widget.detailKey = "home", nil
+  cc.delay = kd
+  SW.trigger, SW.kill = false, false
 end
 print(string.format("\n%d checks, %d failed", checks, failures))
 if failures > 0 then error("wm_smoke: failures") end

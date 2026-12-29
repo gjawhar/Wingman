@@ -185,13 +185,14 @@ end
 
 -- The receiver battery's level follows the voltage alarm (Gihad 2026-12-29, with a 7.2 V
 -- alarm: "7.2 would be critical, 7.3 would be a red alarm, 7.4 would be yellow"). It goes by
--- the number on the screen, rounded to a tenth, so a number and its color always agree: no
--- margin on the way back, the 2 s hold alone stops the blinking. The spoken alarm has its own
--- hold (wm_flight).
+-- the number on the screen, rounded to a tenth. On the way back up the voltage must rise
+-- 0.05 V past the step, as since 4.3.1: without it a slow drift blinked every few seconds
+-- (tester). The spoken alarm has its own hold (wm_flight).
 local LOW, VLOW, CRIT = { on = false }, { on = false }, { on = false }
 local voltGap = {}
 ph.voltSteps = { LOW, VLOW, CRIT }
-local function tenths(v) return math.floor(v * 10 + 0.5) end
+-- v's tenths as shown; an active step looks 0.05 V lower, so it lets go that much later
+local function under(s, v) return math.floor((v * 100 - (s.on and 5 or 0)) / 10 + 0.5) <= s.at end
 
 local function voltTick(t)
   local alarm = math.floor((tonumber(wm.cfg().voltLimit) or 72) + 0.5)
@@ -208,10 +209,9 @@ local function voltTick(t)
     return
   end
   voltGap.at, keptV = nil, v
-  local n = tenths(v)
-  step(LOW, n <= LOW.at, t)
-  step(VLOW, n <= VLOW.at, t)
-  step(CRIT, n <= CRIT.at, t)
+  step(LOW, under(LOW, v), t)
+  step(VLOW, under(VLOW, v), t)
+  step(CRIT, under(CRIT, v), t)
 end
 
 -- The cylinders: hot (red, "too hot") over the alarm, back 3 degrees under it; cold (grey)

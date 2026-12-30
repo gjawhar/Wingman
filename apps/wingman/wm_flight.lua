@@ -137,8 +137,10 @@ function F.current() return S.flight end
 -- ---------------------------------------------------------------- helpers
 
 -- One step of the timeline thinning started in sampleWindow: keeps every second row,
--- `cols` columns at a time; tr.n drops to the new length once every column is done.
-local THIN_COLS = 2
+-- `cols` columns at a time; tr.n drops to the new length once every column is done. One a
+-- sample: two cost 6.4k of the wakeup's 10k and went over it when other work fell on the
+-- same wakeup (4.6.0 too, found in 4.6.1). Ten columns take 2 s; the next row comes after 4.
+local THIN_COLS = 1
 -- 4.3: the timeline is the flight only (Gihad, 2026-12-25): it starts empty at the takeoff
 -- and its times count from there. A ground run keeps none.
 local function takeoff(fl, now)
@@ -214,7 +216,6 @@ end
 -- ---------------------------------------------------------------- summary
 
 local function summarize(fl, now, reason, complete)
-  if fl.thin then thinStep(fl, #F.TRACE_COLS) end   -- the Detail reads the whole timeline
   local s = {
     startAt = fl.startAt, countedAt = fl.countedAt, endedAt = now, endReason = reason,
     confirmed = S.flightCounted and true or false,   -- the counter logged this flight
@@ -230,7 +231,10 @@ local function summarize(fl, now, reason, complete)
     vfr24 = fl.vfr24, vfr9 = fl.vfr9, rssi24 = fl.rssi24, rssi9 = fl.rssi9,
     dropouts = fl.dropouts, limitTemp = fl.limitTemp, limitVolt = fl.limitVolt,
     engineStopAt = fl.engineStopAt and math.floor(fl.engineStopAt - fl.startAt + 0.5) or nil,
-    seen = fl.seen, trace = fl.trace,
+    seen = fl.seen,
+    -- landed while it was being thinned: finishing it here cost 17k (tester, 4.6.1); the
+    -- Detail reads the flight's file instead
+    trace = not fl.thin and fl.trace or nil,
   }
   return s
 end
@@ -412,8 +416,8 @@ local function sampleWindow(inp, usable)
     -- second row and samples half as often, so a long session costs no more memory.
     -- The file gets every row (the host caps that separately).
     fl.traceN = (fl.traceN or 0) + 1
-    if fl.thin then thinStep(fl, #F.TRACE_COLS) end   -- never append into a half-thinned timeline
     if fl.traceN % (fl.traceEvery or 1) == 0 then
+      if fl.thin then thinStep(fl, #F.TRACE_COLS) end   -- never append into a half-thinned timeline
       local tr = fl.trace
       local n = tr.n + 1
       tr.n = n

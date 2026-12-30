@@ -42,6 +42,7 @@ end
 -- The app picks a smaller font or shorter words where they don't fit, so "over" is only news.
 for _, c in ipairs({
   { "FONT_S", "Receiver battery critical", 233 }, { "FONT_XS", "Receiver battery critical", 164 },   -- standard page: 3 readings, 4 readings
+  { "FONT_S", "Receiver battery very low", 233 }, { "FONT_XS", "Receiver battery very low", 164 }, { "FONT_STD", "very low", 130 },
   { "FONT_S", "Receiver battery low", 233 }, { "FONT_XS", "Receiver battery low", 164 },
   { "FONT_XS", "Receiver", 144 }, { "FONT_L", "remaining", 150 }, { "FONT_XL", "remaining", 240 },
   { "FONT_L", "Receiver power unknown", 409 }, { "FONT_S", "Receiver power unknown", 445 },

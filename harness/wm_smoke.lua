@@ -736,13 +736,26 @@ if DIST_MODE then
     end
     local l1, w1, u1 = at(7.9)
     check("4.2: 7.9 V is plain in the power button, with V", l1 == nil and w1 == nil and u1 == "V", tostring(l1) .. " " .. tostring(w1))
-    local l2, w2 = at(7.5)
-    check("4.2: 7.5 V is low: a yellow Low pill", l2 == "low" and w2 == "Low", tostring(l2) .. " " .. tostring(w2))
-    local l3, w3 = at(7.4)
-    check("4.2: 7.4 V is still only low (red is under 7.4)", l3 == "low" and w3 == "Low", tostring(l3))
-    local l4, w4 = at(7.2)
+    -- 4.6.1 (Gihad 2026-12-29): "7.2 would be critical, 7.3 would be a red alarm, 7.4 would be yellow"
+    for _, q in ipairs({ { 7.6 }, { 7.5 }, { 7.4, "low", "Low" }, { 7.3, "vlow", "Very low" }, { 7.2, "crit", "Critical" }, { 7.0, "crit", "Critical" } }) do
+      local l, word = at(q[1])
+      paint()
+      check("4.6.1: " .. q[1] .. " V on Start is " .. (q[3] or "plain"), l == q[2] and word == q[3] and (not q[3] or hasT(q[3])), tostring(l) .. " " .. tostring(word))
+    end
+    do  -- the number shown and its color agree, every hundredth on the way down
+      local bad
+      local want = { [74] = "low", [73] = "vlow", [72] = "crit", [71] = "crit" }
+      for i = 0, 50 do                               -- from 7.60 down to 7.10
+        local v = (760 - i) / 100
+        local l = at(v)
+        local shown = math.floor(tonumber(PH.P.v10s) * 10 + 0.5)
+        if l ~= want[shown] then bad = bad or (v .. " shows " .. PH.P.v10s .. " as " .. tostring(l)) end
+      end
+      check("4.6.1: the color always matches the number on the screen", bad == nil, bad)
+      spoken = {}                                    -- the voltage alarm spoke here; later checks count from none
+    end
+    at(7.2)
     paint()
-    check("4.2: 7.2 V is very low: a red Critical pill", l4 == "vlow" and w4 == "Critical" and hasT("Critical"), tostring(l4) .. " " .. tostring(w4))
     check("4.2: Start paint with the value and pill under 10k", lastPaint < 10000, lastPaint)
     do  -- 4.3.1 (Gihad 2026-12-26): "It blinks on and off when it is right on the edge of being 7.6"
       local function flips(vs, n, dt)           -- the levels seen while the voltage walks through vs
@@ -755,32 +768,39 @@ if DIST_MODE then
         return count, last
       end
       at(7.9)
-      local n, l = flips({ 7.59, 7.61 }, 80, 0.5)
-      check("4.3.1: 7.59 and 7.61 by turns stays plain, never blinks", n == 0 and l == nil, n .. " " .. tostring(l))
-      VAL.volt = 7.55 hold(0.05, 30)
-      check("4.3.1: 1.5 s under 7.6 is not Low yet", PH.P.d.rxLevel == nil, tostring(PH.P.d.rxLevel))
+      local n, l = flips({ 7.44, 7.46 }, 80, 0.5)
+      check("4.3.1: 7.44 and 7.46 by turns stays plain, never blinks", n == 0 and l == nil, n .. " " .. tostring(l))
+      VAL.volt = 7.4 hold(0.05, 30)
+      check("4.3.1: 1.5 s at 7.4 is not Low yet", PH.P.d.rxLevel == nil, tostring(PH.P.d.rxLevel))
       hold(0.05, 20)
-      check("4.3.1: 2.5 s under 7.6 is Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
-      n, l = flips({ 7.59, 7.62, 7.61 }, 40, 3)
-      check("4.3.1: once Low, slow wandering around 7.6 stays Low", n == 0 and l == "low", n .. " " .. tostring(l))
-      VAL.volt = nil hold(0.05, 30) VAL.volt = 7.59 hold(0.05, 6)
+      check("4.3.1: 2.5 s at 7.4 is Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
+      n, l = flips({ 7.44, 7.46 }, 80, 0.5)
+      check("4.3.1: once Low, 7.44 and 7.46 by turns stays Low", n == 0 and l == "low", n .. " " .. tostring(l))
+      n, l = flips({ 7.43, 7.47, 7.48 }, 24, 3)
+      check("4.3.1: once Low, slow wandering around 7.45 stays Low", n == 0 and l == "low", n .. " " .. tostring(l))
+      check("4.6.1: held at 7.5 it is plain again", at(7.51) == nil)
+      at(7.32) VAL.volt = 7.38 hold(0.05, 60)
+      local soon = PH.P.d.rxLevel
+      hold(0.05, 160)
+      check("4.6.1: a dip to 7.3 doesn't leave 7.4 red for good", soon == "vlow" and PH.P.d.rxLevel == "low", tostring(soon) .. " " .. tostring(PH.P.d.rxLevel))
+      at(7.4)
+      VAL.volt = nil hold(0.05, 30) VAL.volt = 7.4 hold(0.05, 6)
       check("4.3.1: a short dropout keeps Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
       VAL.volt = 7.8 hold(0.05, 30)
       check("4.3.1: 1.5 s back up is still Low", PH.P.d.rxLevel == "low", tostring(PH.P.d.rxLevel))
       hold(0.05, 20)
       check("4.3.1: 2.5 s back up clears Low", PH.P.d.rxLevel == nil, tostring(PH.P.d.rxLevel))
-      n, l = flips({ 7.39, 7.41 }, 40, 0.5)
-      check("4.3.1: hovering at 7.4 turns yellow once and never red", n == 1 and l == "low", n .. " " .. tostring(l))
-      check("4.3.1: 7.3 V held is red, 7.42 keeps it red, 7.5 gives yellow back",
-        at(7.3) == "vlow" and at(7.42) == "vlow" and at(7.5) == "low")
-      n, l = flips({ 7.39, 7.41 }, 40, 0.5)
-      check("4.3.1: and hovering at 7.4 on the way down stays yellow", n == 0 and l == "low", n .. " " .. tostring(l))
+      n, l = flips({ 7.34, 7.36 }, 40, 0.5)
+      check("4.3.1: hovering under 7.4 turns yellow once and never red", n == 1 and l == "low", n .. " " .. tostring(l))
+      at(7.3)
+      n, l = flips({ 7.24, 7.26 }, 40, 0.5)
+      check("4.6.1: hovering between 7.3 and 7.2 stays Very low", n == 0 and l == "vlow", n .. " " .. tostring(l))
       VAL.volt = nil hold(0.05, 120) VAL.volt = 8.2 hold(0.05, 6)
       check("4.3.1: a fresh battery after 6 s without power doesn't start yellow", PH.P.d.rxLevel == nil and PH.P.d.rxv == 8.2, tostring(PH.P.d.rxLevel))
       at(8.2)
       for _ = 1, 3 do VAL.volt = 7.2 hold(0.05, 22) VAL.volt = nil hold(0.05, 8) end
       VAL.volt = 7.2 hold(0.05, 6)
-      check("4.3.1: 0.4 s dropouts don't hide a very low battery", PH.P.d.rxLevel == "vlow", tostring(PH.P.d.rxLevel))
+      check("4.3.1: 0.4 s dropouts don't hide a critical battery", PH.P.d.rxLevel == "crit", tostring(PH.P.d.rxLevel))
       at(8.2)
       VAL.volt = 7.2 hold(0.05, 30) VAL.volt = nil hold(0.05, 40) VAL.volt = 7.2 hold(0.05, 20)
       check("4.3.1: a 2 s dropout starts the wait again", PH.P.d.rxLevel == nil, tostring(PH.P.d.rxLevel))
@@ -838,9 +858,9 @@ if DIST_MODE then
       end
       link(false) hold(0.05, 50)
       check("4.5: 2.5 s without telemetry is still ON", PH.P.d.pw == true)
-      hold(0.05, 20)
+      hold(0.05, 26)      -- 3 s, plus up to three 0.2 s readings before the page has it (4.6.0 too)
       paint()
-      check("4.5: 3.5 s without telemetry is OFF, No signal", PH.P.d.pw == false and hasT("OFF") and hasT("No signal") and not hasT("Power off") and not hasT("Ready to start"), table.concat(drawn, "|"))
+      check("4.5: 3.8 s without telemetry is OFF, No signal", PH.P.d.pw == false and hasT("OFF") and hasT("No signal") and not hasT("Power off") and not hasT("Ready to start"), table.concat(drawn, "|"))
       check("4.5: OFF drops the kept voltage", PH.P.d.rxv == nil)
       check("4.5: Start paint with No signal under 10k", lastPaint < 10000, lastPaint)
       tel = true hold(0.05, 10)
@@ -2501,9 +2521,14 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen; 4.6.0: 
     show(784, 294)
     check("4.6 split: the same on the standard page", hasT("Cyl 2 too hot") and (hasT("Receiver battery low") or hasT("Battery low")), table.concat(drawn, "|"))
     PH.voltSteps[2].on, PH.tempSteps[1][2].on = true, false
+    show(800, 480)
+    check("4.6.1 split: very low is said", hasT("Receiver") and hasT("battery") and hasT("very low"), table.concat(drawn, "|"))
+    show(784, 294)
+    check("4.6.1 split: very low on the standard page", hasT("Receiver battery very low") or hasT("Battery very low"), table.concat(drawn, "|"))
+    PH.voltSteps[3].on = true
     show(784, 294)
     check("4.6 split: critical is said", hasT("Cyl 2") and (hasT("Receiver battery critical") or hasT("Battery critical")), table.concat(drawn, "|"))
-    PH.voltSteps[1].on, PH.voltSteps[2].on = false, false
+    PH.voltSteps[1].on, PH.voltSteps[2].on, PH.voltSteps[3].on = false, false, false
     -- the time's colours are fixed: yellow with a minute left, red at zero
     for _, q in ipairs({ { 61, "Time" }, { 60, "Land soon" }, { 1, "Land soon" }, { 0, "Over time" }, { -20, "Over time" } }) do
       tv = q[1] show(800, 480)
@@ -2619,7 +2644,7 @@ if DIST_MODE then  -- 4.4.0 (Gihad 2026-12-27): the split Flight screen; 4.6.0: 
 end
 if DIST_MODE then   -- 4.6.0 (Gihad 2026-12-27): the colours wait 2 s both ways, and follow the alarms
   local PH, c = app.wmph, wm.cfg()
-  local LOW, VLOW, HOT1 = PH.voltSteps[1], PH.voltSteps[2], PH.tempSteps[1][1]
+  local LOW, VLOW, CRIT, HOT1 = PH.voltSteps[1], PH.voltSteps[2], PH.voltSteps[3], PH.tempSteps[1][1]
   local kt, kv, ka, kl, kr = VAL.t1, VAL.volt, c.voltLimit, c.tempLimit, VAL.rpm
   VAL.rpm = 0
   local lim = wm.tempLimit()
@@ -2640,17 +2665,40 @@ if DIST_MODE then   -- 4.6.0 (Gihad 2026-12-27): the colours wait 2 s both ways,
   flips = 0
   for i = 1, 60 do VAL.t1 = lim + (i % 2 == 0 and 1 or -1) hold(0.7) if HOT1.on then flips = flips + 1 end end
   check("4.6 hold: right at the alarm it stays plain", flips == 0, flips)
-  -- one alarm number drives the voltage's colours: yellow 0.4 V above it, red 0.2 V above
+  -- one alarm number drives the voltage's colours: yellow 0.2 V above it, red 0.1 V
+  -- above, critical at it (4.6.1)
   c.voltLimit = 66
-  VAL.t1, VAL.volt = 300, 7.1 hold(3)
-  check("4.6 volts: a 6.6 V alarm leaves 7.1 V plain", not LOW.on)
-  VAL.volt = 6.95 hold(3)
+  VAL.t1, VAL.volt = 300, 6.9 hold(3)
+  check("4.6 volts: a 6.6 V alarm leaves 6.9 V plain", not LOW.on)
+  VAL.volt = 6.8 hold(3)
   local a, b = LOW.on, VLOW.on
-  VAL.volt = 6.75 hold(3)
-  check("4.6 volts: 6.95 V is yellow, 6.75 V red", a and not b and VLOW.on)
+  VAL.volt = 6.7 hold(3)
+  local r, cr = VLOW.on, CRIT.on
+  VAL.volt = 6.6 hold(3)
+  check("4.6 volts: 6.8 V is yellow, 6.7 V red, 6.6 V critical", a and not b and r and not cr and CRIT.on)
+  -- other alarms: numbers such as 8.45 round badly in floating point (tester, 4.6.1)
+  local bad
+  for _, al in ipairs({ 41, 46, 82, 84, 87, 92, 97 }) do
+    c.voltLimit = al
+    VAL.volt = al / 10 + 0.4 hold(3)
+    for h = al * 10 + 27, al * 10 - 6, -1 do
+      VAL.volt = h / 100 hold(2.6)
+      local shown = math.floor(VAL.volt * 10 + 0.5)
+      if LOW.on ~= (shown <= al + 2) or VLOW.on ~= (shown <= al + 1) or CRIT.on ~= (shown <= al) then bad = bad or (al .. " down " .. h) end
+    end
+    for _, e in ipairs({ 5, 9, 10, 15, 19, 20, 25, 29, 30 }) do      -- back up, from critical each time
+      VAL.volt = al / 10 - 0.1 hold(2.6)
+      VAL.volt = (al * 10 + e) / 100 hold(2.6)        -- soon: a color goes 0.05 V past its step
+      if LOW.on ~= (e < 30) or VLOW.on ~= (e < 20) or CRIT.on ~= (e < 10) then bad = bad or (al .. " up " .. e) end
+      hold(8.2)                                       -- after 10 s it is the number shown that counts
+      local shown = math.floor(VAL.volt * 10 + 0.5)
+      if LOW.on ~= (shown <= al + 2) or VLOW.on ~= (shown <= al + 1) or CRIT.on ~= (shown <= al) then bad = bad or (al .. " stays " .. e) end
+    end
+  end
+  check("4.6.1 volts: every hundredth down, and back up, seven other alarms", bad == nil, bad)
   c.voltLimit = ka
-  VAL.volt = 7.6 hold(3)
-  check("4.6 volts: with 7.2 V, exactly 7.6 V is plain", not LOW.on and not VLOW.on)
+  VAL.volt = 7.5 hold(3)
+  check("4.6 volts: with 7.2 V, exactly 7.5 V is plain", not LOW.on and not VLOW.on)
   VAL.t1, VAL.volt, VAL.rpm = kt, kv, kr
   hold(3)
 end
@@ -2690,6 +2738,35 @@ if DIST_MODE then   -- 4.4.0: the counter's own pages load only when they are ne
     check("4.4: the counter's " .. scr.layout(sz[1], sz[2]) .. " page still paints", ok and #drawn > 3, err)
   end
   scr.PAINT = nil
+end
+if DIST_MODE then   -- 4.6.1: the ignition goes off while the timeline is being thinned (10 minutes in)
+  local cc = core.cfg()
+  local kd = cc.delay
+  cc.delay = 1
+  settle()
+  SW.trigger, SW.kill = false, true step(0.25, 8)
+  powerCycle()
+  SW.kill = false VAL.rpm, VAL.thr, VAL.t1, VAL.t2, VAL.volt = 1500, -1024, 220, 260, 7.9
+  step(0.05, 80)
+  SW.trigger = true VAL.rpm = 5400
+  step(0.25, 40)
+  local F, k = app.M.wmf, 0
+  while k < 4000 and not (F.current() and F.current().thin) do k = k + 1 step(0.2, 1) end
+  local mid = F.current() and F.current().thin ~= nil
+  step(0.2, 2)
+  mid = mid and F.current().thin ~= nil
+  maxWakeup = 0
+  SW.kill = true step(0.05, 200)
+  check("4.6.1: landing in the middle of thinning is one wakeup under 10k", mid and wm.state() == "closed" and maxWakeup < 10000, tostring(mid) .. " " .. tostring(wm.state()) .. " " .. maxWakeup)
+  widget.view, widget.detailKey, widget.detailSel = "detail", "t1max", nil
+  for _ = 1, 40 do paint() step(0.05, 10) end        -- shown, so its files load
+  paint()
+  local d = wm.detail("t1max")
+  check("4.6.1: and that flight's graph is there, from its file", d and d.pointCount and d.pointCount >= 140 and errorsDrawn() == nil, d and tostring(d.pointCount))
+  check("4.6.1: and no wakeup of reading it is over 10k", maxWakeup < 10000, maxWakeup)
+  widget.view, widget.detailKey = "home", nil
+  cc.delay = kd
+  SW.trigger, SW.kill = false, false
 end
 print(string.format("\n%d checks, %d failed", checks, failures))
 if failures > 0 then error("wm_smoke: failures") end

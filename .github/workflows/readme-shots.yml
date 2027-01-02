@@ -1,0 +1,60 @@
+# The README's pictures, taken on the Ethos simulator with this build. Runs when its own files
+# change, or by hand (Actions > README pictures > Run workflow) after the screens changed.
+name: README pictures
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - "qa/readme_shots/**"
+      - ".github/workflows/readme-shots.yml"
+permissions:
+  contents: read
+jobs:
+  shots:
+    name: Simulator, ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [flight, alarm, settings]
+    env:
+      TZ: UTC
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: git clone -q --depth 1 https://github.com/FrSkyRC/ethos-tools.git ../ethos-tools && pip install -q pillow -r ../ethos-tools/simulation/tests/requirements.txt -r tools/requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ethos-tools
+          key: ethos-sim-X20RS-v1
+      - run: python3 tools/build.py wingman
+      - run: qa/readme_shots/run.sh ../ethos-tools dist/Wingman ${{ matrix.mode }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: readme-${{ matrix.mode }}
+          path: readme-shots/
+  pictures:
+    needs: shots
+    if: always()
+    name: Picture ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "readme-*", path: in }
+      - run: pip install -q pillow && mkdir shots && for d in in/readme-*; do m=${d#in/readme-}; mkdir -p shots/$m; cp $d/$m/*.png shots/$m/ 2>/dev/null || true; done; ls shots/*
+      - run: python3 qa/readme_shots/notes.py shots ${{ matrix.n }} 0
+      - run: python3 qa/readme_shots/notes.py shots ${{ matrix.n }} 1
+      - run: python3 qa/readme_shots/notes.py shots ${{ matrix.n }} 2
+      - run: python3 qa/readme_shots/notes.py shots ${{ matrix.n }} 3

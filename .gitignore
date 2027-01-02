@@ -1,14 +1,2 @@
-harness/out/
 .DS_Store
-*.luac
-harness/logs/
-qa/datasets/out/
-qa-sim-out/
-qa-sim-radio/
-dist/
-.tools/
 __pycache__/
-harness/out-fc/
-harness/out-ref-*/
-harness/out-dist/
-readme-shots/

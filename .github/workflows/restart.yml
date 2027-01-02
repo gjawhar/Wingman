@@ -5,13 +5,16 @@ on:
   push:
     branches-ignore: [main]
     paths:
-      - "qa/sim/tiny/**"
-      - "template/main.lua.in"
-      - "apps/wingman/wm_widget.lua"
-      - "qa/sim/restart_check.sh"
+      - "dev/qa/sim/tiny/**"
+      - "dev/template/main.lua.in"
+      - "dev/apps/wingman/wm_widget.lua"
+      - "dev/qa/sim/restart_check.sh"
       - ".github/workflows/restart.yml"
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: dev   # everything but the page itself lives in dev/
 jobs:
   restart:
     name: Restart, ${{ matrix.tag }}

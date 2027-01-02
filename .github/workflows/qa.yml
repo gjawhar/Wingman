@@ -1,5 +1,5 @@
 # QA checks on every push to any branch except main (main is never touched by QA).
-# Owner: the QA role. Playbook: qa/README.md.
+# Owner: the QA role. Playbook: dev/qa/README.md.
 # The quick checks run on every push. The firmware simulator runs only when it is needed
 # (Gihad, 2026-12-22): a change to settings, saved data or how flights are recorded; a
 # commit message with [sim] or [release]; a pull request labelled sim or release; or a
@@ -15,6 +15,9 @@ on:
 
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: dev   # everything but the page itself lives in dev/
 
 jobs:
   checks:
@@ -73,9 +76,9 @@ jobs:
         with:
           name: renders
           path: |
-            harness/out/
-            harness/out-fc/
-            dist/
+            dev/harness/out/
+            dev/harness/out-fc/
+            dev/dist/
 
   sim-gate:
     name: Does this push need the firmware simulator?
@@ -178,7 +181,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: simulator-${{ matrix.radio }}${{ matrix.flight && format('-flight-{0}', matrix.flight) || '' }}${{ matrix.fw && '-newest' || '' }}
-          path: qa-sim-out/
+          path: dev/qa-sim-out/
 
   simulator-upgrade:
     needs: sim-gate
@@ -213,17 +216,17 @@ jobs:
           pip install -q -r tools/requirements.txt pillow
           python3 tools/build.py wingman
           if [ "$WM_FROM" = 3.1.0 ]; then
-            mkdir -p ../wm-from/dist && cp -r Wingman ../wm-from/dist/Wingman
+            mkdir -p ../wm-from-dist && cp -r Wingman ../wm-from-dist/Wingman
           else
             git worktree add ../wm-from "$WM_FROM"
-            ( cd ../wm-from && python3 tools/build.py wingman )
+            bash qa/sim/build_at.sh ../wm-from ../wm-from-dist
           fi
           python3 qa/datasets/gen.py
       - name: Install over the radio's build with settings and flights saved
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TZ: UTC
-        run: qa/sim/run_sim_upgrade.sh ../ethos-tools X20RS ../wm-from/dist/Wingman dist/Wingman
+        run: qa/sim/run_sim_upgrade.sh ../ethos-tools X20RS ../wm-from-dist/Wingman dist/Wingman
       - name: Screenshots as notes
         if: always()
         run: cd qa-sim-out/up-X20RS && python3 ../../qa/sim/shots_to_notes.py u1-from-home.png u3-to-home.png
@@ -291,4 +294,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: simulator-flightcount-${{ matrix.radio }}
-          path: qa-sim-out/
+          path: dev/qa-sim-out/

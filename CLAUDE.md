@@ -2,9 +2,11 @@
 
 Wingman is a FrSky Ethos widget for gas planes. It speaks alarms in flight, and its full page follows the flight by phase (Start, Flight, Report). After each flight it shows a report judged against the plane's usual range, with a page per reading that also lists the reading on up to three other planes, and it has a mini flight counter built in. Widget key `flcnt20`, radio folder `scripts/Wingman/`, data in `scripts/FlightCountData/` (shared with Flight Count). Version 4.6.1. Everything since 4.0.0 reached `main` with PR 6 (2026-12-27). 4.6.0 is the first public Wingman 4, field tested by Gihad on 2026-12-27 (X20RS, Ethos 1.6.6), so pilots upgrade from 3.1.0: the simulator's upgrade run covers that too. A release gets the tag `wingman-v<version>`.
 
-**Read [`BEST_PRACTICES.md`](BEST_PRACTICES.md) first.** It is kept byte-identical with the FlightCount repo, and it holds the rules every Ethos app here follows: file I/O, sources, events, instruction budgets (4f: wakeup 5k steady / 10k any, paint 10k, settings 8k), and resumable slices (4e). Several of these rules cost failed field tests, so don't "correct" them back to standard Lua idioms.
+**Everything but the page visitors see lives in `dev/`** (Gihad, 2027-01-02: the front page listed every working folder). The top level holds only `README.md` (for a first-time visitor: what it is, download, install, pictures), `docs/` (`GUIDE.md` with every detail, and the pictures both pages use), this file and `.github/`. **Every path below is inside `dev/`, and every command runs from there (`cd dev`).** Keep new working files out of the top level. Commits before that date have the same tree at the top: `qa/sim/build_at.sh` builds either kind. A new version changes the ZIP's name in `README.md`, and a changed screen or rule changes `docs/GUIDE.md` too.
 
-**The data contract is [`FLIGHTCOUNTDATA_SPEC.md`](FLIGHTCOUNTDATA_SPEC.md)** (spec 1.2: plane setups, flight-only traces). It is byte-identical with the FlightCount repo and owned by the build role. A format change is a new spec version, made as two PRs (one per repo). Neither merges until both are green.
+**Read [`BEST_PRACTICES.md`](dev/BEST_PRACTICES.md) first.** It is kept byte-identical with the FlightCount repo, and it holds the rules every Ethos app here follows: file I/O, sources, events, instruction budgets (4f: wakeup 5k steady / 10k any, paint 10k, settings 8k), and resumable slices (4e). Several of these rules cost failed field tests, so don't "correct" them back to standard Lua idioms.
+
+**The data contract is [`FLIGHTCOUNTDATA_SPEC.md`](dev/FLIGHTCOUNTDATA_SPEC.md)** (spec 1.2: plane setups, flight-only traces). It is byte-identical with the FlightCount repo and owned by the build role. A format change is a new spec version, made as two PRs (one per repo). Neither merges until both are green.
 
 ## Layout
 
@@ -16,6 +18,7 @@ Wingman is a FrSky Ethos widget for gas planes. It speaks alarms in flight, and 
 ## Checks (run before every push)
 
 ```
+cd dev
 python3 tools/build.py wingman          # lint, compile, load check (create < 3k)
 python3 harness/wm_smoke.py --dist      # behaviour + budgets (448 checks); without --dist: the 3.1.0 baseline
 python3 harness/wm_life.py              # whole days on one card: counts, plane changes, card trouble (23 checks)

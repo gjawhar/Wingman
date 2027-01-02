@@ -50,6 +50,7 @@ try:
                            capture_output=True, text=True).stdout.split()
 except subprocess.CalledProcessError:
     out("yes", "cannot diff against %s" % base[:7])
+files = [re.sub(r"^dev/", "", f) for f in files]   # the code lives in dev/ since 2027-01-02
 hits = [f for f in files if any(re.search(p, f) for p in DATA_PATHS)]
 if hits:
     out("yes", "settings, saved data or recording files changed: " + ", ".join(hits[:6]))

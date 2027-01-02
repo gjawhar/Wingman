@@ -73,7 +73,7 @@ def build(ref=None, version=None, out=None):
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(MANIFEST, json.dumps(m, indent=2) + "\n")
         for f in files:
-            z.writestr(f, git("show", ref + ":" + f, binary=True))
+            z.writestr(f, git("show", ref + ":./" + f, binary=True))
     names = zipfile.ZipFile(out).namelist()
     return out, ref, names, validate(json.loads(zipfile.ZipFile(out).read(MANIFEST)), names)
 

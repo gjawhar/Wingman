@@ -5,13 +5,16 @@ on:
   push:
     branches-ignore: [main]
     paths:
-      - "apps/wingman/wm_phase.lua"
-      - "apps/wingman/wm_host.lua"
-      - "qa/sim/macros/qa_power.lua"
-      - "qa/sim/power_check.sh"
+      - "dev/apps/wingman/wm_phase.lua"
+      - "dev/apps/wingman/wm_host.lua"
+      - "dev/qa/sim/macros/qa_power.lua"
+      - "dev/qa/sim/power_check.sh"
       - ".github/workflows/power.yml"
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: dev   # everything but the page itself lives in dev/
 jobs:
   power:
     name: Receiver power, ${{ matrix.tag }} build
@@ -40,8 +43,8 @@ jobs:
         run: |
           pip install -q -r tools/requirements.txt
           if [ "${{ matrix.tag }}" = old ]; then git worktree add ../wm c88a58b; else git worktree add ../wm HEAD; fi
-          ( cd ../wm && python3 tools/build.py wingman )
+          bash qa/sim/build_at.sh ../wm ../wm-dist
       - name: Telemetry on, short drops, telemetry gone
-        run: qa/sim/power_check.sh ../ethos-tools X20RS ../wm/dist/Wingman ${{ matrix.tag }}
+        run: qa/sim/power_check.sh ../ethos-tools X20RS ../wm-dist/Wingman ${{ matrix.tag }}
       - if: always()
         run: cd qa-sim-out/power-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py power-1-on.png power-4-gone.png

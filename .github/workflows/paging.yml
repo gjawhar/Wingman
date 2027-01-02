@@ -5,14 +5,17 @@ on:
   push:
     branches-ignore: [main]
     paths:
-      - "qa/sim/macros/qa_picture.lua"
-      - "apps/wingman/wm_phase.lua"
-      - "apps/wingman/wm_widget.lua"
-      - "qa/sim/page_check.sh"
-      - "qa/sim/run_page_check.sh"
+      - "dev/qa/sim/macros/qa_picture.lua"
+      - "dev/apps/wingman/wm_phase.lua"
+      - "dev/apps/wingman/wm_widget.lua"
+      - "dev/qa/sim/page_check.sh"
+      - "dev/qa/sim/run_page_check.sh"
       - ".github/workflows/paging.yml"
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: dev   # everything but the page itself lives in dev/
 jobs:
   paging:
     name: Paging, ${{ matrix.tag }} build
@@ -41,9 +44,9 @@ jobs:
         run: |
           pip install -q -r tools/requirements.txt pillow
           if [ "${{ matrix.tag }}" = old ]; then git worktree add ../wm d525edd; else git worktree add ../wm HEAD; fi
-          ( cd ../wm && python3 tools/build.py wingman )
+          bash qa/sim/build_at.sh ../wm ../wm-dist
       - name: Page away and back
-        run: qa/sim/run_page_check.sh ../ethos-tools X20RS ../wm/dist/Wingman ${{ matrix.tag }}
+        run: qa/sim/run_page_check.sh ../ethos-tools X20RS ../wm-dist/Wingman ${{ matrix.tag }}
       - if: always()
         run: cd qa-sim-out/page-${{ matrix.tag }} && python3 ../../qa/sim/shots_to_notes.py pg-${{ matrix.tag }}-other-page-a-0.png pg-${{ matrix.tag }}-other-page-b-0.png
       - if: always()

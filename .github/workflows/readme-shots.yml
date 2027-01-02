@@ -6,10 +6,13 @@ on:
   push:
     branches-ignore: [main]
     paths:
-      - "qa/readme_shots/**"
+      - "dev/qa/readme_shots/**"
       - ".github/workflows/readme-shots.yml"
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: dev   # everything but the page itself lives in dev/
 jobs:
   shots:
     name: Simulator, ${{ matrix.mode }}
@@ -39,7 +42,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: readme-${{ matrix.mode }}
-          path: readme-shots/
+          path: dev/readme-shots/
   pictures:
     needs: shots
     if: always()
@@ -52,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { pattern: "readme-*", path: in }
+        with: { pattern: "readme-*", path: dev/in }
       - run: pip install -q pillow && mkdir shots && for d in in/readme-*; do m=${d#in/readme-}; mkdir -p shots/$m; cp $d/$m/*.png shots/$m/ 2>/dev/null || true; done; ls shots/*
       - run: python3 qa/readme_shots/notes.py shots ${{ matrix.n }} 0
       - run: python3 qa/readme_shots/notes.py shots ${{ matrix.n }} 1
